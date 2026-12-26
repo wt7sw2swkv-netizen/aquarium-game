@@ -4112,14 +4112,11 @@ function drawCorridor(W,H,t){
       ctx.ellipse(rc[0],rc[1],rh*rc[2],rh*.45*rc[2],0,Math.PI,0);ctx.fill()});
      line3([REST.x1-.06,fy+3.02,30.95],[REST.x1-.06,fy+3.02,34.45],
       'rgba(230,250,255,.65)',2.2);
+     // one orca only in the restaurant tank window
      const of=.5+.36*Math.sin(t*.13),oz=lerp(31.75,33.65,of);
      const oc2=proj([REST.x1-.08,fy+2.30+Math.sin(t*.7)*.10,oz]);
      if(oc2&&window.drawPersonSprite)drawPersonSprite('pacific-3',oc2[0],
       oc2[1]+.78*oc2[2],1.62*oc2[2],Math.cos(t*.13)<0,.98);
-     const of2=.5+.36*Math.sin(t*.11+2.4),oz2=lerp(33.7,31.7,of2);
-     const oc3=proj([REST.x1-.09,fy+1.78+Math.sin(t*.6+2)*.07,oz2]);
-     if(oc3&&window.drawPersonSprite)drawPersonSprite('pacific-3',oc3[0],
-      oc3[1]+.42*oc3[2],.88*oc3[2],Math.cos(t*.11+2.4)>0,.92);
      ctx.restore();
      line3([REST.x1-.04,fy+3.18,30.95],[REST.x1-.04,fy+3.18,34.45],'rgba(201,163,92,.95)',3);
      line3([REST.x1-.04,fy+1.18,30.95],[REST.x1-.04,fy+1.18,34.45],'rgba(201,163,92,.95)',3);
