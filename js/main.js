@@ -48,6 +48,7 @@ let mode='walk';
 let approach=.25, approachTarget=.25, yaw=0, yawTarget=0, pitch=0, pitchTarget=0, stepPhase=0, tankRect=null;
 let pos=0, lat=0, velZ=0, velLat=0, velA=0, autoZ=null, speedNorm=0, lastStep=0;
 let tankQuads=[]; // screen-space tank windows in the corridor, for tap detection
+let plaqueQuads=[],pendingPlaque=null; // wall species plaques (tap = explanation)
 let viewTrans=0,pendingTank=null; // frontal-view dolly-in transition + tapped tank highlight
 const slotSide=i=>i%2===0?-1:1; // areas alternate left / right along the route
 const joy={x:0,y:0,mag:0,active:false};
@@ -185,7 +186,7 @@ function openModal(html){resetInputs();body.innerHTML=html;modal.hidden=false;bo
 // and look-around appeared dead. Called on modal open/close, blur and
 // visibility change so view control can never stay stuck.
 function resetInputs(){try{pointers.clear()}catch(e){}
- try{pinchD=0;tapStart=null;dragDecor=null;pendingTank=null}catch(e){}
+ try{pinchD=0;tapStart=null;dragDecor=null;pendingTank=null;pendingPlaque=null}catch(e){}
  joy.x=0;joy.y=0;joy.mag=0;joy.active=false;
  const knob=$('#joyKnob');if(knob)knob.style.transform='translate(-50%,-50%)';
  keys.clear()}
@@ -668,6 +669,41 @@ function exitView(){showAnim=null;syncShowBtns();mode='walk';const i=areaIndex(c
  pos=clamp(AREA_POS[i]-.55,ROUTE_MIN,ROUTE_MAX);lat=slotSide(i)*.34;
  yawTarget=slotSide(i)*.4;pitchTarget=0;lastZoneId=zoneAt(pos).id;
  velZ=0;velLat=0;const bb=$('#backBtn');if(bb)bb.hidden=true;sfx(440)}
+// Wall plaque: ONE grouped button per tank. It shows the tank/area name
+// (not an individual fish) and tapping it opens that tank's creature
+// list with explanations, all together.
+const PLAQUE_ICON={river:['river-18','river-0','river-4'],
+ fresh:['fresh-0','fresh-1','fresh-3'],coral:['coral-0','coral-1','coral-19'],
+ pacific:['pacific-3','pacific-2','pacific-0'],deep:['deep-0','deep-3','deep-7'],
+ arctic:['arctic-0','arctic-1','arctic-5'],antarctic:['antarctic-0','antarctic-1','antarctic-7']};
+function plaqueSpeciesList(areaId){
+ const owned=ownedInArea(areaId);
+ const picks=owned.slice(0,3);
+ for(const id of (PLAQUE_ICON[areaId]||[])){
+  if(picks.length>=3)break;
+  const sp=byId(id);if(sp&&!picks.includes(sp))picks.push(sp)}
+ return picks}
+const _plaqueImgCache={};
+function plaqueSpriteImg(sp){
+ const name=window.photoSpriteFor?photoSpriteFor(sp,sp.land?'land':'water'):null;
+ if(!name)return null;
+ if(!_plaqueImgCache[name]){const i=new Image();i.decoding='async';
+  i.src='assets/sprites/'+name+'.webp';_plaqueImgCache[name]=i}
+ return _plaqueImgCache[name]}
+function tankPlaqueUI(areaId){const a=areaById(areaId);if(!a)return;
+ const list=SPECIES.filter(sp=>sp.area===areaId);
+ const ownedN=list.filter(sp=>S.owned[sp.id]).length;
+ sfx(720);
+ openModal(`<h2>${escHtml(a.name)}の生き物一覧</h2>
+ <p class="small">${escHtml(a.desc)}｜全${list.length}種｜この水槽に ${ownedN}種</p>
+ <div class="grid">${list.map(sp=>{const n=S.owned[sp.id]||0;
+  return `<div class="card"><div class="decorThumb">${speciesArt(sp,true)}</div>
+  <b>${escHtml(sp.name)}</b>${n?` <span class="small">×${n}</span>`:''}
+  <span class="small">${starIcons(sp.rarity)}｜大きさ約${sp.size}cm｜餌 ${escHtml(sp.food)}<br>${escHtml(sp.desc)}</span></div>`}).join('')}</div>
+ <button type="button" class="btn" onclick="plaqueToTank('${a.id}')">水槽を見る</button>
+ <button type="button" class="btn alt" data-close-modal>閉じる</button>`)}
+window.tankPlaqueUI=tankPlaqueUI;
+window.plaqueToTank=areaId=>{closeModal();enterView(areaId)};
 // First-person museum: entrance lobby, separate corridors joined by corners,
 // a staircase to 2F, benches / signs / lighting / columns, and bay-window
 // tanks recessed into the walls. Everything is projected from 3D hall
@@ -676,7 +712,7 @@ function exitView(){showAnim=null;syncShowBtns();mode='walk';const i=areaIndex(c
 // view with true parallax. Creature size is linear px-per-cm at the
 // creature's own distance: no compression, no minimum size.
 function drawCorridor(W,H,t){
- tankQuads=[];
+ tankQuads=[];plaqueQuads=[];
  const zone=zoneAt(pos);
  const camZ=routeZ(pos), camX=lat*1.55, eyeY=1.62+camHeightM(pos)-sitF*.50; // seated eye ~1.12m
  const yawE=yaw+turnYaw, pitchE=pitch+(zone.stairs?(velZ>=0?.10:-.14)*Math.min(1,Math.abs(velZ)*2.2):0);
@@ -1184,7 +1220,7 @@ function drawCorridor(W,H,t){
    arr.push({kind:'plant',x:side*2.25,z:routeZ(AREA_POS[i])-2.55});
    arr.push({kind:'info',x:side*1.95,z:routeZ(AREA_POS[i])+2.55});
    arr.push({kind:'bin',x:-side*2.25,z:routeZ(AREA_POS[i])-2.45});
-   arr.push({kind:'poster',x:-side*(wallX-.06),z:routeZ(AREA_POS[i])-.4,side:-side})});
+   arr.push({kind:'plaque',areaId:AREAS[i].id,x:-side*(wallX-.06),z:routeZ(AREA_POS[i])-.4,side:-side})});
   if(zone.id==='A')arr.push({kind:'bench',x:-1.7,z:-3.3,side:1},{kind:'plant',x:2.35,z:-.9});
   (drawCorridor._props=drawCorridor._props||{})[zone.id]=arr;return arr})();
  [...props].sort((a,b)=>Math.abs(b.z-camZ)-Math.abs(a.z-camZ)).forEach(pr=>{
@@ -1225,11 +1261,10 @@ function drawCorridor(W,H,t){
    if(top){ctx.fillStyle='rgba(6,28,46,.96)';
     rr(top[0]-.34*s,top[1]-.24*s,.68*s,.48*s,6);ctx.fill();
     ctx.strokeStyle='rgba(201,163,92,.85)';ctx.lineWidth=1.4;ctx.stroke();
-    // pictogram panel: fish silhouette + caption lines, no paragraph
-    ctx.fillStyle='rgba(110,205,250,.9)';ctx.beginPath();
-    ctx.ellipse(top[0]-.08*s,top[1]-.06*s,.17*s,.075*s,0,0,7);ctx.fill();
-    ctx.beginPath();ctx.moveTo(top[0]-.24*s,top[1]-.06*s);
-    ctx.lineTo(top[0]-.34*s,top[1]-.15*s);ctx.lineTo(top[0]-.34*s,top[1]+.03*s);ctx.closePath();ctx.fill();
+    // plain info plate: caption lines only, no creature artwork off-tank
+    ctx.fillStyle='rgba(232,207,150,.95)';ctx.textAlign='center';
+    ctx.font='700 '+Math.max(9,.20*s)+'px serif';
+    ctx.fillText('i',top[0],top[1]-.02*s);
     ctx.strokeStyle='rgba(207,232,248,.75)';ctx.lineWidth=Math.max(1.2,.025*s);ctx.lineCap='round';
     [.10,.19].forEach(dy=>{ctx.beginPath();ctx.moveTo(top[0]-.24*s,top[1]+dy*s);
      ctx.lineTo(top[0]+.24*s,top[1]+dy*s);ctx.stroke()})}
@@ -1241,21 +1276,69 @@ function drawCorridor(W,H,t){
    ctx.fillStyle='#101c26';ctx.beginPath();ctx.ellipse(base[0],base[1]-.72*s,.24*s,.055*s,0,0,7);ctx.fill();
    ctx.strokeStyle='rgba(201,163,92,.7)';ctx.lineWidth=Math.max(1.2,.025*s);
    ctx.beginPath();ctx.moveTo(base[0]-.24*s,base[1]-.58*s);ctx.lineTo(base[0]+.24*s,base[1]-.58*s);ctx.stroke();
-  }else if(pr.kind==='poster'){
-   poly([[pr.x,fy+1.55,pr.z-.62],[pr.x,fy+2.85,pr.z-.62],[pr.x,fy+2.85,pr.z+.62],[pr.x,fy+1.55,pr.z+.62]],
-    'rgba(8,44,72,.96)','rgba(201,163,92,.85)',1.8);
-   const pc=proj([pr.x-pr.side*.04,fy+2.2,pr.z]);
-   if(pc&&pc[2]>30){const pw3=.95*pc[2],ph3=1.05*pc[2];
-    const pg2=ctx.createLinearGradient(pc[0],pc[1]-ph3/2,pc[0],pc[1]+ph3/2);
-    pg2.addColorStop(0,'#2a7ab8');pg2.addColorStop(1,'#0a3a62');
-    ctx.fillStyle=pg2;rr(pc[0]-pw3/2,pc[1]-ph3/2,pw3,ph3,6);ctx.fill();
-    ctx.fillStyle='rgba(255,255,255,.92)';ctx.beginPath();
-    ctx.ellipse(pc[0],pc[1]-ph3*.08,pw3*.30,ph3*.13,-.08,0,7);ctx.fill();
-    ctx.beginPath();ctx.moveTo(pc[0]-pw3*.28,pc[1]-ph3*.08);
-    ctx.lineTo(pc[0]-pw3*.44,pc[1]-ph3*.24);ctx.lineTo(pc[0]-pw3*.44,pc[1]+ph3*.08);ctx.closePath();ctx.fill();
-    ctx.fillStyle='#fdf6e3';ctx.textAlign='center';
-    ctx.font='600 '+Math.max(10,ph3*.17)+'px "Hiragino Mincho ProN","Yu Mincho",serif';
-    ctx.fillText('海の生き物',pc[0],pc[1]+ph3*.34)}}
+  }else if(pr.kind==='plaque'){
+   // Grouped tank plaque mounted flat on the opposite wall: one framed
+   // printed plate per tank (area name + creature collage), drawn IN the
+   // wall plane so it foreshortens instead of floating like a sticker.
+   // Tapping it opens that tank's creature list (see plaqueQuads).
+   const area=areaById(pr.areaId),picks=plaqueSpeciesList(pr.areaId);
+   const total=SPECIES.filter(sp=>sp.area===pr.areaId).length;
+   const y0=fy+1.30,y1=fy+2.42,hw=.52;
+   const quad3=[[pr.x,y1,pr.z-hw],[pr.x,y1,pr.z+hw],[pr.x,y0,pr.z+hw],[pr.x,y0,pr.z-hw]];
+   const qs=clipCam(quad3).map(projC);
+   if(qs.length>=3){
+    // mount shadow + brass frame plate on the wall
+    poly(quad3.map(q=>[q[0]+pr.side*.012,q[1]-.035,q[2]+.035]),'rgba(0,0,0,.45)');
+    poly(quad3,'#0a2c48',pendingPlaque===pr.areaId?'rgba(255,214,140,.98)':'rgba(201,163,92,.9)',
+     pendingPlaque===pr.areaId?3:1.8);
+    plaqueQuads.push({areaId:pr.areaId,pts:qs.map(q=>[q[0],q[1]])});
+    // Map plaque-local coords (0..104 x 0..112) onto the projected quad
+    // with an affine basis, so photo/text sit in the wall plane.
+    const tl=qs[0],tr=qs[1],bl=qs[3];
+    const ux=(tr[0]-tl[0])/104,uy=(tr[1]-tl[1])/104;
+    const vx2=(bl[0]-tl[0])/112,vy2=(bl[1]-tl[1])/112;
+    const scalePx=Math.hypot(ux,uy);
+    if(scalePx>.55){ctx.save();
+     ctx.beginPath();ctx.moveTo(qs[0][0],qs[0][1]);
+     qs.slice(1).forEach(q=>ctx.lineTo(q[0],q[1]));ctx.closePath();ctx.clip();
+     ctx.transform(ux,uy,vx2,vy2,tl[0],tl[1]);
+     // plate face: deep navy with a soft top light, inner brass rule
+     const pg2=ctx.createLinearGradient(0,0,0,112);
+     pg2.addColorStop(0,'#16405f');pg2.addColorStop(.55,'#0d304e');pg2.addColorStop(1,'#082238');
+     ctx.fillStyle=pg2;ctx.fillRect(0,0,104,112);
+     ctx.strokeStyle='rgba(201,163,92,.75)';ctx.lineWidth=1.1;
+     ctx.strokeRect(4.5,4.5,95,103);
+     // corner screws
+     [[9,9],[95,9],[9,103],[95,103]].forEach(([sx,sy])=>{
+      ctx.fillStyle='#c9a35c';ctx.beginPath();ctx.arc(sx,sy,1.9,0,7);ctx.fill();
+      ctx.strokeStyle='rgba(60,42,14,.9)';ctx.lineWidth=.7;
+      ctx.beginPath();ctx.moveTo(sx-1.2,sy);ctx.lineTo(sx+1.2,sy);ctx.stroke()});
+     // printed photo window: a small collage of this tank's creatures
+     const phx=12,phy=11,phw=80,phh=52;
+     const wg=ctx.createLinearGradient(0,phy,0,phy+phh);
+     wg.addColorStop(0,'#2a7ab8');wg.addColorStop(1,'#0a3a62');
+     ctx.fillStyle=wg;ctx.fillRect(phx,phy,phw,phh);
+     picks.forEach((sp,k)=>{
+      const im=plaqueSpriteImg(sp);
+      if(!im||!im.complete||!im.naturalWidth)return;
+      const cellW=phw/Math.max(1,picks.length),ar=im.naturalWidth/im.naturalHeight;
+      let dw=cellW*.96,dh=dw/ar;if(dh>phh*.88){dh=phh*.88;dw=dh*ar}
+      ctx.drawImage(im,phx+cellW*k+(cellW-dw)/2,phy+(phh-dh)/2,dw,dh)});
+     ctx.strokeStyle='rgba(232,207,150,.85)';ctx.lineWidth=1.2;
+     ctx.strokeRect(phx,phy,phw,phh);
+     // grouped title (tank/area, not one fish) + list affordance
+     ctx.textAlign='center';ctx.fillStyle='#fdf6e3';
+     const title=area.name;
+     const nameFs=title.length>9?11.5:title.length>6?13.5:16;
+     ctx.font='600 '+nameFs+'px "Hiragino Mincho ProN","Yu Mincho",serif';
+     ctx.fillText(title,52,82);
+     ctx.font='8.5px sans-serif';ctx.fillStyle='#e8cf96';
+     ctx.fillText('生き物一覧・説明｜全'+total+'種',52,94);
+     ctx.fillStyle='rgba(201,163,92,.92)';
+     rr(31,98.5,42,9.5,4.5);ctx.fill();
+     ctx.fillStyle='#12283c';ctx.font='700 7.5px sans-serif';
+     ctx.fillText('説明を見る',52,105.6);
+     ctx.restore()}}}
   ctx.restore()});
  // other visitors ahead of you (back view, same linear scale as creatures)
  const visitorSpots=zone.stairs?[[.35,-.55,168,'#315a7a'],[.68,.5,152,'#e85a6a']]
@@ -2191,7 +2274,10 @@ cv.addEventListener('pointerdown',e=>{try{cv.setPointerCapture(e.pointerId)}catc
 pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
 if(pointers.size===1){tapStart={x:e.clientX,y:e.clientY,t:Date.now()};
  if(mode==='walk'){const r=cv.getBoundingClientRect();
-  const hit=[...tankQuads].reverse().find(q=>pointInQuad(e.clientX-r.left,e.clientY-r.top,q.pts));
+  const px2=e.clientX-r.left,py2=e.clientY-r.top;
+  const phit=[...plaqueQuads].reverse().find(q=>pointInQuad(px2,py2,q.pts));
+  pendingPlaque=phit?phit.areaId:null;
+  const hit=phit?null:[...tankQuads].reverse().find(q=>pointInQuad(px2,py2,q.pts));
   pendingTank=hit?hit.areaId:null}}
 dragDecor=null;
 if(mode==='view'&&approach>.45&&tankRect){const r=cv.getBoundingClientRect();
@@ -2221,6 +2307,8 @@ const endP=e=>{const wasTap=tapStart&&pointers.size===1&&Date.now()-tapStart.t<5
  if(dragDecor){dragDecor=null;save()}
  else if(wasTap&&mode==='walk'){const r=cv.getBoundingClientRect();
   const x=e.clientX-r.left,y=e.clientY-r.top;
+  const phit=[...plaqueQuads].reverse().find(q=>pointInQuad(x,y,q.pts));
+  if(phit){pendingPlaque=null;tankPlaqueUI(phit.areaId);tapStart=null;return}
   let hit=[...tankQuads].reverse().find(q=>pointInQuad(x,y,q.pts));
   if(!hit){ // forgiving fallback: nearest tank centre within reach
    let best=1e9;for(const q of tankQuads){const cx=q.pts.reduce((s,p)=>s+p[0],0)/4,cy=q.pts.reduce((s,p)=>s+p[1],0)/4;
