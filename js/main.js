@@ -14,15 +14,26 @@ S=Object.assign({name:'マイ水族館',coins:8000,area:'coral',admission:800,st
 ['owned','levels','full'].forEach(k=>{if(!S[k]||typeof S[k]!=='object')S[k]={}});
 ['discovered','decor','claimed'].forEach(k=>{if(!Array.isArray(S[k]))S[k]=[]});
 let cur=S.area, entities=[], foods=[], bubbles=[], showAnim=null, dragDecor=null;
-// First-person walk state: walkX = position along the hall (one unit per tank),
-// approach = distance to the glass (0 far / 1 nose to glass), yaw = look direction.
-let approach=.25, approachTarget=.25, yaw=0, yawTarget=0, stepPhase=0, tankRect=null;
+// First-person state. Two modes:
+//  'walk' = corridor with tanks on BOTH sides; pos = position along the corridor
+//           (one unit per tank slot), lat = sideways offset (-1 left wall / +1 right wall)
+//  'view' = frontal tank viewing (tap a tank in the corridor); approach = distance
+//           to the glass (0 far / 1 nose to glass)
+// yaw = look direction, pitch = look up/down. Joystick walks/runs; drag looks around.
+let mode='walk';
+let approach=.25, approachTarget=.25, yaw=0, yawTarget=0, pitch=0, pitchTarget=0, stepPhase=0, tankRect=null;
+let pos=0, lat=0, velZ=0, velLat=0, velA=0, autoZ=null, runMode=false, speedNorm=0, isRunning=false, lastStep=0;
+let tankQuads=[]; // screen-space tank windows in the corridor, for tap detection
+const slotSide=i=>i%2===0?-1:1; // areas alternate left / right along the corridor
+const joy={x:0,y:0,mag:0,active:false};
+const keys=new Set();
 // Unified real-life size scale (compressed, but one formula for every species):
 // body length px from real length cm. e.g. clownfish 8cm~24px, capybara 120cm~81px,
 // emperor penguin 115cm~80px tall, orca 700cm~179px, whale 1600cm~259px (at W=390, depth .9).
 function realLengthPx(sizeCm,depth,W){const d=.74+(depth==null?.85:depth)*.36;
  return Math.max(9,Math.min(W*.94,25*Math.pow(Math.max(1,sizeCm)/10,.45)*(W/390)*d))}
-let walkX=Math.max(0,AREAS.findIndex(a=>a.id===cur)), walkTarget=walkX, walking=0;
+let walkX=Math.max(0,AREAS.findIndex(a=>a.id===cur)), walking=0;
+pos=Math.max(-.7,walkX-.45); lat=slotSide(walkX)*.30; yawTarget=slotSide(walkX)*.35;
 const areaIndex=id=>AREAS.findIndex(a=>a.id===id);
 // Modal + bottom-menu binding first, before any drawing/audio code can fail.
 const modal=$('#modal'),body=$('#sheetBody');
@@ -42,7 +53,9 @@ function renderHead(){$('#nameBtn').innerHTML=realIcon('pencil')+'<span></span>'
 $('#status').innerHTML=`<span>幸福 ${Math.round(S.happy)}%｜水質 ${Math.round(S.water)}%｜来館 ${S.visitors}</span><span>図鑑 ${S.discovered.length}/143｜${totalCount()}/${capacity()}匹</span>`;
 document.querySelectorAll('#areas button').forEach(b=>b.classList.toggle('on',b.dataset.id===cur));}
 $('#areas').innerHTML=AREAS.map(a=>`<button data-id="${a.id}">${a.name}</button>`).join('');
-document.querySelectorAll('#areas button').forEach(b=>b.onclick=()=>{walkTarget=areaIndex(b.dataset.id);approachTarget=.22;yawTarget=0;sfx(520)});
+document.querySelectorAll('#areas button').forEach(b=>b.onclick=()=>{const i=areaIndex(b.dataset.id);sfx(520);
+ if(mode==='view'){setArea(b.dataset.id);walkX=i;approachTarget=.55;yawTarget=0}
+ else{autoZ=i-.15;yawTarget=slotSide(i)*.55;toast(areaById(b.dataset.id).name+'の水槽へ歩くよ')}});
 function resize(){const r=cv.parentElement.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);cv.width=r.width*d;cv.height=r.height*d;ctx.setTransform(d,0,0,d,0,0)}addEventListener('resize',resize);
 // idle income
 (function(){const sec=Math.min(8*3600,(Date.now()-(S.last||Date.now()))/1000),gain=Math.floor(sec/60)*(20+S.admission/40)*(1+S.decor.length*.05);if(gain>10){S.coins+=gain;setTimeout(()=>toast('放置収入 +'+gain+'コイン'),600)}})();
@@ -309,9 +322,272 @@ ctx.restore()}
 
 let lastT=0;
 const lerp=(x,y,f)=>x+(y-x)*f, clamp01=v=>Math.max(0,Math.min(1,v));
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+// soft footstep on the hall floor; quicker + firmer when running
+function footstep(run){if(!AC||S.muted)return;try{const o=AC.createOscillator(),g=AC.createGain();
+ o.type='sine';o.frequency.setValueAtTime(run?96:82,AC.currentTime);
+ o.frequency.exponentialRampToValueAtTime(48,AC.currentTime+.09);
+ g.gain.setValueAtTime(run?.055:.034,AC.currentTime);
+ g.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+.11);
+ o.connect(g).connect(master);o.start();o.stop(AC.currentTime+.12)}catch(e){}}
+// Walk / run movement. Joystick up = forward along the corridor, left/right =
+// step toward the tank on that side. Push the stick fully (or toggle 走る, or
+// hold Shift) to run. In frontal view the stick moves you to/from the glass.
+function updateMovement(dt){
+ let ix=joy.x, iy=joy.y;
+ if(keys.has('arrowleft')||keys.has('a'))ix-=1;
+ if(keys.has('arrowright')||keys.has('d'))ix+=1;
+ if(keys.has('arrowup')||keys.has('w'))iy-=1;
+ if(keys.has('arrowdown')||keys.has('s'))iy+=1;
+ const mag=Math.min(1,Math.hypot(ix,iy));
+ if(mag>0){const h=Math.hypot(ix,iy);ix/=h;iy/=h;autoZ=null}
+ isRunning=runMode||mag>.92||keys.has('shift');
+ const accel=Math.min(1,dt*(isRunning?4.2:6));
+ if(mode==='walk'){
+  let dz=-iy*(isRunning?1.45:.58)*Math.max(mag,.0), dl=ix*(isRunning?1.7:.95)*Math.max(mag,.0);
+  if(autoZ!=null){const d=autoZ-pos;
+   if(Math.abs(d)<.04){autoZ=null;dz=0}else dz=clamp(d*1.6,-1,1)*(isRunning?1.45:.58)}
+  velZ+=(dz-velZ)*accel; velLat+=(dl-velLat)*accel;
+  pos=clamp(pos+velZ*dt,-.85,AREAS.length-.15);
+  lat=clamp(lat+velLat*dt,-.84,.84);
+  if(pos<=-.85||pos>=AREAS.length-.15)velZ=0;
+  walkX=pos;
+  speedNorm=clamp(Math.hypot(velZ/1.45,velLat/1.7),0,1);
+  const near=AREAS[clamp(Math.round(pos),0,AREAS.length-1)];
+  if(near.id!==cur&&Math.abs(pos-areaIndex(near.id))<.62)setArea(near.id);
+ }else{
+  const da=-iy*(isRunning?.85:.42)*mag;
+  velA+=(da-velA)*accel;
+  if(mag>0){approach=clamp01(approach+velA*dt);approachTarget=approach}
+  if(ix)yawTarget=clamp(yawTarget+ix*dt*1.4,-1,1);
+  speedNorm=clamp(Math.abs(velA)/.85,0,1);
+ }
+ walking=speedNorm;
+ if(speedNorm>.04){stepPhase+=dt*(isRunning?11.5:7.6)*(.45+speedNorm);
+  const step=Math.floor(stepPhase/Math.PI);
+  if(step!==lastStep){lastStep=step;footstep(isRunning)}}
+ yaw+=(yawTarget-yaw)*Math.min(1,dt*7);
+ pitch+=(pitchTarget-pitch)*Math.min(1,dt*7);
+ if(mode==='walk'&&!joy.active)yawTarget*=Math.pow(.55,dt); // gaze settles forward
+}
+function enterView(areaId){mode='view';setArea(areaId);walkX=areaIndex(areaId);
+ approach=Math.min(approach,.16);approachTarget=.62;yawTarget=0;pitchTarget=0;autoZ=null;
+ const bb=$('#backBtn');if(bb)bb.hidden=false;
+ toast(areaById(areaId).name+'の水槽');sfx(660)}
+function exitView(){mode='walk';const i=areaIndex(cur);
+ pos=clamp(i-.55,-.85,AREAS.length-.15);lat=slotSide(i)*.34;yawTarget=slotSide(i)*.4;pitchTarget=0;
+ velZ=0;velLat=0;const bb=$('#backBtn');if(bb)bb.hidden=true;sfx(440)}
 // First-person hall: wall, ceiling lights, perspective floor, neighbour tanks.
 // Lightweight pseudo-3D (a true 3D hall with 143 photoreal species would be too
 // heavy for phones); the tank itself is a window you walk up to.
+// Corridor first-person view: you face down the hall, wide horizontal tanks
+// line BOTH walls with real depth — thick glass, inner side wall, tank floor,
+// water surface, layered parallax inside, and light reflecting on the glass.
+// Tap a tank window to step up to the frontal viewing screen.
+function drawCorridor(W,H,t){
+ tankQuads=[];
+ const vx=W/2-yaw*W*.30, vy=H*.455+pitch*H*.12;
+ const persp=dz=>1/(1+Math.max(dz,-.92)*.78);
+ // project a point on a side wall: z along corridor, h = height factor (-1 floor..1 ceiling)
+ const proj=(z,side,h)=>{const p=persp(z-pos);
+  const wallX=vx+side*(W*.54)*(1-side*lat*.42)*p - lat*W*.10*p;
+  return [wallX, vy-h*H*.46*p, p]};
+ // hall shell
+ let g=ctx.createLinearGradient(0,0,0,H);
+ g.addColorStop(0,S.night?'#040c16':'#0a2236');g.addColorStop(.5,S.night?'#071627':'#0f3049');g.addColorStop(1,'#050f1a');
+ ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ const endZ=AREAS.length+.4;
+ const cL=proj(endZ,-1,1),cR=proj(endZ,1,1),fL=proj(endZ,-1,-1),fR=proj(endZ,1,-1);
+ // end wall with glowing arch sign
+ ctx.fillStyle='#0c2a42';ctx.beginPath();
+ ctx.moveTo(cL[0],cL[1]);ctx.lineTo(cR[0],cR[1]);ctx.lineTo(fR[0],fR[1]);ctx.lineTo(fL[0],fL[1]);ctx.closePath();ctx.fill();
+ const ew=cR[0]-cL[0];
+ if(ew>26){const ag=ctx.createRadialGradient(vx,vy,4,vx,vy,ew*.75);
+  ag.addColorStop(0,'rgba(140,215,250,.5)');ag.addColorStop(1,'rgba(140,215,250,0)');
+  ctx.fillStyle=ag;ctx.fillRect(cL[0]-ew*.4,cL[1]-ew*.2,ew*1.8,(fL[1]-cL[1])*1.3);
+  ctx.strokeStyle='rgba(201,163,92,.85)';ctx.lineWidth=Math.max(1,ew*.02);
+  ctx.beginPath();ctx.arc(vx,fL[1],ew*.36,Math.PI,0);ctx.stroke();
+  ctx.fillStyle='#fdf6e3';ctx.textAlign='center';
+  ctx.font='600 '+Math.max(9,ew*.15)+'px "Hiragino Mincho ProN","Yu Mincho",serif';
+  ctx.fillText('水族館',vx,vy-ew*.06)}
+ // ceiling + warm light strips
+ ctx.fillStyle='rgba(3,12,22,.72)';ctx.beginPath();
+ ctx.moveTo(-W*.2,-H*.1);ctx.lineTo(W*1.2,-H*.1);ctx.lineTo(cR[0],cR[1]);ctx.lineTo(cL[0],cL[1]);ctx.closePath();ctx.fill();
+ for(let i=0;i<9;i++){const z=i-.5;if(z<pos-.6)continue;
+  const a=proj(z,-.55,1),b=proj(z,.55,1);
+  ctx.strokeStyle=`rgba(255,226,170,${.55*a[2]})`;ctx.lineWidth=Math.max(1,5*a[2]);ctx.lineCap='round';
+  ctx.beginPath();ctx.moveTo(a[0],a[1]+4*a[2]);ctx.lineTo(b[0],b[1]+4*b[2]);ctx.stroke();
+  const halo=ctx.createRadialGradient(vx,a[1],2,vx,a[1],W*.34*a[2]);
+  halo.addColorStop(0,`rgba(255,220,160,${.13*a[2]})`);halo.addColorStop(1,'rgba(255,220,160,0)');
+  ctx.fillStyle=halo;ctx.fillRect(0,a[1]-H*.2*a[2],W,H*.42*a[2])}
+ // side walls (dark, so the lit tanks stand out)
+ [-1,1].forEach(side=>{const t0=proj(pos-.9,side,1),t1=proj(endZ,side,1),b1=proj(endZ,side,-1),b0=proj(pos-.9,side,-1);
+  const wg=ctx.createLinearGradient(side<0?0:W,vx,0,vx);
+  wg.addColorStop(0,'#050f1a');wg.addColorStop(1,'#123650');
+  ctx.fillStyle=wg;ctx.beginPath();ctx.moveTo(t0[0],t0[1]);ctx.lineTo(t1[0],t1[1]);ctx.lineTo(b1[0],b1[1]);ctx.lineTo(b0[0],b0[1]);ctx.closePath();ctx.fill()});
+ // floor with perspective boards + tank light spill, scrolling as you walk
+ const fg=ctx.createLinearGradient(0,vy,0,H);
+ fg.addColorStop(0,'#173d5c');fg.addColorStop(1,'#040d18');
+ ctx.fillStyle=fg;ctx.beginPath();
+ const fl0=proj(pos-.9,-1,-1),fr0=proj(pos-.9,1,-1);
+ ctx.moveTo(fl0[0],fl0[1]);ctx.lineTo(fr0[0],fr0[1]);ctx.lineTo(fR[0],fR[1]);ctx.lineTo(fL[0],fL[1]);ctx.closePath();ctx.fill();
+ ctx.lineWidth=1.2;
+ for(let i=0;i<10;i++){const z=Math.floor(pos)+i-.5;if(z<pos-.7)continue;
+  const a=proj(z,-1,-1),b=proj(z,1,-1);
+  ctx.strokeStyle=`rgba(200,230,250,${.30*a[2]})`;
+  ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();
+  [-1,1].forEach(side=>{const s=proj(z+.25,side,-1);
+   const spill=ctx.createRadialGradient(s[0],s[1],2,s[0],s[1],W*.30*s[2]);
+   spill.addColorStop(0,`rgba(110,205,245,${.20*s[2]})`);spill.addColorStop(1,'rgba(110,205,245,0)');
+   ctx.fillStyle=spill;ctx.fillRect(s[0]-W*.3*s[2],s[1]-H*.12*s[2],W*.6*s[2],H*.24*s[2])})}
+ [-.66,-.33,0,.33,.66].forEach(f=>{const a=proj(pos-.9,f,-1),b=proj(endZ,f,-1);
+  ctx.strokeStyle='rgba(200,230,250,.16)';ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke()});
+ // tanks on both walls, far to near. Wide horizontal windows (never square):
+ // each spans most of its wall segment, with depth inside the glass.
+ const order=AREAS.map((a,i)=>i).sort((x,y)=>Math.abs(y-pos)-Math.abs(x-pos));
+ order.forEach(i=>{const a=AREAS[i],side=slotSide(i),dz=i-pos;
+  if(dz<-1.35||dz>6.4)return;
+  // Angled bay windows: wide horizontal tanks on both walls, converging
+  // toward the vanishing point ahead; near edge taller than the far edge.
+  let pp=1/(1+Math.max(dz,0)*.55);
+  pp*=1+side*lat*.16; // stepping toward a tank makes it loom larger
+  const cx=vx+side*W*.40*pp-lat*W*.10*pp, cy=vy+H*.015*pp;
+  const qw0=W*.64*pp, qh0=H*.305*pp;
+  const nearX=cx+side*qw0/2, farX=cx-side*qw0/2;
+  const nT=[nearX,cy-qh0*.54,pp],fT=[farX,cy-qh0*.42,pp],
+        fB=[farX,cy+qh0*.42,pp],nB=[nearX,cy+qh0*.54,pp];
+  const quad=[nT,fT,fB,nB];
+  tankQuads.push({areaId:a.id,pts:quad.map(p=>[p[0],p[1]])});
+  const minX=Math.min(nT[0],fT[0]),maxX=Math.max(nT[0],fT[0]);
+  const minY=Math.min(nT[1],fT[1]),maxY=Math.max(nB[1],fB[1]);
+  const qw=maxX-minX,qh=maxY-minY,pN=nT[2];
+  ctx.save();
+  ctx.beginPath();ctx.moveTo(nT[0],nT[1]);ctx.lineTo(fT[0],fT[1]);ctx.lineTo(fB[0],fB[1]);ctx.lineTo(nB[0],nB[1]);ctx.closePath();ctx.clip();
+  // --- inside the tank, layered for depth (far bg -> mid -> fish -> glass) ---
+  const im=window.areaBgImg?areaBgImg(a.id):null;
+  const par=clamp((pos-i)*.5+lat*side*.3,-1,1); // parallax as you walk past
+  if(im&&im.complete&&im.naturalWidth){
+   const sc=Math.max(qw*1.35/im.naturalWidth,qh*1.15/im.naturalHeight);
+   ctx.filter=dz>2.2?'brightness(.78) saturate(.85)':'brightness(1.02) saturate(1.05)';
+   ctx.drawImage(im,minX+(qw-im.naturalWidth*sc)/2+par*qw*.06,minY+(qh-im.naturalHeight*sc)/2,im.naturalWidth*sc,im.naturalHeight*sc);
+   ctx.filter='none';
+  }else{const wg2=ctx.createLinearGradient(0,minY,0,maxY);
+   wg2.addColorStop(0,a.water[0]);wg2.addColorStop(1,a.water[1]);ctx.fillStyle=wg2;ctx.fillRect(minX,minY,qw,qh)}
+  // far inner side wall (the tank's depth, seen through the glass)
+  const depthPx=qw*.16;
+  const innerX=side<0?maxX-depthPx:minX+depthPx;
+  const ig=ctx.createLinearGradient(side<0?maxX:minX,0,innerX,0);
+  ig.addColorStop(0,'rgba(2,18,34,.62)');ig.addColorStop(1,'rgba(2,18,34,0)');
+  ctx.fillStyle=ig;ctx.fillRect(Math.min(innerX,side<0?maxX:minX),minY,depthPx,qh);
+  // tank floor / sand bed with perspective falloff
+  const floorY=maxY-qh*.13;
+  const fg2=ctx.createLinearGradient(0,floorY,0,maxY);
+  fg2.addColorStop(0,'rgba(216,196,150,.0)');fg2.addColorStop(.35,'rgba(196,172,124,.55)');fg2.addColorStop(1,'rgba(90,74,48,.85)');
+  ctx.fillStyle=fg2;ctx.beginPath();
+  ctx.moveTo(minX,maxY);ctx.lineTo(minX,floorY+qh*.05);
+  ctx.quadraticCurveTo(minX+qw*.5,floorY-qh*.05,maxX,floorY+qh*.04);
+  ctx.lineTo(maxX,maxY);ctx.closePath();ctx.fill();
+  // water surface line + light rays from above
+  const surfY=minY+qh*(a.land?.30:.10);
+  ctx.strokeStyle='rgba(255,255,255,.55)';ctx.lineWidth=Math.max(1,2*pN);
+  ctx.beginPath();for(let x=minX;x<=maxX;x+=14)ctx.lineTo(x,surfY+Math.sin(x*.05+t*2.2+i)*1.6*pN);ctx.stroke();
+  if(a.id!=='deep'){ctx.fillStyle='rgba(255,255,255,.09)';
+   for(let k=0;k<3;k++){const rx=minX+qw*(.22+k*.28)+Math.sin(t*.3+k+i)*6*pN;
+    ctx.beginPath();ctx.moveTo(rx,surfY);ctx.lineTo(rx+qw*.09,surfY);ctx.lineTo(rx-qw*.05,maxY);ctx.lineTo(rx-qw*.16,maxY);ctx.closePath();ctx.fill()}}
+  // inhabitants: owned species in this area, real-size scale, depth layers
+  const owned=ownedList().filter(s=>s.area===a.id).slice(0,5);
+  owned.forEach((sp,k)=>{const depth=.3+((k*37)%60)/100;
+   const swim=Math.sin(t*(.25+depth*.2)+k*2.1+i)*qw*.16;
+   const fx=minX+qw*(.24+((k*29)%52)/100)+swim+par*qw*.03*depth;
+   const fy=surfY+qh*(.22+((k*41)%48)/100)+Math.sin(t*1.6+k*1.7)*3*pN;
+   const len=realLengthPx(sp.size,depth,W)*pN*1.15;
+   const e={sp,dir:Math.cos(t*(.25+depth*.2)+k*2.1+i)>=0?1:-1,ph:k*1.3,mode:sp.land?'land':'water',depth};
+   ctx.save();ctx.translate(fx,fy);
+   ctx.shadowColor='rgba(0,0,0,.4)';ctx.shadowBlur=8*pN;ctx.shadowOffsetY=6*pN;
+   fishShape(e,len,len*.55,t);ctx.restore()});
+  // water haze: nearer glass clearer, far side bluer
+  const hz=ctx.createLinearGradient(side<0?maxX:minX,0,side<0?minX:maxX,0);
+  hz.addColorStop(0,'rgba(30,110,170,.28)');hz.addColorStop(.5,'rgba(30,110,170,.05)');hz.addColorStop(1,'rgba(160,220,250,.10)');
+  ctx.fillStyle=hz;ctx.fillRect(minX,minY,qw,qh);
+  // glass reflection: diagonal sheen + top edge highlight (moves as you walk)
+  const sheenX=minX+qw*(.30+par*.35);
+  const sg=ctx.createLinearGradient(sheenX,minY,sheenX+qw*.34,maxY);
+  sg.addColorStop(0,'rgba(255,255,255,0)');sg.addColorStop(.45,'rgba(255,255,255,.20)');
+  sg.addColorStop(.62,'rgba(255,255,255,.05)');sg.addColorStop(1,'rgba(255,255,255,0)');
+  ctx.fillStyle=sg;ctx.fillRect(minX,minY,qw,qh);
+  ctx.restore();
+  // --- thick glass edge + brass frame with bevel (not a flat screen) ---
+  const ft=Math.max(2.5,13*pN); // frame thickness
+  ctx.save();
+  ctx.lineJoin='round';
+  ctx.strokeStyle='rgba(4,18,32,.96)';ctx.lineWidth=ft;
+  ctx.beginPath();ctx.moveTo(nT[0],nT[1]);ctx.lineTo(fT[0],fT[1]);ctx.lineTo(fB[0],fB[1]);ctx.lineTo(nB[0],nB[1]);ctx.closePath();ctx.stroke();
+  ctx.strokeStyle='rgba(201,163,92,.9)';ctx.lineWidth=Math.max(1.2,3.2*pN);
+  ctx.stroke();
+  // glass thickness: bright aqua edge on the near vertical side
+  ctx.strokeStyle='rgba(150,230,250,.85)';ctx.lineWidth=Math.max(1.5,5*pN);ctx.lineCap='round';
+  ctx.beginPath();ctx.moveTo(nT[0],nT[1]);ctx.lineTo(nB[0],nB[1]);ctx.stroke();
+  ctx.strokeStyle='rgba(255,255,255,.5)';ctx.lineWidth=Math.max(1,2*pN);
+  ctx.beginPath();ctx.moveTo(nT[0]+side*ft*.35,nT[1]);ctx.lineTo(nB[0]+side*ft*.35,nB[1]);ctx.stroke();
+  // sill / ledge under the window
+  ctx.strokeStyle='rgba(16,44,68,.95)';ctx.lineWidth=Math.max(3,16*pN);
+  ctx.beginPath();ctx.moveTo(nB[0],nB[1]+ft*.55);ctx.lineTo(fB[0],fB[1]+ft*.55);ctx.stroke();
+  ctx.strokeStyle='rgba(232,207,150,.55)';ctx.lineWidth=Math.max(1,2.4*pN);
+  ctx.beginPath();ctx.moveTo(nB[0],nB[1]+ft*.18);ctx.lineTo(fB[0],fB[1]+ft*.18);ctx.stroke();
+  ctx.restore();
+  // name plate on the wall beside the window
+  if(pN>.30){const px=(nB[0]+fB[0])/2,py=(nB[1]+fB[1])/2+Math.max(14,30*pN);
+   const pw2=Math.min(qw*.92,190*pN+44);
+   ctx.save();ctx.textAlign='center';
+   ctx.fillStyle='rgba(5,22,36,.92)';rr(px-pw2/2,py-13*pN-6,pw2,30*pN+14,9);ctx.fill();
+   ctx.strokeStyle='rgba(201,163,92,.85)';ctx.lineWidth=1.3;ctx.stroke();
+   ctx.fillStyle='#fdf6e3';ctx.font='600 '+Math.max(11,19*pN)+'px "Hiragino Mincho ProN","Yu Mincho",serif';
+   ctx.fillText(a.name+(a.id==='pacific'?' ・ ショープール':''),px,py+6*pN);
+   if(Math.abs(dz)<1.15){ctx.font=Math.max(9,11.5*pN)+'px sans-serif';ctx.fillStyle='#e8cf96';
+    ctx.fillText('タップで水槽を見る',px,py+6*pN+Math.max(13,17*pN))}
+   ctx.restore()}
+ });
+ // other visitors ahead of you in the corridor (back view, real scale)
+ [[1.6,-.45,'#315a7a',170],[2.7,.42,'#e85a6a',150],[4.1,-.3,'#2e7d6b',172],[5.3,.38,'#5a4a7a',165]].forEach(([vz,vl,top2,cm],k)=>{
+  const z=pos+((vz-pos)%7+7)%7;if(z<pos+.55)return;
+  const feet=proj(z,vl,-1),p=feet[2],h=realLengthPx(cm,.9,W)*p*1.55;
+  const x=feet[0]+Math.sin(t*.6+k*2)*3*p,y=feet[1];
+  ctx.save();ctx.globalAlpha=clamp(p*1.6,0,.96);
+  ctx.fillStyle='rgba(0,0,0,.4)';ctx.beginPath();ctx.ellipse(x,y,h*.20,h*.035,0,0,7);ctx.fill();
+  ctx.strokeStyle='#26313c';ctx.lineWidth=h*.105;ctx.lineCap='round';
+  const sway=Math.sin(t*2.2+k*1.9)*h*.03;
+  ctx.beginPath();ctx.moveTo(x-h*.06,y-h*.44);ctx.lineTo(x-h*.08+sway,y-h*.02);
+  ctx.moveTo(x+h*.06,y-h*.44);ctx.lineTo(x+h*.09-sway,y-h*.02);ctx.stroke();
+  const tg=ctx.createLinearGradient(x-h*.2,0,x+h*.2,0);
+  tg.addColorStop(0,'rgba(0,0,0,.35)');tg.addColorStop(.5,top2);tg.addColorStop(1,'rgba(0,0,0,.4)');
+  ctx.fillStyle=tg;rr(x-h*.185,y-h*.80,h*.37,h*.40,h*.09);ctx.fill();
+  ctx.strokeStyle=top2;ctx.lineWidth=h*.085;
+  ctx.beginPath();ctx.moveTo(x-h*.17,y-h*.74);ctx.lineTo(x-h*.24,y-h*.42+sway);
+  ctx.moveTo(x+h*.17,y-h*.74);ctx.lineTo(x+h*.24,y-h*.42-sway);ctx.stroke();
+  ctx.fillStyle='#f2c49b';ctx.beginPath();ctx.arc(x,y-h*.885,h*.095,0,7);ctx.fill();
+  ctx.fillStyle='#241a12';ctx.beginPath();ctx.arc(x,y-h*.905,h*.098,Math.PI*.95,Math.PI*2.05);ctx.fill();
+  ctx.restore()});
+ // minimap + hint
+ ctx.save();ctx.textAlign='center';
+ AREAS.forEach((ar,i)=>{const mx2=W*.5+(i-(AREAS.length-1)/2)*30,my=H-16;
+  ctx.fillStyle=i===areaIndex(cur)?'#ffb020':'rgba(255,255,255,.45)';
+  ctx.beginPath();ctx.arc(mx2,my,i===areaIndex(cur)?6.5:4.2,0,7);ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,.75)';ctx.font='9px sans-serif';
+  ctx.fillText(slotSide(i)<0?'左':'右',mx2,my-11)});
+ if(speedNorm<.05){ctx.font='12px sans-serif';
+  const hint='左スティックで歩く ・ 深く倒す／走るボタンで走る ・ 水槽タップで正面から見る';
+  const hw=Math.min(W-24,((ctx.measureText&&ctx.measureText(hint)&&ctx.measureText(hint).width)||hint.length*12)+28);
+  ctx.fillStyle='rgba(5,22,36,.82)';rr(W*.5-hw/2,H-48,hw,25,12);ctx.fill();
+  ctx.strokeStyle='rgba(201,163,92,.55)';ctx.lineWidth=1;ctx.stroke();
+  ctx.fillStyle='rgba(253,246,227,.95)';ctx.fillText(hint,W*.5,H-31)}
+ if(isRunning&&speedNorm>.25){ctx.font='700 12px sans-serif';ctx.fillStyle='rgba(232,207,150,.95)';
+  ctx.fillText('走っています',W*.5,26)}
+ ctx.restore();
+ // vignette; edges darken slightly at running speed (sense of motion)
+ const vg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*(.36-speedNorm*.07),W/2,H/2,Math.max(W,H)*.78);
+ vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,10,24,'+(.36+speedNorm*.14)+')');
+ ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);
+}
 function drawHall(W,H,t,top,bot,tankX,tankW,ap){
  const vx=W/2-yaw*W*.20, vy=H*.44; // vanishing point follows look direction
  let g=ctx.createLinearGradient(0,0,0,H);
@@ -351,26 +627,30 @@ function drawHall(W,H,t,top,bot,tankX,tankW,ap){
   ctx.strokeStyle=`rgba(200,230,250,${.05+.20*f})`;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
 }
 function draw(ts){requestAnimationFrame(draw);const t=ts/1000,dt=Math.min(.05,t-(lastT||t));lastT=t;const W=cv.clientWidth,H=cv.clientHeight;if(!W)return;if(cv.width!==W*Math.min(devicePixelRatio||1,2))resize();
-// first-person walk: sideways along the hall, forward/back to the glass, look with yaw
-walkX+=(walkTarget-walkX)*Math.min(1,dt*3.2);walking=Math.abs(walkTarget-walkX);
-approach+=(approachTarget-approach)*Math.min(1,dt*4.2);
-yaw+=(yawTarget-yaw)*Math.min(1,dt*7);yawTarget*=Math.pow(.35,dt);
-const moving=walking>.012||Math.abs(approachTarget-approach)>.012;
-if(moving)stepPhase+=dt*7.5;
-const bob=moving?Math.sin(stepPhase)*3.4:Math.sin(t*1.4)*.8; // head bob / breathing
-const roll=moving?Math.sin(stepPhase*.5)*.006:0;
-const nearArea=AREAS[Math.max(0,Math.min(AREAS.length-1,Math.round(walkX)))];
-if(nearArea.id!==cur)setArea(nearArea.id);
+// first-person: joystick walks/runs the corridor; frontal view steps to the glass
+updateMovement(dt);
+if(mode==='view')approach+=(approachTarget-approach)*Math.min(1,dt*4.2);
+const moving=speedNorm>.04;
+const bobAmp=isRunning?5.6:3.4;
+const bob=moving?Math.sin(stepPhase)*bobAmp*(.4+speedNorm):Math.sin(t*1.4)*.8; // head bob / breathing
+const roll=moving?Math.sin(stepPhase*.5)*(isRunning?.011:.006):0;
+if(mode==='walk'){ctx.save();ctx.translate(W/2,H/2+bob);ctx.rotate(roll);ctx.translate(-W/2,-H/2);
+ drawCorridor(W,H,t);ctx.restore();return}
 const a=areaById(cur),landH=a.land?H*a.land:0,waterY=landH;
 const ap=approach;
-const mx=lerp(W*.145,W*.012,ap),top=lerp(H*.175,H*.022,ap),bot=lerp(H*.795,H*.985,ap);
-const tankX=mx-yaw*W*.028,tankW=W-2*mx,tankH=bot-top;
+// Wide horizontal great-tank window (never square / screen-like), uniform
+// internal scale so fish keep their real proportions.
+const mx=lerp(W*.045,0,ap),tankW=W-2*mx;
+const tankH=tankW*lerp(.64,.90,ap); // wide horizontal great tank, never square
+const tankCY=H*lerp(.495,.515,ap),top=tankCY-tankH/2,bot=tankCY+tankH/2;
+const tankX=mx-yaw*W*.028;
+const tScale=tankW/W, yScale=tankH/H, yComp=tScale/yScale;
 tankRect={x:tankX,y:top+bob,w:tankW,h:tankH};
 ctx.save();ctx.translate(W/2,H/2+bob);ctx.rotate(roll);ctx.translate(-W/2,-H/2);
 drawHall(W,H,t,top,bot,tankX,tankW,ap);
 // tank window: everything inside is drawn in tank coordinates and clipped to the glass
 ctx.save();rr(tankX,top,tankW,tankH,lerp(20,6,ap));ctx.clip();
-ctx.translate(tankX-yaw*W*.02,top);ctx.scale(tankW/W,tankH/H);
+ctx.translate(tankX-yaw*W*.02,top);ctx.scale(tScale,yScale);
 // sky / land
 let g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,S.night?'#10243d':a.sky[0]);g.addColorStop(1,S.night?'#1b3a5c':a.sky[1]);ctx.fillStyle=g;ctx.fillRect(-W,-H,W*3,H*3);
 const photoBg=window.drawPhotoBg&&drawPhotoBg(W,H,waterY,t,cur,a,walkX-Math.round(walkX));
@@ -388,11 +668,11 @@ if(!photoBg){ctx.fillStyle=cur==='coral'?'#d9b77c':a.ground;ctx.beginPath();ctx.
 if(cur==='coral'&&!photoBg){['#ff7f9e','#ff9f43','#c56cf0'].forEach((c,i)=>{ctx.strokeStyle=c;ctx.lineWidth=7;for(let k=0;k<6;k++){const x=W*(.08+i*.35+k*.035);ctx.beginPath();ctx.moveTo(x,H);ctx.quadraticCurveTo(x+18,H-55,x-8,H-95-k*7);ctx.stroke()}})}
 drawBackdropDetails(W,H,waterY,t,cur,a);
 // decor (behind/front by y)
-S.decor.filter(d=>d.area===cur).forEach(d=>{const m=DECOR.find(x=>x.id===d.id);ctx.save();ctx.translate(d.x*W,d.y*H);ctx.scale(d.scale||1,d.scale||1);ctx.rotate(d.rot||0);if(!(window.drawPhotoDecor&&drawPhotoDecor(m?m.name:'岩',t)))drawDecorReal(m?m.name:'岩',t);ctx.restore()});
+S.decor.filter(d=>d.area===cur).forEach(d=>{const m=DECOR.find(x=>x.id===d.id);ctx.save();ctx.translate(d.x*W,d.y*H);ctx.scale(d.scale||1,(d.scale||1)*yComp);ctx.rotate(d.rot||0);if(!(window.drawPhotoDecor&&drawPhotoDecor(m?m.name:'岩',t)))drawDecorReal(m?m.name:'岩',t);ctx.restore()});
 // bubbles only in water
 ctx.strokeStyle='rgba(255,255,255,.65)';bubbles.forEach(b=>{b.y-=b.s*dt;if(b.y<0)b.y=1;const y=waterY+b.y*(H-waterY);ctx.beginPath();ctx.arc(b.x*W+Math.sin(t+b.x*9)*4,y,b.r,0,7);ctx.stroke()});
 // food only in water
-foods=foods.filter(f=>t-f.t<4);foods.forEach((f,i)=>{drawFoodReal(f.x*W+Math.sin(t*2+i)*4,waterY+((t-f.t)*.08+f.y)*(H-waterY),i,t)});
+foods=foods.filter(f=>t-f.t<4);foods.forEach((f,i)=>{ctx.save();ctx.translate(f.x*W+Math.sin(t*2+i)*4,waterY+((t-f.t)*.08+f.y)*(H-waterY));ctx.scale(1,yComp);drawFoodReal(0,0,i,t);ctx.restore()});
 // entities sorted by depth
 entities.sort((x,y)=>x.depth-y.depth).forEach(e=>{const sp=e.sp;e.timer-=dt;
 const len=realLengthPx(sp.size,sp.land&&e.mode==='land'?.88:e.depth,W);
@@ -405,17 +685,66 @@ if(sp.land){if(e.timer<0){e.mode=e.mode==='land'?'water':'land';e.timer=5+Math.r
 else if(sp.type==='garden_eel'){e.x=e.x;e.y=.96;e.dir=1}
 else{e.x+=e.dir*speed*dt*10;if(e.x<.04||e.x>.96)e.dir*=-1;const minY=(waterY+42)/H;e.y+=Math.sin(t*.7+e.ph)*.0007;e.y=Math.max(minY,Math.min(.9,e.y))}
 const x=e.x*W-(walkX-areaIndex(cur))*W*.55,y=e.y*H+(sp.land&&e.mode==='land'?-h*.45:Math.sin(t*2+e.ph)*4);
-ctx.save();ctx.translate(x,y);ctx.globalAlpha=1; // never translucent
+ctx.save();ctx.translate(x,y);ctx.scale(1,yComp);ctx.globalAlpha=1; // never translucent
 ctx.shadowColor='rgba(0,0,0,.35)';ctx.shadowBlur=10*e.depth;ctx.shadowOffsetY=8*e.depth;
 if(e.depth<.45)ctx.filter='blur(1.2px) saturate(.75) brightness(1.05)';else if(e.depth>.85)ctx.filter='saturate(1.15)';
 fishShape(e,w,h,t);ctx.restore()});
 if(!entities.length){ctx.fillStyle='#ffffffdd';ctx.font='bold 17px sans-serif';ctx.textAlign='center';ctx.fillText('このエリアは空きです。下のガチャで迎えよう',W/2,H*.55)}
 ctx.restore(); // un-clip tank
-// tank frame + sill
-ctx.save();ctx.strokeStyle='rgba(8,26,42,.95)';ctx.lineWidth=lerp(10,3,ap);
+// --- tank depth: inner side walls, floor, water surface, glass sheen ---
+ctx.save();rr(tankX,top,tankW,tankH,lerp(20,6,ap));ctx.clip();
+const inset=tankW*.085; // how far the back wall sits behind the glass
+// left / right inner walls (trapezoids receding to the back wall)
+[[tankX,1],[tankX+tankW,-1]].forEach(([ex,dir])=>{
+ const wg3=ctx.createLinearGradient(ex,0,ex+dir*inset*1.7,0);
+ wg3.addColorStop(0,'rgba(2,20,38,.66)');wg3.addColorStop(1,'rgba(2,20,38,0)');
+ ctx.fillStyle=wg3;ctx.beginPath();
+ ctx.moveTo(ex,top);ctx.lineTo(ex+dir*inset,top+tankH*.075);
+ ctx.lineTo(ex+dir*inset,bot-tankH*.11);ctx.lineTo(ex,bot);ctx.closePath();ctx.fill()});
+// tank floor / sand bed receding to the back
+const flg=ctx.createLinearGradient(0,bot-tankH*.16,0,bot);
+flg.addColorStop(0,'rgba(196,172,124,.18)');flg.addColorStop(.55,'rgba(176,150,104,.5)');flg.addColorStop(1,'rgba(74,60,38,.88)');
+ctx.fillStyle=flg;ctx.beginPath();
+ctx.moveTo(tankX,bot);ctx.lineTo(tankX+inset,bot-tankH*.11);
+ctx.lineTo(tankX+tankW-inset,bot-tankH*.11);ctx.lineTo(tankX+tankW,bot);ctx.closePath();ctx.fill();
+ctx.strokeStyle='rgba(255,240,200,.28)';ctx.lineWidth=1.2;
+ctx.beginPath();ctx.moveTo(tankX+inset,bot-tankH*.11);ctx.lineTo(tankX+tankW-inset,bot-tankH*.11);ctx.stroke();
+// water surface seen from slightly below + top inner wall
+const tpg=ctx.createLinearGradient(0,top,0,top+tankH*.14);
+tpg.addColorStop(0,'rgba(190,235,255,.5)');tpg.addColorStop(1,'rgba(190,235,255,0)');
+ctx.fillStyle=tpg;ctx.beginPath();
+ctx.moveTo(tankX,top);ctx.lineTo(tankX+tankW,top);
+ctx.lineTo(tankX+tankW-inset,top+tankH*.075);ctx.lineTo(tankX+inset,top+tankH*.075);ctx.closePath();ctx.fill();
+ctx.strokeStyle='rgba(255,255,255,.65)';ctx.lineWidth=1.6;
+ctx.beginPath();for(let x=tankX+inset;x<=tankX+tankW-inset;x+=16)
+ ctx.lineTo(x,top+tankH*.075+Math.sin(x*.05+t*2.2)*1.8);ctx.stroke();
+// depth haze toward the back + diagonal glass sheen that shifts with your gaze
+const hz2=ctx.createRadialGradient(W/2,(top+bot)/2,tankW*.18,W/2,(top+bot)/2,tankW*.72);
+hz2.addColorStop(0,'rgba(40,130,190,0)');hz2.addColorStop(1,'rgba(16,80,140,.30)');
+ctx.fillStyle=hz2;ctx.fillRect(tankX,top,tankW,tankH);
+const sheenX=tankX+tankW*(.34-yaw*.30);
+const sg2=ctx.createLinearGradient(sheenX,top,sheenX+tankW*.30,bot);
+sg2.addColorStop(0,'rgba(255,255,255,0)');sg2.addColorStop(.45,'rgba(255,255,255,.17)');
+sg2.addColorStop(.65,'rgba(255,255,255,.04)');sg2.addColorStop(1,'rgba(255,255,255,0)');
+ctx.fillStyle=sg2;ctx.fillRect(tankX,top,tankW,tankH);
+ctx.restore();
+// thick glass + brass frame with bevel and sill ledge
+ctx.save();ctx.lineJoin='round';
+ctx.strokeStyle='rgba(6,24,40,.97)';ctx.lineWidth=lerp(17,9,ap);
 rr(tankX,top,tankW,tankH,lerp(20,6,ap));ctx.stroke();
-ctx.strokeStyle='rgba(201,163,92,.75)';ctx.lineWidth=1.6;
-rr(tankX+3,top+3,tankW-6,tankH-6,lerp(17,5,ap));ctx.stroke();ctx.restore();
+ctx.strokeStyle='rgba(201,163,92,.9)';ctx.lineWidth=2.2;
+rr(tankX+4,top+4,tankW-8,tankH-8,lerp(17,5,ap));ctx.stroke();
+// aqua glass-thickness edge inside the frame
+ctx.strokeStyle='rgba(150,230,250,.75)';ctx.lineWidth=lerp(5,3.4,ap);
+rr(tankX+9,top+9,tankW-18,tankH-18,lerp(14,4,ap));ctx.stroke();
+ctx.strokeStyle='rgba(255,255,255,.45)';ctx.lineWidth=1.4;
+rr(tankX+13,top+13,tankW-26,tankH-26,lerp(12,4,ap));ctx.stroke();
+// sill ledge below the glass, catching tank light
+const sillG=ctx.createLinearGradient(0,bot,0,bot+26);
+sillG.addColorStop(0,'#1d4a6a');sillG.addColorStop(.25,'#123650');sillG.addColorStop(1,'#050f1a');
+ctx.fillStyle=sillG;rr(tankX-10,bot+5,tankW+20,24,8);ctx.fill();
+ctx.fillStyle='rgba(140,215,250,.35)';rr(tankX-10,bot+5,tankW+20,4,2);ctx.fill();
+ctx.restore();
 // passing pillar between tanks (sweeps across your view as you walk)
 const frac2=walkX-Math.round(walkX);
 if(Math.abs(frac2)>.13){const px=W/2-frac2*W*1.18,pw=W*(.055+Math.abs(frac2)*.13);
@@ -444,7 +773,7 @@ if(ap<.86){ctx.globalAlpha=Math.min(1,(.86-ap)/.3);
 AREAS.forEach((ar,i)=>{const mx2=W*.5+(i-(AREAS.length-1)/2)*30,my=H-16;
  ctx.fillStyle=i===areaIndex(cur)?'#ffb020':'rgba(255,255,255,.45)';
  ctx.beginPath();ctx.arc(mx2,my,i===areaIndex(cur)?6.5:4.2,0,7);ctx.fill()});
-if(!moving){ctx.font='12px sans-serif';const hint='左右ドラッグで歩く ・ 上へドラッグ／ピンチで水槽に近づく';
+if(!moving){ctx.font='12px sans-serif';const hint='スティック上／ピンチでガラスに近づく ・ ドラッグで見回す';
  const hw=Math.min(W-24,((ctx.measureText&&ctx.measureText(hint)&&ctx.measureText(hint).width)||hint.length*12)+28);ctx.fillStyle='rgba(5,22,36,.78)';
  rr(W*.5-hw/2,H-46,hw,24,12);ctx.fill();ctx.strokeStyle='rgba(201,163,92,.55)';ctx.lineWidth=1;ctx.stroke();
  ctx.fillStyle='rgba(253,246,227,.95)';ctx.fillText(hint,W*.5,H-30)}
@@ -454,45 +783,335 @@ const gg=ctx.createLinearGradient(0,0,W,H);gg.addColorStop(0,'rgba(255,255,255,.
 if(showAnim)drawShow(W,H,t);
 ctx.restore();}
 requestAnimationFrame(draw);
-function drawShow(W,H,t){const p=(t-showAnim.t)/9;if(p>1){showAnim=null;return}const jump=Math.sin(Math.min(1,p)*Math.PI),x=W*(.15+.7*p),y=H*.72-jump*H*.52;
-ctx.fillStyle='#bfe9ff';ctx.fillRect(0,0,W,H*.30);ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(W*.85,H*.12,28,0,7);ctx.fill();
-ctx.strokeStyle='#888';ctx.beginPath();ctx.moveTo(W*.62,0);ctx.lineTo(W*.62,H*.18);ctx.stroke();ctx.fillStyle='#ff4757';ctx.beginPath();ctx.arc(W*.62,H*.21,17,0,7);ctx.fill();
-const sp=showAnim.sp,e={sp,dir:1,ph:0,mode:'water'};ctx.save();ctx.translate(x,y);ctx.rotate(-.5+jump);const showLen=realLengthPx(sp.size,.92,W)*1.12;fishShape(e,showLen,showLen*.36,t);ctx.restore();
-// diver/instructor (human scale, wetsuit)
-ctx.save();ctx.translate(x-showLen*.42,y+35);ctx.rotate(-.25);const dsc=realLengthPx(170,.92,W)/105;ctx.scale(dsc,dsc);
-ctx.strokeStyle='#16222e';ctx.lineCap='round';ctx.lineWidth=11;
-ctx.beginPath();ctx.moveTo(0,-6);ctx.lineTo(-30,30);ctx.moveTo(0,-6);ctx.lineTo(22,34);ctx.stroke();
-ctx.strokeStyle='#1e3448';ctx.lineWidth=13;ctx.beginPath();ctx.moveTo(0,-34);ctx.lineTo(0,-4);ctx.stroke();
-ctx.strokeStyle='#16222e';ctx.lineWidth=9;ctx.beginPath();ctx.moveTo(0,-26);ctx.lineTo(34,-42);ctx.moveTo(0,-24);ctx.lineTo(-26,-6);ctx.stroke();
-ctx.fillStyle='#f2c49b';ctx.beginPath();ctx.arc(2,-48,13,0,7);ctx.fill();
-ctx.fillStyle='#241a12';ctx.beginPath();ctx.arc(0,-54,13,Math.PI,0);ctx.fill();
-ctx.strokeStyle='rgba(20,40,60,.85)';ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(-8,-48);ctx.lineTo(14,-48);ctx.stroke();
-ctx.fillStyle='#ffd21f';ctx.beginPath();ctx.ellipse(-34,36,13,5,.5,0,7);ctx.ellipse(27,40,13,5,-.4,0,7);ctx.fill();
-ctx.restore();
-ctx.fillStyle='#fff';for(let i=0;i<28;i++){ctx.beginPath();ctx.arc(x+(Math.random()-.5)*150,H*.74-Math.random()*jump*70,3,0,7);ctx.fill()}
-ctx.fillStyle='#123';ctx.font='bold 22px sans-serif';ctx.textAlign='center';ctx.fillText(showAnim.title,W/2,42)}
-// pointer: first-person controls. Left/right drag = walk along the hall + look,
-// up drag / pinch = step toward the glass, down drag = step back.
+// --- Show: stadium pool ringed by stands, trainer signals, real repertoire ---
+// Dolphin: hurdle jump / spin jump / ball-touch high jump / trainer ride.
+// Orca: sky rocket / tail splash on the audience / high jump / rostrum ride.
+function whistle(){if(!AC||S.muted)return;try{const o=AC.createOscillator(),g=AC.createGain();
+ o.type='sine';o.frequency.setValueAtTime(2350,AC.currentTime);
+ o.frequency.exponentialRampToValueAtTime(2900,AC.currentTime+.09);
+ g.gain.setValueAtTime(.045,AC.currentTime);g.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+.16);
+ o.connect(g).connect(master);o.start();o.stop(AC.currentTime+.18)}catch(e){}}
+function splashSound(big){if(!AC||S.muted)return;try{
+ const len=AC.sampleRate*.5,buf=AC.createBuffer(1,len,AC.sampleRate),d=buf.getChannelData(0);
+ for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,1.6);
+ const src=AC.createBufferSource();src.buffer=buf;
+ const f=AC.createBiquadFilter();f.type='lowpass';f.frequency.value=big?900:1400;
+ const g=AC.createGain();g.gain.value=big?.22:.13;
+ src.connect(f).connect(g).connect(master);src.start()}catch(e){}}
+function drawTrainer(x,y,h,pose,t){
+ // photoreal-leaning trainer: wetsuit shading, skin, hair bun, posed arms/legs
+ ctx.save();ctx.translate(x,y);const u=h/100;
+ ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();ctx.ellipse(0,2,u*17,u*3.4,0,0,7);ctx.fill();
+ const suit=ctx.createLinearGradient(-u*11,0,u*11,0);
+ suit.addColorStop(0,'#0d1b28');suit.addColorStop(.45,'#274b66');suit.addColorStop(.72,'#16344c');suit.addColorStop(1,'#08141f');
+ const skin=ctx.createRadialGradient(-u*2,-u*86,u*2,0,-u*84,u*11);
+ skin.addColorStop(0,'#ffd9b8');skin.addColorStop(.6,'#f2c49b');skin.addColorStop(1,'#d99e6a');
+ ctx.lineCap='round';
+ // legs (pose: stand / ride / fly / swim)
+ const legPose={stand:[[-6,-44,-8,-3],[6,-44,9,-3]],signal:[[-6,-44,-9,-3],[6,-44,9,-3]],
+  ride:[[-5,-46,-13,-6],[6,-46,14,-8]],fly:[[-5,-46,-16,-14],[6,-46,18,-20]],
+  wave:[[-6,-44,-8,-3],[6,-44,9,-3]]}[pose]||[[-6,-44,-8,-3],[6,-44,9,-3]];
+ legPose.forEach(([x1,y1,x2,y2])=>{ctx.strokeStyle=suit;ctx.lineWidth=u*9.5;
+  ctx.beginPath();ctx.moveTo(x1*u,y1*u);ctx.lineTo(x2*u,y2*u);ctx.stroke();
+  ctx.fillStyle='#10161e';ctx.beginPath();ctx.ellipse(x2*u,y2*u,u*6.5,u*2.6,0,0,7);ctx.fill()});
+ // torso with chest shading + team stripe
+ ctx.fillStyle=suit;ctx.beginPath();
+ ctx.moveTo(-u*10,-u*76);ctx.quadraticCurveTo(0,-u*82,u*10,-u*76);
+ ctx.lineTo(u*8,-u*42);ctx.quadraticCurveTo(0,-u*38,-u*8,-u*42);ctx.closePath();ctx.fill();
+ ctx.fillStyle='rgba(64,180,230,.85)';ctx.fillRect(-u*9.4,-u*68,u*18.8,u*4.6);
+ ctx.fillStyle='rgba(255,255,255,.20)';ctx.beginPath();ctx.ellipse(-u*4,-u*62,u*3.4,u*13,.15,0,7);ctx.fill();
+ // arms by pose: signal = one arm up with whistle hand; fly = spread; wave = waving
+ const armPose={stand:[[-9,-72,-17,-46],[9,-72,17,-46]],
+  signal:[[-9,-72,-18,-50],[9,-72,20,-96]],
+  ride:[[-9,-72,-24,-62],[9,-72,24,-64]],
+  fly:[[-9,-72,-30,-84],[9,-72,30,-88]],
+  wave:[[-9,-72,-17,-46],[9,-72,22,-94+Math.sin(t*7)*5]]}[pose]||[[-9,-72,-17,-46],[9,-72,17,-46]];
+ armPose.forEach(([x1,y1,x2,y2])=>{ctx.strokeStyle=suit;ctx.lineWidth=u*8;
+  ctx.beginPath();ctx.moveTo(x1*u,y1*u);ctx.lineTo(x2*u,y2*u);ctx.stroke();
+  ctx.fillStyle=skin;ctx.beginPath();ctx.arc(x2*u,y2*u,u*4.2,0,7);ctx.fill()});
+ // head: face, hair with bun, goggles pushed up
+ ctx.fillStyle=skin;ctx.beginPath();ctx.arc(0,-u*86,u*10.5,0,7);ctx.fill();
+ ctx.fillStyle='#2a1c12';ctx.beginPath();ctx.arc(0,-u*90,u*10.8,Math.PI*.92,Math.PI*2.08);ctx.fill();
+ ctx.beginPath();ctx.arc(u*8,-u*97,u*4.6,0,7);ctx.fill(); // bun
+ ctx.strokeStyle='rgba(20,50,80,.9)';ctx.lineWidth=u*3.4;
+ ctx.beginPath();ctx.moveTo(-u*9,-u*93);ctx.quadraticCurveTo(0,-u*97,u*9,-u*93);ctx.stroke();
+ ctx.fillStyle='rgba(30,30,36,.85)';
+ ctx.beginPath();ctx.arc(-u*3.6,-u*86,u*1.25,0,7);ctx.arc(u*3.6,-u*86,u*1.25,0,7);ctx.fill();
+ ctx.strokeStyle='rgba(150,80,60,.8)';ctx.lineWidth=u*1.5;
+ ctx.beginPath();ctx.arc(0,-u*81.5,u*3.4,.15*Math.PI,.85*Math.PI);ctx.stroke();
+ ctx.restore()}
+function drawCrowd(W,H,t,excite){
+ // tiered stands wrapping the pool: rows of people, arms up when excited
+ const skins=['#f2c49b','#e8b88a','#d99e6a','#f7cf9f'],tops=['#315a7a','#e85a6a','#2e7d6b','#f2b83a','#5a4a7a','#e8ecee','#c0392b','#1b7fae'];
+ for(let row=0;row<5;row++){const y=H*(.155+row*.052),n=26-row*2,sc=.62+row*.17;
+  ctx.fillStyle=row%2?'rgba(16,44,68,.92)':'rgba(22,58,86,.92)';
+  ctx.fillRect(0,y+13*sc,W,15*sc);
+  for(let i=0;i<n;i++){const seed=(row*31+i*17)%97;
+   const x=W*(i+.5)/n+Math.sin(seed)*4,bob=Math.abs(Math.sin(t*(2.2+excite*2.4)+seed))*3.4*sc*(0.4+excite);
+   const hy=y-bob;
+   ctx.fillStyle=tops[seed%tops.length];
+   rr(x-6.4*sc,hy,12.8*sc,15*sc,4*sc);ctx.fill();
+   ctx.fillStyle=skins[seed%skins.length];
+   ctx.beginPath();ctx.arc(x,hy-4.6*sc,4.9*sc,0,7);ctx.fill();
+   ctx.fillStyle='rgba(30,22,16,.9)';
+   ctx.beginPath();ctx.arc(x,hy-6.2*sc,4.9*sc,Math.PI,0);ctx.fill();
+   if(excite>.45&&(seed%3!==0)){ctx.strokeStyle=tops[seed%tops.length];ctx.lineWidth=3.4*sc;ctx.lineCap='round';
+    const wv=Math.sin(t*8+seed)*3*sc;
+    ctx.beginPath();ctx.moveTo(x-5*sc,hy+3*sc);ctx.lineTo(x-10*sc,hy-9*sc+wv);
+    ctx.moveTo(x+5*sc,hy+3*sc);ctx.lineTo(x+10*sc,hy-9*sc-wv);ctx.stroke()}}}}
+function splashBurst(x,y,scale,phase,big){
+ // deterministic droplets with gravity + mist + expanding ripples
+ if(phase<0||phase>1)return;
+ const n=big?90:56;
+ for(let i=0;i<n;i++){const seed=(i*37)%101/101,ang=-Math.PI*(.12+seed*.76);
+  const v=(big?230:165)*scale*(0.45+((i*53)%97)/97*.85);
+  const px=x+Math.cos(ang)*v*phase,py=y+Math.sin(ang)*v*phase+330*scale*phase*phase;
+  if(py>y+6)continue;
+  ctx.fillStyle=`rgba(235,250,255,${.9*(1-phase)})`;
+  ctx.beginPath();ctx.arc(px,py,(1.4+seed*3.2)*scale*(1-phase*.5),0,7);ctx.fill()}
+ const mist=ctx.createRadialGradient(x,y-14*scale,2,x,y-14*scale,86*scale*(0.4+phase));
+ mist.addColorStop(0,`rgba(255,255,255,${.5*(1-phase)})`);mist.addColorStop(1,'rgba(255,255,255,0)');
+ ctx.fillStyle=mist;ctx.beginPath();ctx.arc(x,y-14*scale,86*scale*(0.4+phase),0,7);ctx.fill();
+ ctx.strokeStyle=`rgba(255,255,255,${.65*(1-phase)})`;ctx.lineWidth=2.4*scale;
+ [0.5,0.85,1.25].forEach((f,k)=>{ctx.beginPath();
+  ctx.ellipse(x,y,(26+phase*150*f)*scale,(6+phase*30*f)*scale,0,0,7);ctx.stroke()})}
+function drawShow(W,H,t){
+ const DUR=12.6,p=(t-showAnim.t)/DUR;
+ if(p>1){showAnim=null;return}
+ const sp=showAnim.sp,big=showAnim.big;
+ const acts=sp.type==='orca'?['signal','skyrocket','tailsplash','highjump','ride']
+  :sp.type==='dolphin'?['signal','hurdle','spin','ball','ride']
+  :['signal','hurdle','spin','ball','ride'];
+ const actDur=DUR/acts.length,ai=Math.min(acts.length-1,Math.floor((t-showAnim.t)/actDur));
+ const act=acts[ai],ap=((t-showAnim.t)-ai*actDur)/actDur;
+ if(showAnim.actIdx!==ai){showAnim.actIdx=ai;
+  if(act==='signal')whistle();else{whistle();setTimeout(()=>splashSound(big),act==='tailsplash'?650:420);cheer()}}
+ const actName={signal:'トレーナーの合図',hurdle:'ハードルジャンプ',spin:'スピンジャンプ',
+  ball:'ボールタッチ・ハイジャンプ',ride:big?'トレーナーを乗せて回遊':'トレーナーを背に乗せて',
+  skyrocket:'スカイロケット',tailsplash:'テールスプラッシュ！',highjump:'ハイジャンプ'}[act];
+ const excite=act==='signal'?.25:.55+Math.sin(Math.min(1,ap)*Math.PI)*.45;
+ // --- stadium: sky, stands, pool ---
+ const sky=ctx.createLinearGradient(0,0,0,H*.5);
+ sky.addColorStop(0,S.night?'#0a1e38':'#7ec8ee');sky.addColorStop(1,S.night?'#16365a':'#d8f2fd');
+ ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+ if(!S.night){ctx.fillStyle='rgba(255,250,220,.95)';ctx.beginPath();ctx.arc(W*.86,H*.075,24,0,7);ctx.fill();
+  const sun=ctx.createRadialGradient(W*.86,H*.075,8,W*.86,H*.075,86);
+  sun.addColorStop(0,'rgba(255,244,190,.55)');sun.addColorStop(1,'rgba(255,244,190,0)');
+  ctx.fillStyle=sun;ctx.fillRect(W*.86-86,H*.075-86,172,172);
+  ctx.fillStyle='rgba(255,255,255,.85)';
+  [[.16,.06,52],[.42,.045,38],[.66,.08,44]].forEach(([fx,fy,r])=>{
+   ctx.beginPath();ctx.ellipse(W*fx,H*fy,r,r*.34,0,0,7);ctx.ellipse(W*fx+r*.5,H*fy+4,r*.62,r*.28,0,0,7);ctx.fill()})}
+ // roof arc + banners + light beams
+ ctx.strokeStyle='rgba(10,42,68,.85)';ctx.lineWidth=13;
+ ctx.beginPath();ctx.arc(W/2,H*.52,W*.72,Math.PI*1.12,Math.PI*1.88);ctx.stroke();
+ ctx.strokeStyle='rgba(201,163,92,.8)';ctx.lineWidth=2.4;
+ ctx.beginPath();ctx.arc(W/2,H*.52,W*.72,Math.PI*1.12,Math.PI*1.88);ctx.stroke();
+ drawCrowd(W,H,t,excite);
+ const poolY=H*.60;
+ // stage platform at the back of the pool
+ ctx.fillStyle='#e8f2f6';rr(W*.30,poolY-H*.028,W*.40,H*.034,8);ctx.fill();
+ ctx.fillStyle='rgba(20,90,140,.35)';rr(W*.30,poolY+H*.002,W*.40,5,3);ctx.fill();
+ // pool water with perspective, lane sheen, caustic sparkle
+ const wg=ctx.createLinearGradient(0,poolY,0,H);
+ wg.addColorStop(0,'#3fb6e8');wg.addColorStop(.35,'#1593cf');wg.addColorStop(1,'#075a94');
+ ctx.fillStyle=wg;ctx.beginPath();
+ ctx.moveTo(-W*.06,H);ctx.lineTo(W*.06,poolY);ctx.lineTo(W*.94,poolY);ctx.lineTo(W*1.06,H);ctx.closePath();ctx.fill();
+ ctx.strokeStyle='rgba(255,255,255,.5)';ctx.lineWidth=2;
+ ctx.beginPath();for(let x=0;x<=W;x+=16)ctx.lineTo(x,poolY+Math.sin(x*.05+t*2.6)*2);ctx.stroke();
+ for(let i=0;i<46;i++){const sx=((i*173)%1000)/1000*W,sy=poolY+((i*97)%1000)/1000*(H-poolY);
+  ctx.fillStyle=`rgba(255,255,255,${.10+.22*Math.abs(Math.sin(t*2.4+i))})`;
+  ctx.beginPath();ctx.ellipse(sx,sy,7+((i*13)%16),1.8,0,0,7);ctx.fill()}
+ // water curtain jets at the finale
+ if(ai===acts.length-1){ctx.strokeStyle='rgba(210,245,255,.65)';ctx.lineCap='round';
+  for(let i=0;i<9;i++){const jx=W*(.10+i*.10),jh=H*(.20+.07*Math.sin(t*3+i));
+   ctx.lineWidth=3.2;ctx.beginPath();ctx.moveTo(jx,poolY+6);
+   ctx.quadraticCurveTo(jx+8,poolY-jh,jx+22,poolY+10);ctx.stroke()}}
+ const showLen=realLengthPx(sp.size,.94,W)*(big?1.22:1.14);
+ const trainerH=realLengthPx(170,.94,W)*1.14;
+ const e={sp,dir:1,ph:0,mode:'water',depth:.92};
+ const arc=(x0,x1,hgt)=>{const x=lerp(x0,x1,ap),y=poolY-Math.sin(ap*Math.PI)*hgt;
+  const rot=Math.atan2(-Math.cos(ap*Math.PI)*hgt*Math.PI,(x1-x0))*0.9;return[x,y,rot]};
+ let trainerPose='signal',trainerX=W*.5,trainerY=poolY-H*.028;
+ if(act==='signal'){
+  // animal surfaces in front of the stage, trainer gives the hand signal
+  const bobY=poolY+Math.sin(t*2.2)*3;
+  ctx.save();ctx.translate(W*.5,bobY+showLen*.10);
+  ctx.globalAlpha=.96;fishShape(e,showLen,showLen*.36,t);ctx.restore();
+  ctx.strokeStyle='rgba(255,255,255,.6)';ctx.lineWidth=2;
+  ctx.beginPath();ctx.ellipse(W*.5,poolY+4,showLen*.55,9,0,0,7);ctx.stroke();
+  drawTrainer(trainerX,trainerY,trainerH,'signal',t);
+ }else if(act==='hurdle'||act==='spin'||act==='highjump'){
+  // hurdle bar across the pool
+  if(act==='hurdle'){ctx.strokeStyle='#e8ecee';ctx.lineWidth=5;ctx.lineCap='round';
+   ctx.beginPath();ctx.moveTo(W*.5,poolY+8);ctx.lineTo(W*.5,poolY-H*.17);ctx.stroke();
+   ctx.strokeStyle='#ff4757';ctx.lineWidth=7;
+   ctx.beginPath();ctx.moveTo(W*.34,poolY-H*.17);ctx.lineTo(W*.66,poolY-H*.17);ctx.stroke();
+   ctx.fillStyle='#fff';for(let i=0;i<5;i++)ctx.fillRect(W*(.365+i*.062),poolY-H*.17-3.5,12,7)}
+  const hgt=H*(act==='highjump'?.40:act==='spin'?.34:.30)*(big?1.12:1);
+  const [x,y,rot]=arc(W*.14,W*.86,hgt);
+  splashBurst(W*.14,poolY+4,big?1.25:.9,ap*2.1,big);
+  ctx.save();ctx.translate(x,y);ctx.rotate(rot);
+  if(act==='spin')ctx.scale(Math.cos(ap*Math.PI*4)*.92+.08,1); // barrel roll
+  ctx.shadowColor='rgba(0,30,60,.4)';ctx.shadowBlur=14;ctx.shadowOffsetY=12;
+  fishShape(e,showLen,showLen*.36,t);ctx.restore();
+  // droplets trailing off the body
+  for(let i=0;i<22;i++){const seed=(i*41)%97/97;
+   ctx.fillStyle=`rgba(240,252,255,${.75*(1-ap*.6)})`;
+   ctx.beginPath();ctx.arc(x-showLen*.4+seed*showLen*.8,y+showLen*.16+seed*36*ap+((i*29)%23),1.6+seed*2.4,0,7);ctx.fill()}
+  splashBurst(W*.86,poolY+4,big?1.45:1.05,(ap-.72)*3.4,big);
+  drawTrainer(trainerX,trainerY,trainerH,ap>.75?'wave':'signal',t);
+ }else if(act==='ball'){
+  // hanging ball on a long bar; nose touches it at the peak, ball swings
+  const ballX=W*.56,ballY=poolY-H*.415,swing=ap>.5?Math.sin((ap-.5)*Math.PI*3)*.5*(1-ap):0;
+  ctx.strokeStyle='rgba(40,60,80,.9)';ctx.lineWidth=3.4;
+  ctx.beginPath();ctx.moveTo(W*.5,H*.045);ctx.lineTo(ballX+Math.sin(swing)*44,ballY-17);ctx.stroke();
+  const bx=ballX+Math.sin(swing)*44,by=ballY+Math.abs(Math.sin(swing))*8;
+  const bg2=ctx.createRadialGradient(bx-6,by-7,3,bx,by,19);
+  bg2.addColorStop(0,'#ffb3ab');bg2.addColorStop(.5,'#ff4757');bg2.addColorStop(1,'#c81e3a');
+  ctx.fillStyle=bg2;ctx.beginPath();ctx.arc(bx,by,17,0,7);ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,.75)';ctx.beginPath();ctx.ellipse(bx-6,by-7,5,3.4,-.6,0,7);ctx.fill();
+  const [x,y,rot]=arc(W*.20,W*.80,H*.40);
+  splashBurst(W*.20,poolY+4,.95,ap*2.1,false);
+  ctx.save();ctx.translate(x,y);ctx.rotate(rot*.82);
+  ctx.shadowColor='rgba(0,30,60,.4)';ctx.shadowBlur=14;ctx.shadowOffsetY=12;
+  fishShape(e,showLen,showLen*.36,t);ctx.restore();
+  if(ap>.44&&ap<.62){ctx.strokeStyle=`rgba(255,230,150,${1-Math.abs(ap-.53)*9})`;ctx.lineWidth=3;
+   ctx.beginPath();ctx.arc(bx,by,26+Math.abs(ap-.53)*160,0,7);ctx.stroke()}
+  splashBurst(W*.80,poolY+4,1.1,(ap-.74)*3.6,false);
+  drawTrainer(trainerX,trainerY,trainerH,ap>.7?'wave':'signal',t);
+ }else if(act==='skyrocket'){
+  // orca rises vertically and launches the trainer off its rostrum
+  const rise=Math.sin(Math.min(1,ap*1.15)*Math.PI*.5);
+  const oy=poolY+showLen*.30-rise*showLen*.78;
+  ctx.save();ctx.translate(W*.5,oy);ctx.rotate(-Math.PI/2+Math.sin(ap*Math.PI)*.35);
+  ctx.shadowColor='rgba(0,30,60,.45)';ctx.shadowBlur=16;ctx.shadowOffsetY=14;
+  fishShape(e,showLen,showLen*.36,t);ctx.restore();
+  splashBurst(W*.5,poolY+6,1.5,ap*1.7,true);
+  const launch=clamp((ap-.30)/.62,0,1);
+  const tx=W*.5+launch*W*.20,ty=oy-showLen*.52-Math.sin(launch*Math.PI)*H*.30+launch*launch*H*.16;
+  drawTrainer(tx,ty,trainerH,launch<.85?'fly':'wave',t);
+  if(launch>.9)splashBurst(tx,poolY+8,1.0,(launch-.9)*9,false);
+ }else if(act==='tailsplash'){
+  // tail slaps the surface and sheets water over the front rows (and camera)
+  const slap=Math.sin(clamp(ap*1.25,0,1)*Math.PI);
+  ctx.save();ctx.translate(W*.5,poolY+showLen*.16);ctx.rotate(Math.PI*.86-slap*.5);
+  fishShape(e,showLen,showLen*.36,t);ctx.restore();
+  splashBurst(W*.5,poolY+4,1.65,ap*1.5,true);
+  if(ap>.34){const f=clamp((ap-.34)/.5,0,1);
+   for(let i=0;i<70;i++){const seed=(i*47)%101/101,seed2=(i*31)%89/89;
+    const px=W*(.5+(seed-.5)*1.15*f),py=poolY-H*.06-f*H*.34+seed2*H*.30*f+160*f*f;
+    ctx.fillStyle=`rgba(238,250,255,${.85*(1-f*.55)})`;
+    ctx.beginPath();ctx.arc(px,py,1.8+seed2*3.6,0,7);ctx.fill()}
+   // droplets on the camera lens
+   for(let i=0;i<16;i++){const seed=(i*61)%101/101,seed2=(i*43)%97/97;
+    ctx.fillStyle=`rgba(220,245,255,${.34*f})`;
+    ctx.beginPath();ctx.arc(seed*W,H*(.25+seed2*.7),3+seed2*7,0,7);ctx.fill();
+    ctx.fillStyle=`rgba(255,255,255,${.5*f})`;
+    ctx.beginPath();ctx.arc(seed*W-2,H*(.25+seed2*.7)-2,1.4,0,7);ctx.fill()}}
+  drawTrainer(W*.30,trainerY,trainerH,'wave',t);
+ }else if(act==='ride'){
+  // trainer rides the back / rostrum across the pool, wake trailing
+  const x=lerp(W*.12,W*.88,ap),y=poolY+Math.sin(t*2.6)*3;
+  ctx.strokeStyle='rgba(255,255,255,.75)';ctx.lineWidth=3;ctx.lineCap='round';
+  for(let k=0;k<3;k++){ctx.beginPath();
+   ctx.moveTo(x-showLen*.45,y+8+k*7);
+   ctx.quadraticCurveTo(x-showLen*.85,y+14+k*10,x-showLen*1.25,y+6+k*13);ctx.stroke()}
+  splashBurst(x-showLen*.5,poolY+6,.8,.35+Math.sin(t*5)*.12,big);
+  ctx.save();ctx.translate(x,y+showLen*.10);
+  ctx.shadowColor='rgba(0,30,60,.4)';ctx.shadowBlur=12;ctx.shadowOffsetY=10;
+  fishShape(e,showLen,showLen*.36,t);ctx.restore();
+  drawTrainer(x+showLen*.06,y-showLen*.10,trainerH,'ride',t);
+ }
+ // title plate + act name + progress dots
+ ctx.save();ctx.textAlign='center';
+ ctx.fillStyle='rgba(5,22,36,.88)';rr(W*.5-132,14,264,58,14);ctx.fill();
+ ctx.strokeStyle='rgba(201,163,92,.85)';ctx.lineWidth=1.4;ctx.stroke();
+ ctx.fillStyle='#fdf6e3';ctx.font='600 20px "Hiragino Mincho ProN","Yu Mincho",serif';
+ ctx.fillText(showAnim.title,W*.5,40);
+ ctx.font='13px sans-serif';ctx.fillStyle='#e8cf96';ctx.fillText(actName,W*.5,61);
+ acts.forEach((_,i)=>{ctx.fillStyle=i===ai?'#ffb020':'rgba(255,255,255,.5)';
+  ctx.beginPath();ctx.arc(W*.5+(i-(acts.length-1)/2)*18,84,i===ai?5:3.4,0,7);ctx.fill()});
+ ctx.restore();
+ const vg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.42,W/2,H/2,Math.max(W,H)*.82);
+ vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,16,36,.30)');
+ ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);
+}
+// pointer: drag = look around (yaw/pitch). Tap a corridor tank = frontal view.
+// Pinch / wheel in frontal view = step to/from the glass.
 // Decor can be dragged once you are close to the glass (approach > .45).
-let pointers=new Map(),pinchD=0;
-cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+let pointers=new Map(),pinchD=0,tapStart=null;
+function pointInQuad(x,y,pts){let inside=false;
+ for(let i=0,j=pts.length-1;i<pts.length;j=i++){
+  const xi=pts[i][0],yi=pts[i][1],xj=pts[j][0],yj=pts[j][1];
+  if(((yi>y)!==(yj>y))&&(x<(xj-xi)*(y-yi)/(yj-yi)+xi))inside=!inside}
+ return inside}
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);
+pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+if(pointers.size===1)tapStart={x:e.clientX,y:e.clientY,t:Date.now()};
 dragDecor=null;
-if(approach>.45&&tankRect){const r=cv.getBoundingClientRect();
+if(mode==='view'&&approach>.45&&tankRect){const r=cv.getBoundingClientRect();
  const x=(e.clientX-r.left-tankRect.x)/tankRect.w,y=(e.clientY-r.top-tankRect.y)/tankRect.h;
  dragDecor=[...S.decor].reverse().find(d=>d.area===cur&&Math.abs(d.x-x)<.09&&Math.abs(d.y-y)<.09)||null}});
 cv.addEventListener('pointermove',e=>{if(!pointers.has(e.pointerId))return;const old=pointers.get(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
 if(pointers.size===2){const p=[...pointers.values()],d=Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);
- if(pinchD)approachTarget=clamp01(approachTarget+(d-pinchD)/230);pinchD=d}
+ if(pinchD&&mode==='view')approachTarget=clamp01(approachTarget+(d-pinchD)/230);pinchD=d;tapStart=null}
 else if(dragDecor&&tankRect){const r=cv.getBoundingClientRect();
  dragDecor.x=Math.max(.03,Math.min(.97,(e.clientX-r.left-tankRect.x)/tankRect.w));
  dragDecor.y=Math.max(.05,Math.min(.97,(e.clientY-r.top-tankRect.y)/tankRect.h))}
 else{const dx=e.clientX-old.x,dy=e.clientY-old.y;
- walkTarget=Math.max(0,Math.min(AREAS.length-1,walkTarget-dx/cv.clientWidth*1.15));
- yawTarget=Math.max(-1,Math.min(1,yawTarget-dx/cv.clientWidth*1.5));
- approachTarget=clamp01(approachTarget-dy/cv.clientHeight*1.7)}});
-const endP=e=>{pointers.delete(e.pointerId);pinchD=0;if(dragDecor){dragDecor=null;save()}};
-cv.addEventListener('pointerup',endP);cv.addEventListener('pointercancel',endP);
-cv.addEventListener('wheel',e=>{e.preventDefault();approachTarget=clamp01(approachTarget+(e.deltaY<0?.13:-.13))},{passive:false});
+ yawTarget=clamp(yawTarget-dx/cv.clientWidth*1.7,-1,1);
+ pitchTarget=clamp(pitchTarget+dy/cv.clientHeight*1.1,-.7,.7);
+ if(mode==='view'&&Math.abs(dy)>Math.abs(dx)*1.6)
+  approachTarget=clamp01(approachTarget-dy/cv.clientHeight*1.15)}});
+const endP=e=>{const wasTap=tapStart&&pointers.size===1&&Date.now()-tapStart.t<380&&
+ Math.hypot(e.clientX-tapStart.x,e.clientY-tapStart.y)<12;
+ pointers.delete(e.pointerId);pinchD=0;
+ if(dragDecor){dragDecor=null;save()}
+ else if(wasTap&&mode==='walk'){const r=cv.getBoundingClientRect();
+  const x=e.clientX-r.left,y=e.clientY-r.top;
+  const hit=[...tankQuads].reverse().find(q=>pointInQuad(x,y,q.pts));
+  if(hit)enterView(hit.areaId)}
+ tapStart=null};
+cv.addEventListener('pointerup',endP);
+cv.addEventListener('pointercancel',e=>{pointers.delete(e.pointerId);pinchD=0;tapStart=null;dragDecor=null});
+cv.addEventListener('wheel',e=>{e.preventDefault();
+ if(mode==='view')approachTarget=clamp01(approachTarget+(e.deltaY<0?.13:-.13));
+ else pos=clamp(pos+(e.deltaY<0?.22:-.22),-.85,AREAS.length-.15)},{passive:false});
+// --- joystick: left thumb walks/runs; knob follows the finger, springs back ---
+(function(){const joyEl=$('#joy'),knob=$('#joyKnob'),label=$('#joyLabel');
+ if(!joyEl)return;let joyId=null;
+ function setKnob(dx,dy){knob.style.transform=`translate(calc(-50% + ${dx}px),calc(-50% + ${dy}px))`}
+ function update(e){const r=joyEl.getBoundingClientRect();
+  let dx=e.clientX-(r.left+r.width/2),dy=e.clientY-(r.top+r.height/2);
+  const max=r.width/2-8,d=Math.hypot(dx,dy);
+  if(d>max){dx=dx/d*max;dy=dy/d*max}
+  joy.x=dx/max;joy.y=dy/max;joy.mag=Math.min(1,Math.hypot(joy.x,joy.y));
+  if(joy.mag<.14){joy.x=0;joy.y=0;joy.mag=0}
+  setKnob(dx,dy);
+  if(label)label.textContent=joy.mag>.92||runMode?'走る':'歩く'}
+ joyEl.addEventListener('pointerdown',e=>{e.preventDefault();joyEl.setPointerCapture(e.pointerId);
+  joyId=e.pointerId;joy.active=true;try{audio()}catch(err){}update(e)});
+ joyEl.addEventListener('pointermove',e=>{if(e.pointerId===joyId)update(e)});
+ const endJoy=e=>{if(e.pointerId!==joyId)return;joyId=null;joy.active=false;
+  joy.x=0;joy.y=0;joy.mag=0;setKnob(0,0);if(label)label.textContent=runMode?'走る':'歩く'};
+ joyEl.addEventListener('pointerup',endJoy);joyEl.addEventListener('pointercancel',endJoy)})();
+// --- run toggle + back to corridor + keyboard (WASD/arrows, Shift = run) ---
+(function(){const rb=$('#runBtn');
+ function syncRun(){if(!rb)return;rb.classList.toggle('on',runMode);
+  rb.setAttribute('aria-pressed',runMode?'true':'false');
+  const st=$('#runState');if(st)st.textContent=runMode?'走る':'歩く';
+  const small=rb.querySelector('small');if(small)small.textContent=runMode?'タップで歩く':'タップで走る';
+  const label=$('#joyLabel');if(label&&!joy.active)label.textContent=runMode?'走る':'歩く'}
+ if(rb)rb.addEventListener('click',()=>{runMode=!runMode;syncRun();sfx(runMode?760:520)});
+ syncRun();
+ const bb=$('#backBtn');if(bb)bb.addEventListener('click',exitView);
+ addEventListener('keydown',e=>{const k=e.key.toLowerCase();
+  if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k))e.preventDefault();
+  if(k==='shift')keys.add('shift');else keys.add(k);
+  if(k==='escape'&&mode==='view')exitView()});
+ addEventListener('keyup',e=>{const k=e.key.toLowerCase();
+  keys.delete(k==='shift'?'shift':k)});
+ addEventListener('blur',()=>keys.clear())})();
 // modal UI (open/close and menu binding are defined near the top)
 $('#close').onclick=close;modal.addEventListener('click',e=>{if(e.target===modal)close()});
 const rarityName=r=>starIcons(r);document.querySelectorAll('[data-icon]').forEach(e=>e.innerHTML=realIcon(e.dataset.icon));$('#close').innerHTML=realIcon('close');
@@ -529,7 +1148,7 @@ open(`<h2>ショー</h2>
 <button class="btn" ${S.owned[orca.id]?'':'disabled'} onclick="startShow('${orca.id}','シャチショー',true)">シャチショー ${S.owned[orca.id]?'':'（シャチが必要）'}</button>
 <button class="btn alt" ${cap.length?'':'disabled'} onclick="startShow('${cap.length?cap[Math.floor(Math.random()*cap.length)].id:''}','おまかせパフォーマンスショー',false)">おまかせパフォーマンス ${cap.length?'':'（ショーできる生き物が必要）'}</button>
 <p class="small">インストラクターと一緒にジャンプして、吊りボールを鼻でタッチします。</p>`)}
-function startShow(id,title,big){if(!id)return;close();showAnim={sp:byId(id),t:performance.now()/1000,title,big};S.coins+=big?1200:700;S.visitors+=big?300:180;S.happy=Math.min(100,S.happy+5);save();cheer();toast(title+'！ +'+(big?1200:700)+'コイン')}
+function startShow(id,title,big){if(!id)return;close();enterView('pacific');approach=.3;approachTarget=.3;showAnim={sp:byId(id),t:performance.now()/1000,title,big,actIdx:-1};S.coins+=big?1200:700;S.visitors+=big?300:180;S.happy=Math.min(100,S.happy+5);save();cheer();toast(title+'！ +'+(big?1200:700)+'コイン')}
 function decorUI(){open(`<h2>飾り（22種）</h2><p class="small">買うと今のエリアに置きます。水槽でドラッグして移動できます。</p><div class="grid">${DECOR.map(d=>`<div class="card"><div class="decorThumb">${decorIcon(d.name)}</div><b>${d.name}</b><span class="small">${d.price}コイン</span><button class="btn" onclick="buyDecor('${d.id}')">${areaById(cur).name}に置く</button></div>`).join('')}</div>
 <h3>配置済み</h3>${S.decor.map((d,i)=>{const m=DECOR.find(x=>x.id===d.id);return `<div class="card"><span class="decorMini">${decorIcon(m.name)}</span> ${m.name}（${areaById(d.area).name}）<div class="row"><button class="btn" onclick="decorOp(${i},'big')">大きく</button><button class="btn" onclick="decorOp(${i},'small')">小さく</button><button class="btn" onclick="decorOp(${i},'rot')">回転</button><button class="btn" onclick="decorOp(${i},'del')">しまう</button></div></div>`}).join('')||'<p>まだないよ</p>'}`)}
 function buyDecor(id){const d=DECOR.find(x=>x.id===id);if(S.coins<d.price)return toast('コイン不足');S.coins-=d.price;S.decor.push({id,area:cur,x:.5,y:.78,scale:1,rot:0});S.happy=Math.min(100,S.happy+2);save();toast(d.name+'を置いた');decorUI()}
@@ -558,7 +1177,7 @@ function setName(){S.name=$('#aqname').value.trim()||S.name;save();toast('名前
 function setVol(){S.volume=$('#vol').value/100;if(master)master.gain.value=S.muted?0:S.volume;save()}
 function toggleMute(){S.muted=!S.muted;if(master)master.gain.value=S.muted?0:S.volume;save();settingsUI()}
 function resetGame(){if(confirm('本当にリセットしますか？')){localStorage.removeItem('aquarium-save-v1');location.reload()}}
-const tut=[['ようこそ','一人称で館内を歩けます。左右ドラッグで歩き、上へドラッグやピンチで水槽に近づきます。'],['ガチャで集める','通常・エリア指定・プレミアムガチャで143種を集めよう。'],['来館者とコイン','来館者が増えるとコインが貯まります。飾りとショーで人気アップ。'],['餌とお世話','エリアごとに餌をあげて、水質と幸福を保とう。']];
+const tut=[['ようこそ','一人称で館内を歩けます。左スティックで歩き、深く倒すか走るボタンで走れます。通路の左右の水槽をタップすると正面から見られます。'],['ガチャで集める','通常・エリア指定・プレミアムガチャで143種を集めよう。'],['来館者とコイン','来館者が増えるとコインが貯まります。飾りとショーで人気アップ。'],['餌とお世話','エリアごとに餌をあげて、水質と幸福を保とう。']];
 function tutorial(i){S.tutorial=1;save();open(`<h2>${tut[i][0]}（${i+1}/4）</h2><div class="tutorialWrap">${tutorialArt(i)}</div><p>${tut[i][1]}</p>${i<3?`<button class="btn" onclick="tutorial(${i+1})">次へ</button>`:`<button class="btn" onclick="close()">はじめる</button>`}<button class="btn alt" onclick="close()">スキップ</button>`)}
 // Bottom menu is bound by delegation near the top of this file.
 $('#nameBtn').onclick=settingsUI;$('#dayBtn').onclick=()=>{S.night=!S.night;save()};
