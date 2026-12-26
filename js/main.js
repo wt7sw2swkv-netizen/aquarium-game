@@ -1984,7 +1984,22 @@ function settingsUI(){openModal(`<h2>設定</h2><label>水族館名<input id="aq
 <button class="btn alt" onclick="toggleCalm()">${S.calm?'動きを通常に戻す':'動きを穏やかにする'}</button>
 
 <button class="btn" onclick="tutorial(0)">チュートリアルを見る</button>
+<h3>ショーテスト用</h3><p class="small">合言葉を入れると、この端末のデータだけにバンドウイルカとシャチを追加します。他の人のセーブには影響しません。</p>
+<label>合言葉<input id="showCode" type="password" autocomplete="off" placeholder="合言葉"></label>
+<button class="btn alt" onclick="addShowStars()">イルカとシャチを追加</button>
 <button class="btn" style="background:#c0392b" onclick="resetGame()">セーブをリセット</button>`)}
+function addShowStars(){const code=($('#showCode')?.value||'').trim();
+ let h=5381;for(let i=0;i<code.length;i++)h=((h*33)+code.charCodeAt(i))>>>0;
+ if(h!==479643449)return toast('合言葉が違うよ');
+ const added=[];
+ ['バンドウイルカ','シャチ'].forEach(name=>{const sp=SPECIES.find(s=>s.name===name);if(!sp)return;
+  if(!S.owned[sp.id]){S.owned[sp.id]=1;added.push(name)}
+  if(!S.discovered.includes(sp.id))S.discovered.push(sp.id);
+  if(S.full[sp.id]==null)S.full[sp.id]=80});
+ if(window.preloadArea)preloadArea('pacific');if(window.preloadTrainers)preloadTrainers();
+ spawn();save();
+ toast(added.length?added.join('と')+'を追加したよ':'もう両方いるよ');
+ showUI()}
 function setName(){S.name=($('#aqname').value.trim()||S.name).slice(0,24);save();toast('名前を変更した')}
 function setVol(){S.volume=$('#vol').value/100;if(master)master.gain.value=S.muted?0:S.volume;save()}
 function toggleCalm(){S.calm=!S.calm;save();settingsUI();toast(S.calm?'動きを穏やかにした':'動きを通常に戻した')}
