@@ -103,6 +103,45 @@ const TANK_DIM={river:{w:520,h:210,d:185},fresh:{w:760,h:240,d:225},
  coral:{w:820,h:260,d:245},pacific:{w:2600,h:400,d:540},deep:{w:900,h:300,d:285},
  arctic:{w:1500,h:330,d:390},antarctic:{w:1700,h:350,d:430}};
 const tankDim=id=>TANK_DIM[id]||TANK_DIM.coral;
+const DECOR_CM={'サンゴ':75,'岩':115,'流木':150,'水草':85,'貝殻':42,'宝箱':82,'沈没船':240,
+ 'トンネル':190,'アーチ':175,'イソギンチャク':48,'海藻':120,'砂山':150,'氷山':230,'雪だるま':105,
+ '滝':180,'橋':210,'灯台':260,'気泡柱':70,'光の柱':70,'洞窟':200,'柱':150,'ボール':58};
+// Stable per-species pseudo-random (same layout every frame / visit).
+function hash01(str){let h=2166136261;for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619)}
+ return ((h>>>0)%100000)/100000}
+// Body proportions as fractions of the species' real length (size cm):
+// [horizontal length, vertical height]. A 16m whale is long but not 8m
+// tall; a garden eel is mostly height; a penguin on land is all height.
+function creatureDims(sp,mode){
+ const ty=sp.type;
+ if(ty==='penguin')return mode==='land'?[.58,1]:[1,.30];
+ if(ty==='garden_eel')return[.16,.95];
+ if(ty==='seahorse')return[.38,.90];
+ if(ty==='jelly')return[.62,.95];
+ if(ty==='octopus'||ty==='squid')return[.58,.80];
+ if(ty==='star')return[.95,.78];
+ if(ty==='urchin')return[.90,.72];
+ if(ty==='discus')return[.85,.90];
+ if(ty==='puffer')return[.90,.78];
+ if(ty==='angler')return[.92,.68];
+ if(ty==='ray')return[1,.20];
+ if(ty==='eel')return[1,.14];
+ if(ty==='whale')return[1,.25];
+ if(ty==='orca')return[1,.36];
+ if(ty==='dolphin')return[1,.32];
+ if(ty==='shark')return[1,.32];
+ if(ty==='turtle')return[1,.34];
+ if(ty==='capybara')return[1,.62];
+ if(ty==='otter')return[1,.30];
+ if(ty==='seal'||ty==='sealion'||ty==='walrus')return[1,mode==='land'?.32:.30];
+ if(ty==='bear')return[.95,.58];
+ if(ty==='fox')return[.95,.55];
+ if(ty==='bird')return[.82,.75];
+ if(ty==='salamander')return[1,.28];
+ if(ty==='crab'||ty==='lobster'||ty==='shrimp')return[.95,.45];
+ if(ty==='isopod')return[.90,.40];
+ if(ty==='cucumber'||ty==='sponge'||ty==='tunicate')return[.85,.55];
+ return[1,.40]}
 // ===== Museum route: entrance -> corridor A -> corner -> corridor B ->
 // stairs -> corridor C (2F) -> corner -> antarctic hall. pos = route units.
 const AREA_POS=[0,1,2.25,3.25,4.85,5.85,7.10], ROUTE_MIN=-.92, ROUTE_MAX=7.78;
@@ -600,16 +639,26 @@ function updateMovement(dt){
  if(mag>0){const h=Math.hypot(ix,iy);ix/=h;iy/=h;autoZ=null}
  const accel=Math.min(1,dt*6);
  if(mode==='fureai'&&fureai){
-  const fwd=-iy,strafe=ix,spd=.95*mag;
-  fureai.moving=mag;
+  const fwd=-iy,strafe=ix;
+  // walking together is capped at the animal's own comfortable pace
+  const animalSpd=clamp(fureai.sp.size/100*creaturePace(fureai.sp,'land')*3,.38,.95);
+  const spd=(fureai.together?animalSpd:.95)*mag;
+  fureai.moving=mag;fureai.speed=spd;
   if(fureai.together){
    fureai.walk+=fwd*spd*dt;
-   fureai.dist+=(.30-fureai.dist)*Math.min(1,dt*2.2);
-   fureai.side+=(.95-fureai.side)*Math.min(1,dt*2.2);
+   // beside you and a little ahead, where you can actually see it
+   fureai.dist+=(1.05-fureai.dist)*Math.min(1,dt*2.2);
+   fureai.side+=(.78-fureai.side)*Math.min(1,dt*2.2);
    if(Math.abs(fwd)>.1)fureai.dir=fwd>0?1:-1;
   }else{
-   fureai.dist=clamp(fureai.dist-fwd*spd*dt,.95,5);
-   fureai.side=clamp(fureai.side-strafe*spd*dt,-1.7,1.7);
+   // heading-relative: push up to walk where you are looking
+   const cy2=Math.cos(yaw),sy2=Math.sin(yaw);
+   const mvD=fwd*cy2-strafe*sy2,mvS=fwd*sy2+strafe*cy2;
+   fureai.dist=clamp(fureai.dist-mvD*spd*dt,-.6,5.5);
+   fureai.side=clamp(fureai.side-mvS*spd*dt,-2.6,2.6);
+   // you cannot walk through the animal: stop at its body surface
+   const minC=fureaiMinDist(),d0=Math.hypot(fureai.dist,fureai.side);
+   if(d0<minC&&d0>0){fureai.dist*=minC/d0;fureai.side*=minC/d0}
    fureai.walk+=fwd*spd*dt*.35;
   }
   speedNorm=mag;
@@ -642,6 +691,7 @@ function updateMovement(dt){
    turnYaw=(z.id==='S'||prev&&prev.id==='S')?0:(prev&&prev.turn?prev.turn*.9:-.9);
    lastZoneId=z.id;
    zoneToastAt=performance.now()}
+ }else if(showAnim){speedNorm=0;velA=0; // shows are watch + hype only
  }else{
   const da=-iy*.42*mag;
   velA+=(da-velA)*accel;
@@ -1023,145 +1073,301 @@ function drawCorridor(W,H,t){
    ctx.restore()}
  }
  // ===== tanks recessed into both walls (bay glass, deep interior) =====
+ // The interior is ONE rectangular volume in hall metres: a glass plane
+ // angled along the corridor, a parallel back wall exactly dim.d behind
+ // it, floor / ceiling / water surface as horizontal planes. Every
+ // creature, rock, decor item and bubble is placed by (u along glass,
+ // v down from tank top, f glass->back) inside that volume and sized by
+ // the same linear px-per-cm at its own 3D distance, so size, position,
+ // depth, surface and floor all agree while you walk past.
  const tankOrder=[...zone.areas].sort((a,b)=>Math.abs(AREA_POS[b]-pos)-Math.abs(AREA_POS[a]-pos));
  tankOrder.forEach(i=>{const a=AREAS[i],side=slotSide(i),dim=tankDim(a.id);
   const zc=routeZ(AREA_POS[i]), baseY=fy+.55, topY=baseY+dim.h/100;
-  // glass bay: near edge protrudes into the hall, far edge meets the wall
-  const gN=[side*1.82,0,zc-2.0],gF=[side*wallX,0,zc+2.0];
-  const glassPt=(u,v)=>{const x=lerp(gN[0],gF[0],u),z=lerp(gN[2],gF[2],u);
-   return [x,lerp(topY,baseY,v),z]};
-  const backPt=(u,v)=>{const p=glassPt(u,v);
-   return [p[0]+side*dim.d/100,p[1]+(v<.5?.16:-.16),p[2]+.38]};
-  const planePt=(u,v,f)=>lerp3(backPt(u,v),glassPt(u,v),f); // f:0 back .. 1 glass
+  const depthM=dim.d/100, surfF=a.land?a.land:.07;
+  // wider window for bigger tanks, but never past the hall end walls
+  const halfLen=Math.max(1.55,Math.min(clamp(dim.w/100*.32,1.9,2.5),
+   zc-(z0+.25),(z1-.25)-zc));
+  const gN=[side*1.82,0,zc-halfLen],gF=[side*wallX,0,zc+halfLen];
+  const glassPt=(u,v)=>[lerp(gN[0],gF[0],u),lerp(topY,baseY,v),lerp(zc-halfLen,zc+halfLen,u)];
+  const backPt=(u,v)=>{const p=glassPt(u,v);return[p[0]+side*depthM,p[1],p[2]]};
+  const planePt=(u,v,f)=>{const p=glassPt(u,v);
+   return[p[0]+side*(1-f)*depthM,p[1],p[2]]}; // f:1 glass .. 0 back wall
   const glassQuad=[glassPt(0,0),glassPt(1,0),glassPt(1,1),glassPt(0,1)];
   const glassScreen=clipCam(glassQuad).map(projC);
   if(glassScreen.length>=3)tankQuads.push({areaId:a.id,pts:glassScreen.map(p=>[p[0],p[1]])});
-  // whole tank off-screen (behind you / past the corner): skip its interior
   const gxs=glassScreen.map(p=>p[0]),gys=glassScreen.map(p=>p[1]);
   const gb={x0:Math.min(...gxs),x1:Math.max(...gxs),y0:Math.min(...gys),y1:Math.max(...gys)};
   if(glassScreen.length<3||gb.x1<-30||gb.x0>W+30||gb.y1<-30||gb.y0>H+30)return;
   // wall reveal / jamb from hall wall to the protruding glass edge
-  poly([[side*wallX,fy,zc-2.0],[side*1.82,fy,zc-2.0],[side*1.82,ceilY,zc-2.0],[side*wallX,ceilY,zc-2.0]],
+  poly([[side*wallX,fy,zc-halfLen],[side*1.82,fy,zc-halfLen],
+        [side*1.82,ceilY,zc-halfLen],[side*wallX,ceilY,zc-halfLen]],
    '#0a2a46','rgba(201,163,92,.35)',1.4);
-  // interior, clipped to the glass opening
   ctx.save();
   const gc=clipCam(glassQuad);
   if(gc.length>=3){const gs=gc.map(projC);ctx.beginPath();ctx.moveTo(gs[0][0],gs[0][1]);
    gs.slice(1).forEach(p=>ctx.lineTo(p[0],p[1]));ctx.closePath();ctx.clip()}
   ctx.fillStyle=a.water[1];ctx.fillRect(gb.x0,gb.y0,gb.x1-gb.x0,gb.y1-gb.y0);
-  // back wall photo, slice-warped onto the back plane
+  // back wall photo, affine-warped strip by strip onto the back plane so
+  // it stays glued to the wall (no swimming rectangles) while walking.
   const im=window.areaBgImg?areaBgImg(a.id):null;
   if(im&&im.complete&&im.naturalWidth){
    const strips=(window.__perfLevel||0)>=2?8:(window.__perfLevel||0)>=1?11:16;
+   // align the photo's own waterline with the tank surface where known
+   const wl={river:.42,fresh:.37,arctic:.36}[a.id];
+   let srcY=0,srcH=im.naturalHeight;
+   if(wl){const r=Math.min(1,wl/surfF,(1-wl)/(1-surfF));
+    srcH=im.naturalHeight*r;srcY=wl*im.naturalHeight-surfF*srcH}
+   const srcW=im.naturalWidth*.92,srcX=im.naturalWidth*.04;
    for(let k=0;k<strips;k++){const u0=k/strips,u1=(k+1)/strips;
-    const T0=proj(backPt(u0,0)),T1=proj(backPt(u1,0)),B0=proj(backPt(u0,1));
-    if(!T0||!T1||!B0)continue;
-    if(Math.max(T0[0],T1[0])<-20||Math.min(T0[0],T1[0])>W+20)continue;
-    const srcW=im.naturalWidth*.92,srcX=im.naturalWidth*.04;
-    ctx.drawImage(im,srcX+srcW*u0,0,srcW/strips+1,im.naturalHeight,
-     Math.min(T0[0],T1[0])-.8,Math.min(T0[1],T1[1])-.8,
-     Math.abs(T1[0]-T0[0])+1.6,Math.abs(B0[1]-T0[1])+1.6)}
-   ctx.fillStyle=a.id==='deep'?'rgba(4,20,44,.30)':'rgba(24,96,160,.24)';
-   poly([backPt(0,0),backPt(1,0),backPt(1,1),backPt(0,1)],ctx.fillStyle)}
-  // inner walls / ceiling / floor connecting glass to back wall
+    const T0=proj(backPt(u0,0)),T1=proj(backPt(u1,0)),
+          B0=proj(backPt(u0,1)),B1=proj(backPt(u1,1));
+    if(!T0||!T1||!B0||!B1)continue;
+    if(Math.max(T0[0],T1[0],B0[0],B1[0])<-20||
+       Math.min(T0[0],T1[0],B0[0],B1[0])>W+20)continue;
+    ctx.save();ctx.beginPath();
+    ctx.moveTo(T0[0],T0[1]);ctx.lineTo(T1[0],T1[1]);
+    ctx.lineTo(B1[0],B1[1]);ctx.lineTo(B0[0],B0[1]);ctx.closePath();ctx.clip();
+    ctx.transform(T1[0]-T0[0],T1[1]-T0[1],B0[0]-T0[0],B0[1]-T0[1],T0[0],T0[1]);
+    ctx.drawImage(im,srcX+srcW*u0,srcY,srcW/strips+1,srcH,-.02,-.01,1.04,1.02);
+    ctx.restore()}
+   // underwater part of the back wall sits in the same water
+   poly([backPt(0,surfF),backPt(1,surfF),backPt(1,1),backPt(0,1)],
+    a.id==='deep'?'rgba(4,20,44,.34)':a.id==='antarctic'?'rgba(18,84,140,.52)'
+    :a.id==='river'?'rgba(16,92,96,.30)':'rgba(24,96,160,.24)')}
+  // inner ceiling / side walls / floor connecting glass to back wall
   poly([glassPt(0,0),glassPt(1,0),backPt(1,0),backPt(0,0)],'rgba(8,32,52,.62)');
   poly([glassPt(0,0),backPt(0,0),backPt(0,1),glassPt(0,1)],'rgba(3,22,40,.66)');
   poly([glassPt(1,0),glassPt(1,1),backPt(1,1),backPt(1,0)],'rgba(3,22,40,.48)');
-  poly([glassPt(0,1),glassPt(1,1),backPt(1,1),backPt(0,1)],'rgba(150,124,80,.94)');
-  // floor grid + caustics receding to the back wall
+  const floorCol={river:'rgba(122,110,82,.96)',fresh:'rgba(168,144,100,.96)',
+   coral:'rgba(216,190,138,.96)',pacific:'rgba(96,110,116,.96)',
+   deep:'rgba(38,44,52,.98)',arctic:'rgba(196,220,234,.96)',
+   antarctic:'rgba(220,238,248,.96)'}[a.id]||'rgba(150,124,80,.94)';
+  poly([glassPt(0,1),glassPt(1,1),backPt(1,1),backPt(0,1)],floorCol);
+  // floor seams receding to the back wall + caustic shimmer (shallow only)
   for(let k=0;k<=6;k++){const u=k/6;
-   line3(planePt(u,1,1),planePt(u,1,0),'rgba(255,240,200,.24)',1.2)}
-  [.25,.5,.75].forEach(f=>line3(planePt(0,1,f),planePt(1,1,f),'rgba(255,240,200,.20)',1.1));
-  if(a.id!=='deep'){ctx.strokeStyle='rgba(255,255,230,.30)';ctx.lineWidth=1.3;
+   line3(planePt(u,1,1),planePt(u,1,0),'rgba(60,50,30,.28)',1.1)}
+  [.25,.5,.75].forEach(f=>line3(planePt(0,1,f),planePt(1,1,f),'rgba(60,50,30,.22)',1));
+  if(a.id!=='deep'&&a.id!=='antarctic'&&a.id!=='arctic'){
+   ctx.strokeStyle='rgba(255,255,230,.30)';ctx.lineWidth=1.3;
    for(let k=0;k<4;k++){const f=.3+k*.18;ctx.beginPath();let started=false;
-    for(let u=0;u<=1.001;u+=.1){const P=planePt(u,.985,f);P[1]+=.015;
+    for(let u=0;u<=1.001;u+=.1){const P=planePt(u,.995,f);
      const s=proj(P);if(!s)continue;
      const yy=s[1]+Math.sin(u*14+t*2.4+k*1.7+i)*1.4;
      started?ctx.lineTo(s[0],yy):ctx.moveTo(s[0],yy);started=true}ctx.stroke()}}
-  // water surface plane + shore for land areas
-  const surfF=a.land?a.land:.07;
-  poly([planePt(0,surfF,1),planePt(1,surfF,1),planePt(1,surfF,0),planePt(0,surfF,0)],
-   a.land?'rgba(238,248,252,.88)':'rgba(205,242,255,.40)');
-  ctx.strokeStyle='rgba(255,255,255,.6)';ctx.lineWidth=1.6;
-  [.2,.55,.88].forEach(f=>{ctx.beginPath();let started=false;
+  // water surface / shore. Land exhibits: shore occupies the BACK of the
+  // volume (f<.58), open water in front of it, with a bank edge between.
+  const shoreF=.58;
+  if(a.land){
+   const shoreCol=a.id==='fresh'?'rgba(122,156,92,.96)'
+    :a.id==='river'?'rgba(104,128,84,.96)':'rgba(240,250,253,.97)';
+   poly([planePt(0,surfF,shoreF),planePt(1,surfF,shoreF),
+         planePt(1,surfF,0),planePt(0,surfF,0)],shoreCol);
+   // bank / ice-shelf face down into the water
+   poly([planePt(0,surfF,shoreF),planePt(1,surfF,shoreF),
+         planePt(1,Math.min(1,surfF+.13),shoreF),
+         planePt(0,Math.min(1,surfF+.13),shoreF)],
+    a.id==='fresh'||a.id==='river'?'rgba(92,74,48,.96)':'rgba(168,208,232,.96)');
+   line3(planePt(0,surfF,shoreF),planePt(1,surfF,shoreF),
+    'rgba(255,255,255,.85)',1.8);
+   poly([planePt(0,surfF,1),planePt(1,surfF,1),
+         planePt(1,surfF,shoreF),planePt(0,surfF,shoreF)],
+    'rgba(150,220,248,.34)');
+  }else{
+   poly([planePt(0,surfF,1),planePt(1,surfF,1),
+         planePt(1,surfF,0),planePt(0,surfF,0)],
+    a.id==='deep'?'rgba(90,150,200,.20)':'rgba(205,242,255,.40)');
+  }
+  // surface ripples lying in the surface plane (front, mid, back)
+  ctx.strokeStyle='rgba(255,255,255,.55)';ctx.lineWidth=1.5;
+  (a.land?[.98,.80]:[.95,.62,.30]).forEach(f=>{ctx.beginPath();let started=false;
    for(let u=0;u<=1.001;u+=.08){const s=proj(planePt(u,surfF,f));if(!s)continue;
-    const yy=s[1]+Math.sin(u*16+t*2.6+f*7+i)*1.4;
+    const yy=s[1]+Math.sin(u*16+t*2.6+f*7+i)*1.3;
     started?ctx.lineTo(s[0],yy):ctx.moveTo(s[0],yy);started=true}ctx.stroke()});
-  if(a.id!=='deep'){ctx.fillStyle='rgba(255,255,255,.075)';
+  line3(glassPt(0,surfF),glassPt(1,surfF),'rgba(255,255,255,.75)',1.8);
+  // light shafts: vertical planes inside the water, not on the glass
+  if(a.id!=='deep'){ctx.fillStyle='rgba(255,255,255,.07)';
    for(let k=0;k<3;k++){const u=.24+k*.27+Math.sin(t*.3+k+i)*.02;
-    poly([planePt(u,surfF,.92),planePt(u+.09,surfF,.92),
-          planePt(u-.05,1,.25),planePt(u-.14,1,.25)],ctx.fillStyle)}}
-  // midground rocks on the tank floor (own depth plane)
-  [.35,.65].forEach((f,ri)=>{[.18,.52,.85].forEach((u,k)=>{
-   const s=proj(planePt(u,.99,f));if(!s)return;
-   const rw=(.55+((k*31+ri*17+i*13)%10)/22)*s[2],rh=.34*s[2];
-   ctx.fillStyle=ri?'rgba(16,52,66,.82)':'rgba(22,66,78,.72)';
-   ctx.beginPath();ctx.ellipse(s[0],s[1]-rh*.3,rw,rh,0,Math.PI,0);ctx.fill();
-   ctx.fillStyle='rgba(190,235,250,.16)';
-   ctx.beginPath();ctx.ellipse(s[0]-rw*.3,s[1]-rh*.75,rw*.55,rh*.4,-.3,Math.PI,0);ctx.fill()})});
-  // inhabitants: linear real size at their own 3D distance
-  const owned=ownedInArea(a.id).slice(0,6)
-   .map((sp,k)=>({sp,k,depth:.30+((k*37)%62)/100})).sort((x,y)=>x.depth-y.depth);
+    poly([planePt(u,surfF,.72),planePt(u+.07,surfF,.72),
+          planePt(u+.02,1,.72),planePt(u-.05,1,.72)],ctx.fillStyle)}}
+  // ===== depth-sorted interior: rocks, decor, creatures, bubbles =====
   const axis=[gF[0]-gN[0],0,gF[2]-gN[2]],axisLen=Math.hypot(axis[0],axis[2]);
   const axisU=[axis[0]/axisLen,0,axis[2]/axisLen];
-  let hazed=false;
-  owned.forEach(({sp,k,depth})=>{
-   if(depth>.60&&!hazed){hazed=true;
-    ctx.fillStyle=a.id==='deep'?'rgba(6,30,66,.15)':'rgba(30,110,175,.12)';
+  const items=[];
+  // midground rocks / ice blocks resting on the floor at real size
+  [[.16,.30,.85],[.48,.52,1.15],[.82,.38,.95],[.30,.78,.65],[.68,.84,.75]]
+   .forEach(([u,f,wm],ri)=>{
+    const hm=wm*(a.id==='arctic'||a.id==='antarctic'?.42:.34);
+    items.push({f,draw:()=>{const s=proj(planePt(u,1,f));if(!s)return;
+     const eA=proj([planePt(u,1,f)[0]-axisU[0]*wm/2,baseY,
+                    planePt(u,1,f)[2]-axisU[2]*wm/2]);
+     const eB=proj([planePt(u,1,f)[0]+axisU[0]*wm/2,baseY,
+                    planePt(u,1,f)[2]+axisU[2]*wm/2]);
+     const rw=eA&&eB?Math.max(3,Math.hypot(eB[0]-eA[0],eB[1]-eA[1])/2):wm*s[2]/2;
+     const rh=hm*s[2];
+     ctx.fillStyle=a.id==='arctic'||a.id==='antarctic'?'rgba(214,236,248,.92)'
+      :a.id==='deep'?'rgba(16,26,36,.92)':ri%2?'rgba(16,52,66,.85)':'rgba(24,68,80,.78)';
+     ctx.beginPath();ctx.ellipse(s[0],s[1]-rh*.42,rw,rh*.58,0,Math.PI,0);ctx.fill();
+     ctx.fillStyle='rgba(220,245,255,.20)';
+     ctx.beginPath();ctx.ellipse(s[0]-rw*.3,s[1]-rh*.78,rw*.52,rh*.30,-.3,Math.PI,0);ctx.fill()}})});
+  // placed decorations, at the position/size the player set, in volume
+  decorInArea(a.id).forEach(d=>{const m=DECOR.find(x=>x.id===d.id);
+   const cm=(DECOR_CM[m?m.name:'岩']||95)*(d.scale||1);
+   const u=clamp(d.x,.04,.96),f=clamp(.42+d.y*.48,.42,.92);
+   const botV=clamp(d.y+.14,surfF+.16,1);
+   items.push({f,draw:()=>{const P=planePt(u,botV,f),s=proj(P);if(!s)return;
+    const pxPerCm=s[2]/100,len=cm*pxPerCm;
+    const eA=proj([P[0]-axisU[0]*cm/200,P[1],P[2]-axisU[2]*cm/200]);
+    const eB=proj([P[0]+axisU[0]*cm/200,P[1],P[2]+axisU[2]*cm/200]);
+    const bw=eA&&eB?Math.max(2,Math.hypot(eB[0]-eA[0],eB[1]-eA[1])):len;
+    const fl=proj(planePt(u,botV>=.97?1:botV,f));
+    if(fl){ctx.fillStyle='rgba(2,16,30,.28)';ctx.beginPath();
+     ctx.ellipse(fl[0],fl[1],bw*.42,Math.max(1.2,len*.04),0,0,7);ctx.fill()}
+    ctx.save();ctx.translate(s[0],s[1]);ctx.rotate(d.rot||0);
+    ctx.scale(Math.max(.12,bw/150),Math.max(.12,len*.82/150));
+    if(!(window.drawPhotoDecor&&drawPhotoDecor(m?m.name:'岩',t)))
+     drawDecorReal(m?m.name:'岩',t);
+    ctx.restore()}})});
+  // inhabitants: a spread of the owned species (not just the first six),
+  // small species in a little school, each at its habitat layer/depth.
+  const ownedAll=ownedInArea(a.id);
+  const pickN=Math.min(ownedAll.length,8);
+  const picked=[];
+  for(let k=0;k<pickN;k++)
+   picked.push(ownedAll[Math.round(k*(ownedAll.length-1)/Math.max(1,pickN-1))]);
+  const bottomTypes=['crab','shrimp','lobster','octopus','star','urchin',
+   'isopod','cucumber','sponge','tunicate','garden_eel'];
+  let indiv=0;
+  picked.forEach((sp,si)=>{
+   const n=sp.size<25?Math.min(4,S.owned[sp.id]||1)
+    :sp.size<70?Math.min(2,S.owned[sp.id]||1):1;
+   for(let k=0;k<n&&indiv<18;k++,indiv++){
+    const h1=hash01(sp.id+'u'),h2=hash01(sp.id+'f'),h3=hash01(sp.id+'v');
+    const phase=h1*6.28+k*.9;
+    // land animals ease between shore and water instead of popping
+    const landOnly=sp.type==='bear'||sp.type==='fox';
+    let landF=0;
+    if(sp.land)landF=landOnly?1
+     :smooth01(.5+.5*Math.cos(t*.34+h2*6.28+k*2.1));
+    const landMode=!!sp.land&&landF>.5;
+    const mode=landMode?'land':'water';
+    const [wRatio,hRatio]=creatureDims(sp,mode);
+    const hCm=sp.size*hRatio;
+    // depth: giants stay back where the volume fits them, small fish
+    // nearer the glass; body thickness keeps them off glass/back wall
+    const thickCm=sp.size*clamp(hRatio*.6,.08,.6);
+    const fMin=clamp(thickCm/(2*dim.d)+.04,.05,.5),
+          fMax=clamp(1-thickCm/(2*dim.d)-.04,.5,.95);
+    let fBase=sp.size>250?.34+h2*.20:sp.size>70?.44+h2*.30:.54+h2*.34;
+    if(bottomTypes.includes(sp.type))fBase=.34+h2*.44;
+    if(sp.land)fBase=lerp(.64+h2*.22,.28+h2*.20,landF); // shore is at back
+    let f=clamp(fBase+(sp.land||bottomTypes.includes(sp.type)?0
+     :Math.sin(t*.11+phase)*.035)+(k%3-1)*.028,fMin,fMax);
+    // vertical layer by habitat, centre kept inside the water column
+    let vBase;
+    const landV=surfF-hCm/(2*dim.h);
+    const swimV=surfF+hCm/dim.h*(sp.type==='capybara'?.16:.34);
+    if(sp.land)vBase=lerp(swimV,landV,landF);
+    else if(bottomTypes.includes(sp.type))vBase=1-hCm/(2*dim.h);
+    else if(sp.type==='ray')vBase=.88-hCm/(2*dim.h);
+    else{const minV=surfF+hCm/(2*dim.h)+.02,maxV=1-hCm/(2*dim.h)-.02;
+     vBase=maxV>minV?lerp(minV,maxV,h3):(surfF+1)/2}
+    const bobV=sp.land||bottomTypes.includes(sp.type)?0
+     :Math.sin(t*.6+phase)*.008;
+    const v=clamp(vBase+bobV+(k%2?.014:-.014),.02,.995);
+    // swim along the tank axis at a natural pace; centre range leaves
+    // room for the whole body, and the body foreshortens while turning
+    const winCm=halfLen*200;
+    const margin=(sp.size*wRatio/2)/winCm+.015;
+    const uLo=Math.min(.5,margin),uHi=Math.max(.5,1-margin);
+    const amp=Math.min(.24,Math.max(.025,(uHi-uLo)/2*.82));
+    const u0=lerp(uLo+amp,uHi-amp,h1)+(k-(n-1)/2)*.034;
+    const pace=creatureSpeedFrac(sp,mode,winCm);
+    const omega=clamp(pace/Math.max(amp,.02),.07,.7)*(calmMotion()?.65:1);
+    const theta=t*omega+phase;
+    const u=clamp(u0+Math.sin(theta)*amp,.02,.98);
+    const vel=Math.cos(theta),dir=vel>=0?1:-1;
+    const turnScale=landMode?1:.34+.66*Math.abs(vel);
+    items.push({f,draw:()=>{
+     const P=planePt(u,v,f),c=cam(P);if(c[2]<.30)return;
+     const s=projC(c),pxPerCm=s[2]/100;
+     const len=realLengthPx(sp.size,pxPerCm); // strict linear real size
+     const half=sp.size*wRatio/200;
+     const eA=proj([P[0]-axisU[0]*half*dir,P[1],P[2]-axisU[2]*half*dir]);
+     const eB=proj([P[0]+axisU[0]*half*dir,P[1],P[2]+axisU[2]*half*dir]);
+     let bodyW=len*wRatio,flip=dir,tilt=0;
+     if(eA&&eB){const dx=eB[0]-eA[0],dy=eB[1]-eA[1];
+      bodyW=Math.max(len*.10,Math.hypot(dx,dy)*turnScale);
+      flip=dx<0?-1:1;
+      // heading as flip + small tilt: rotating by the full axis angle
+      // put right-side tanks' fish upside down
+      tilt=landMode?0:clamp(Math.atan2(dy,Math.abs(dx)),-.38,.38)}
+     const bodyH=len*hRatio; // height never foreshortens away
+     if(s[0]<-len||s[0]>W+len||s[1]<-len||s[1]>H+len)return;
+     // contact shadow on shore/floor, fainter the higher it swims
+     const floorV=landMode?surfF:1;
+     const fl=proj(planePt(u,floorV,f));
+     if(fl){const aboveCm=Math.max(0,(floorV-v)*dim.h);
+      ctx.fillStyle=`rgba(2,16,30,${clamp(.34-aboveCm/520,.06,.34)})`;
+      ctx.beginPath();
+      ctx.ellipse(fl[0],fl[1],Math.max(2,bodyW*.44),
+       Math.max(1.2,len*.038),0,0,7);ctx.fill()}
+     const e={sp,dir:1,ph:phase,mode,depth:f,flat:true};
+     ctx.save();ctx.translate(s[0],s[1]);
+     ctx.rotate(flip*tilt);ctx.scale(flip,1);
+     fishShape(e,bodyW,bodyH,t);ctx.restore()}});
+   }});
+  // bubbles rising through the water column only, at real 1-3cm size
+  for(let k=0;k<14;k++){const h1=hash01(a.id+'b'+k),h2=hash01(a.id+'c'+k);
+   const f=a.land?.64+h2*.30:.30+h2*.62;
+   const rise=(t*(.05+h1*.05)+h2)%1;
+   const v=surfF+(1-surfF)*(1-rise);
+   if(v<surfF+.035)continue;
+   const u=.06+h1*.88+Math.sin(t*1.3+k*2.1)*.006;
+   items.push({f,draw:()=>{const s=proj(planePt(u,v,f));if(!s)return;
+    const r=Math.max(.7,(1.2+h1*1.8)*s[2]/100);
+    ctx.strokeStyle='rgba(255,255,255,.55)';ctx.lineWidth=1;
+    ctx.beginPath();ctx.arc(s[0],s[1],r,0,7);ctx.stroke();
+    ctx.fillStyle='rgba(255,255,255,.5)';
+    ctx.beginPath();ctx.arc(s[0]-r*.35,s[1]-r*.35,r*.28,0,7);ctx.fill()}})}
+  // suspended particles for depth cueing
+  for(let k=0;k<18;k++){const h1=hash01(a.id+'p'+k),h2=hash01(a.id+'q'+k);
+   const f=.18+h2*.76,u=(h1+t*.004*(k%2?1:-1)+1)%1;
+   const v=surfF+.06+h2*(1-surfF-.12);
+   items.push({f,draw:()=>{const s=proj(planePt(u,v,f));if(!s)return;
+    ctx.fillStyle='rgba(255,255,255,.20)';
+    ctx.beginPath();ctx.arc(s[0],s[1],Math.max(.6,s[2]*.004),0,7);ctx.fill()}})}
+  items.sort((x,y)=>x.f-y.f); // back to glass
+  let hazeStage=0;
+  items.forEach(it=>{
+   // water haze layers between depth groups: far things sit deeper
+   while(hazeStage<2&&it.f>[.48,.72][hazeStage]){hazeStage++;
+    ctx.fillStyle=a.id==='deep'?'rgba(6,30,66,.13)':'rgba(30,110,175,.10)';
     ctx.fillRect(gb.x0,gb.y0,gb.x1-gb.x0,gb.y1-gb.y0)}
-   const pace=creaturePace(sp,sp.land&&k%2===0?'land':'water');
-   const swim=Math.sin(t*(.10+pace*.16)+k*2.1+i)*(.05+pace*.10);
-   const u=clamp(.32+((k*29)%40)/100+swim,.07,.93);
-   const landMode=sp.land&&k%2===0;
-   // Ground land animals ON the shore: centre sits half a sprite-height
-   // above the surface plane (feet at surfF), instead of centre-on-surface
-   // which left the capybara floating/sunk against the backdrop.
-   const gOff={capybara:.32,penguin:.48,otter:.14,seal:.14,bear:.27,fox:.32,salamander:.13,bird:.46}[sp.type]||.25;
-   const v=landMode?surfF-gOff*sp.size/dim.h
-    :sp.type==='capybara'?surfF+.02
-    :clamp(surfF+.18+((k*41)%44)/100,.14,.88);
-   const P=planePt(u,v,depth);if(!landMode)P[1]+=Math.sin(t*.75+k*1.7)*.018;
-   const c=cam(P);if(c[2]<.30)return;
-   const s=projC(c),pxPerCm=s[2]/100;
-   const len=realLengthPx(sp.size,pxPerCm); // strict linear real size
-   const dir=Math.cos(t*(.10+pace*.16)+k*2.1+i)>=0?1:-1;
-   // projected body length along the tank axis (automatic foreshortening)
-   const half=sp.size/200;
-   const eA=proj([P[0]-axisU[0]*half*dir,P[1],P[2]-axisU[2]*half*dir]);
-   const eB=proj([P[0]+axisU[0]*half*dir,P[1],P[2]+axisU[2]*half*dir]);
-   let bodyW=len*.55,ang=0;
-   if(eA&&eB){bodyW=Math.max(1.5,Math.hypot(eB[0]-eA[0],eB[1]-eA[1]));
-    ang=Math.atan2(eB[1]-eA[1],eB[0]-eA[0])}
-   let w=bodyW,h=len*.5;
-   if(sp.type==='penguin'){if(landMode){w=len*.58;h=len;ang=0}else{w=bodyW;h=len*.34}}
-   else if(sp.type==='jelly')h=len*.92;
-   else if(sp.type==='capybara')h=len*.52;
-   // contact shadow: on the shore for land animals, tank floor otherwise
-   const fl=proj(planePt(u,landMode?surfF:.995,depth));
-   if(fl){ctx.save();ctx.fillStyle=`rgba(2,16,30,${.12+depth*.20})`;
-    ctx.beginPath();ctx.ellipse(fl[0],fl[1],Math.max(2,bodyW*.44),Math.max(1.2,len*.045),0,0,7);
-    ctx.fill();ctx.restore()}
-   const e={sp,dir:1,ph:k*1.3,mode:landMode?'land':'water',depth};
-   if(s[0]<-len||s[0]>W+len||s[1]<-len||s[1]>H+len)return;
-   ctx.save();ctx.translate(s[0],s[1]);ctx.rotate(ang);
-   fishShape(e,w,h,t);ctx.restore()});
-  // foreground kelp / rock right behind the glass (strongest parallax)
-  [.04,.96].forEach((u,k)=>{const s=proj(planePt(u,1,.97));if(!s)return;
-   ctx.fillStyle='rgba(4,26,40,.58)';
-   ctx.beginPath();ctx.ellipse(s[0],s[1],.42*s[2],.55*s[2],0,Math.PI,0);ctx.fill();
-   ctx.strokeStyle='rgba(4,26,40,.52)';ctx.lineCap='round';
-   for(let j=0;j<4;j++){ctx.lineWidth=Math.max(1.6,.035*s[2]);
-    const bx=s[0]+(j-1.5)*.13*s[2];
-    ctx.beginPath();ctx.moveTo(bx,s[1]);
-    ctx.quadraticCurveTo(bx+Math.sin(t*1.3+j+k*3)*.05*s[2],s[1]-.8*s[2],
-     bx+Math.sin(t*1.1+j*2)*.08*s[2],s[1]-1.25*s[2]);ctx.stroke()}});
+   it.draw()});
+  // foreground rock / kelp / ice right behind the glass (most parallax)
+  [.035,.965].forEach((u,k)=>{const s=proj(planePt(u,1,.97));if(!s)return;
+   const ice=a.id==='arctic'||a.id==='antarctic';
+   ctx.fillStyle=ice?'rgba(226,244,252,.88)':'rgba(4,26,40,.58)';
+   ctx.beginPath();ctx.ellipse(s[0],s[1],.40*s[2],(ice?.34:.52)*s[2],0,Math.PI,0);ctx.fill();
+   if(!ice&&a.id!=='deep'){ctx.strokeStyle='rgba(4,26,40,.52)';ctx.lineCap='round';
+    for(let j=0;j<4;j++){ctx.lineWidth=Math.max(1.6,.035*s[2]);
+     const bx=s[0]+(j-1.5)*.13*s[2];
+     ctx.beginPath();ctx.moveTo(bx,s[1]);
+     ctx.quadraticCurveTo(bx+Math.sin(t*1.3+j+k*3)*.05*s[2],s[1]-.8*s[2],
+      bx+Math.sin(t*1.1+j*2)*.08*s[2],s[1]-1.25*s[2]);ctx.stroke()}}});
   // glass sheen + reflected ceiling lights, sweeping as you walk / look
   const sheenX=W*(.30+((pos-AREA_POS[i])*.35-yawE*.55));
   const sg=ctx.createLinearGradient(sheenX,0,sheenX+W*.32,H);
-  sg.addColorStop(0,'rgba(255,255,255,0)');sg.addColorStop(.42,'rgba(255,255,255,.18)');
-  sg.addColorStop(.60,'rgba(255,255,255,.04)');sg.addColorStop(.80,'rgba(255,255,255,.10)');
+  sg.addColorStop(0,'rgba(255,255,255,0)');sg.addColorStop(.42,'rgba(255,255,255,.13)');
+  sg.addColorStop(.60,'rgba(255,255,255,.03)');sg.addColorStop(.80,'rgba(255,255,255,.07)');
   sg.addColorStop(1,'rgba(255,255,255,0)');
   ctx.fillStyle=sg;ctx.fillRect(gb.x0,gb.y0,gb.x1-gb.x0,gb.y1-gb.y0);
+  ctx.strokeStyle='rgba(255,240,205,.20)';ctx.lineCap='round';
+  [.16,.30].forEach((fv,k)=>{const y0=lerp(gb.y0,gb.y1,fv);
+   ctx.lineWidth=3-k;ctx.beginPath();
+   ctx.moveTo(gb.x0+(gb.x1-gb.x0)*(.18+k*.14)-yawE*W*.10,y0);
+   ctx.lineTo(gb.x0+(gb.x1-gb.x0)*(.52+k*.14)-yawE*W*.10,y0-(gb.y1-gb.y0)*.05);
+   ctx.stroke()});
   ctx.restore();
   // thick glass edge, brass frame, sill ledge, wall reveal shadow
   const frameW=p=>Math.max(2.2,.055*p);
@@ -1170,20 +1376,21 @@ function drawCorridor(W,H,t){
    const sA=proj(A),sB=proj(B);if(!sA||!sB)return;
    line3(A,B,'rgba(4,18,32,.97)',frameW((sA[2]+sB[2])/2));
    line3(A,B,'rgba(201,163,92,.92)',Math.max(1.1,.016*(sA[2]+sB[2])/2))});
-  // aqua glass-thickness line just inside the near vertical edge
   line3(glassPt(.012,0),glassPt(.012,1),'rgba(150,230,250,.85)',3.2);
   line3(glassPt(.035,0),glassPt(.035,1),'rgba(255,255,255,.45)',1.6);
-  // sill ledge projecting from the wall under the glass
   const sillA=glassPt(0,1),sillB=glassPt(1,1);
   poly([[sillA[0]-side*.20,sillA[1]-.04,sillA[2]],[sillB[0]-side*.20,sillB[1]-.04,sillB[2]],
         [sillB[0],sillB[1]-.16,sillB[2]],[sillA[0],sillA[1]-.16,sillA[2]]],
    '#16405f','rgba(232,207,150,.55)',1.6);
-  // brass handrail in front of the tank
-  line3([side*1.55,fy+.98,zc-2.1],[side*1.55,fy+.98,zc+2.1],'rgba(201,163,92,.85)',3.4);
-  [-1.9,0,1.9].forEach(dz=>line3([side*1.55,fy,zc+dz],[side*1.55,fy+.98,zc+dz],
-   'rgba(160,190,215,.65)',2.2));
-  // name plate on the wall beside the window
-  const plate=proj([side*2.45,fy+1.02,zc+2.35]);
+  // brass handrail in front of the tank, spanning the window
+  line3([side*1.55,fy+.98,zc-halfLen-.08],[side*1.55,fy+.98,zc+halfLen+.08],
+   'rgba(201,163,92,.85)',3.4);
+  [-halfLen+.25,0,halfLen-.25].forEach(dz=>
+   line3([side*1.55,fy,zc+dz],[side*1.55,fy+.98,zc+dz],
+    'rgba(160,190,215,.65)',2.2));
+  // name plate on the wall beside the window (whichever side has room)
+  const plateZ=zc+halfLen+.42<z1-.15?zc+halfLen+.42:zc-halfLen-.42;
+  const plate=proj([side*2.45,fy+1.02,plateZ]);
   if(plate&&plate[2]>42){const pw2=Math.min(W*.72,1.55*plate[2]),ph=Math.max(30,.42*plate[2]);
    ctx.save();ctx.textAlign='center';
    ctx.fillStyle='rgba(5,22,36,.94)';rr(plate[0]-pw2/2,plate[1]-ph/2,pw2,ph,9);ctx.fill();
@@ -1521,9 +1728,6 @@ if(!photoBg){ctx.fillStyle=cur==='coral'?'#d9b77c':a.ground;ctx.beginPath();ctx.
 if(cur==='coral'&&!photoBg){['#ff7f9e','#ff9f43','#c56cf0'].forEach((c,i)=>{ctx.strokeStyle=c;ctx.lineWidth=7;for(let k=0;k<6;k++){const x=W*(.08+i*.35+k*.035);ctx.beginPath();ctx.moveTo(x,H);ctx.quadraticCurveTo(x+18,H-55,x-8,H-95-k*7);ctx.stroke()}})}
 drawBackdropDetails(W,H,waterY,t,cur,a);
 // decor at physical size (cm), same px-per-cm as the creatures
-const DECOR_CM=draw._decorCm||(draw._decorCm={'サンゴ':75,'岩':115,'流木':150,'水草':85,'貝殻':42,'宝箱':82,'沈没船':240,
- 'トンネル':190,'アーチ':175,'イソギンチャク':48,'海藻':120,'砂山':150,'氷山':230,'雪だるま':105,
- '滝':180,'橋':210,'灯台':260,'気泡柱':70,'光の柱':70,'洞窟':200,'柱':150,'ボール':58});
 decorInArea(cur).forEach(d=>{const m=DECOR.find(x=>x.id===d.id);
  const cm=(DECOR_CM[m?m.name:'岩']||95)*(d.scale||1);
  const sc=(cm*depthPxPerCm(.45+d.y*.5)/135)/tScale; // decor art is ~135px wide
@@ -1881,7 +2085,7 @@ function crowdCheer(intensity=1,kind='cheer'){if(!AC||S.muted)return;try{
 function clapSound(){crowdCheer(.8,'applause')}
 function clearCrowdTimers(){_crowdTimers.forEach(clearTimeout);_crowdTimers=[]}
 function scheduleCrowd(show,delayMs,kind,intensity){
- const id=setTimeout(()=>{if(showAnim===show&&!show.omakase)
+ const id=setTimeout(()=>{if(showAnim===show)
   crowdCheer(intensity,kind)},delayMs);_crowdTimers.push(id)}
 // Crowd arc per act: anticipatory murmur -> gasp as it leaves the water
 // -> cheer at the peak / soak -> applause on the landing. Orca = louder.
@@ -1903,20 +2107,139 @@ function scheduleShowCrowd(act,big){const show=showAnim,k=big?1.22:1;
 function syncShowBtns(){
  const hype=$('#hypeBtn'),joyEl=$('#joy');
  if(!showAnim)clearCrowdTimers(); // no stray cheers after leaving the show
- const stadium=!!(showAnim&&!showAnim.omakase);
- if(hype)hype.hidden=!stadium;
- if(joyEl)joyEl.style.display=stadium?'none':''; // no stick in dolphin/orca shows
+ const inShow=!!showAnim;
+ if(hype)hype.hidden=!inShow;
+ if(joyEl)joyEl.style.display=inShow?'none':''; // no stick in ANY show
 }
-function hypeShow(){if(!showAnim||showAnim.omakase)return;
+function hypeShow(){if(!showAnim)return;
  try{audio();if(AC&&AC.state==='suspended')AC.resume()}catch(e){}
  const now=performance.now();
  // pressing in rhythm builds the stand up: each quick press cheers louder
  showAnim.hypeCombo=(now-(showAnim.hypeAt||0)<1600)?
   Math.min(4,(showAnim.hypeCombo||0)+1):0;
  showAnim.hypeAt=now;
- showAnim.hype=Math.min(1.1,(showAnim.hype||0)+.6);
+ showAnim.hype=Math.min(1.1,(showAnim.hype||0)+(showAnim.omakase?.45:.6));
+ if(showAnim.omakase){ // omakase hype = warm applause, hands reach further
+  crowdCheer(.55+showAnim.hypeCombo*.12,
+   showAnim.hypeCombo>=2?'cheer':'applause');return}
  const k=(showAnim.big?1.12:.95)+showAnim.hypeCombo*.16;
  crowdCheer(k,showAnim.hypeCombo>=2?'big':'cheer')}
+// A real first-person hand: sleeve + cuff, tapered forearm with an elbow
+// bend, palm with thenar mound and creases, four jointed fingers with
+// nails, and a thumb. (x,y) is the palm centre, len the hand length in
+// px, ang where the fingers point. The arm is capped at maxArm px: the
+// elbow comes into frame instead of the arm stretching across the screen
+// like a rope (the old "long hand").
+function drawHand(x,y,len,ang,sleeve,opts){
+ opts=opts||{};
+ const skin=opts.skin||'#f0bd93',skinD=opts.skinD||'#cf8f63',
+       skinL=opts.skinL||'#ffd9b8';
+ const dirX=Math.cos(ang),dirY=Math.sin(ang);
+ const wristX=x-dirX*len*.46,wristY=y-dirY*len*.46;
+ let ox=opts.originX!=null?opts.originX:x+len*2.6,
+     oy=opts.originY!=null?opts.originY:y+len*2.2;
+ const maxArm=opts.maxArm||len*4.4;
+ const od=Math.hypot(wristX-ox,wristY-oy);
+ if(od>maxArm){ox=wristX+(ox-wristX)*maxArm/od;oy=wristY+(oy-wristY)*maxArm/od}
+ // elbow: midpoint pushed down/out so the arm bends, never a straight rod
+ const mx=(ox+wristX)/2,my=(oy+wristY)/2;
+ const pxn=-(wristY-oy)/(od||1),pyn=(wristX-ox)/(od||1);
+ const bend=(opts.bend!=null?opts.bend:.16)*Math.min(od,len*3);
+ const ex=mx+pxn*bend,ey=my+pyn*bend+len*.10;
+ const cuffX=lerp(ex,wristX,.58),cuffY=lerp(ey,wristY,.58);
+ const limb=(x0,y0,x1,y1,w0,w1,fill)=>{
+  const dx=x1-x0,dy=y1-y0,d=Math.hypot(dx,dy)||1,nx=-dy/d,ny=dx/d;
+  ctx.fillStyle=fill;ctx.beginPath();
+  ctx.moveTo(x0+nx*w0/2,y0+ny*w0/2);ctx.lineTo(x1+nx*w1/2,y1+ny*w1/2);
+  ctx.lineTo(x1-nx*w1/2,y1-ny*w1/2);ctx.lineTo(x0-nx*w0/2,y0-ny*w0/2);
+  ctx.closePath();ctx.fill();
+  ctx.beginPath();ctx.arc(x0,y0,w0/2,0,7);ctx.arc(x1,y1,w1/2,0,7);ctx.fill()};
+ ctx.save();ctx.lineCap='round';ctx.lineJoin='round';
+ // soft shadow under the arm
+ ctx.save();ctx.globalAlpha=.22;ctx.translate(4,7);
+ limb(ox,oy,ex,ey,len*.54,len*.42,'#10202e');
+ limb(ex,ey,wristX,wristY,len*.42,len*.27,'#10202e');ctx.restore();
+ // sleeve (upper arm + forearm to the cuff) with cloth shading
+ const sg=ctx.createLinearGradient(ox,oy,cuffX,cuffY);
+ sg.addColorStop(0,sleeve);sg.addColorStop(1,skinD);
+ limb(ox,oy,ex,ey,len*.56,len*.44,sg);
+ limb(ex,ey,cuffX,cuffY,len*.44,len*.36,sleeve);
+ ctx.strokeStyle='rgba(255,255,255,.20)';ctx.lineWidth=Math.max(1.4,len*.035);
+ ctx.beginPath();ctx.moveTo(ox,oy-len*.16);
+ ctx.quadraticCurveTo(ex,ey-len*.15,cuffX,cuffY-len*.12);ctx.stroke();
+ ctx.strokeStyle='rgba(0,0,0,.22)';
+ ctx.beginPath();ctx.moveTo(ox,oy+len*.17);
+ ctx.quadraticCurveTo(ex,ey+len*.15,cuffX,cuffY+len*.12);ctx.stroke();
+ // cuff band
+ limb(cuffX,cuffY,lerp(cuffX,wristX,.34),lerp(cuffY,wristY,.34),
+  len*.38,len*.34,'#f3ead8');
+ ctx.strokeStyle='rgba(120,96,64,.55)';ctx.lineWidth=Math.max(1,len*.025);
+ ctx.beginPath();ctx.moveTo(cuffX-len*.17,cuffY-len*.06);
+ ctx.lineTo(cuffX+len*.17,cuffY+len*.06);ctx.stroke();
+ // bare forearm: tapered, lit from above, shadow underneath
+ const fg=ctx.createLinearGradient(cuffX,cuffY-len*.2,wristX,wristY+len*.2);
+ fg.addColorStop(0,skinL);fg.addColorStop(.45,skin);fg.addColorStop(1,skinD);
+ limb(lerp(cuffX,wristX,.30),lerp(cuffY,wristY,.30),wristX,wristY,
+  len*.32,len*.25,fg);
+ // hand proper, in local coords: fingers +x, palm width across y
+ ctx.translate(x,y);ctx.rotate(ang);
+ const pw=len*.50; // palm width
+ const palmG=ctx.createLinearGradient(0,-pw/2,0,pw/2);
+ palmG.addColorStop(0,skinL);palmG.addColorStop(.5,skin);palmG.addColorStop(1,skinD);
+ // fingers first (behind palm edge), jointed, with nails
+ const spread=opts.spread!=null?opts.spread:1;
+ const curl=opts.curl!=null?opts.curl:.22;
+ const fingers=[[-.36,.40],[-.12,.48],[.12,.45],[.36,.34]];
+ fingers.forEach(([fy,fl],fi)=>{
+  const bx=len*.14,by=fy*pw;
+  const a1=(fy*spread*.55),a2=a1+curl*(fi===3?.7:1);
+  const jx=bx+Math.cos(a1)*len*fl*.55,jy=by+Math.sin(a1)*len*fl*.55;
+  const tx=jx+Math.cos(a2)*len*fl*.45,ty=jy+Math.sin(a2)*len*fl*.45;
+  ctx.strokeStyle=skin;ctx.lineWidth=len*.115;
+  ctx.beginPath();ctx.moveTo(bx,by);ctx.lineTo(jx,jy);ctx.lineTo(tx,ty);ctx.stroke();
+  ctx.strokeStyle=skinL;ctx.lineWidth=len*.045;
+  ctx.beginPath();ctx.moveTo(bx,by-len*.03);ctx.lineTo(jx,jy-len*.03);
+  ctx.lineTo(tx,ty-len*.02);ctx.stroke();
+  // knuckle crease + nail
+  ctx.strokeStyle='rgba(150,92,58,.55)';ctx.lineWidth=Math.max(1,len*.02);
+  ctx.beginPath();ctx.arc(jx,jy,len*.052,a2-.9,a2+.9);ctx.stroke();
+  ctx.save();ctx.translate(tx,ty);ctx.rotate(a2);
+  ctx.fillStyle='rgba(255,226,214,.95)';
+  ctx.beginPath();ctx.ellipse(-len*.018,-len*.012,len*.045,len*.034,0,0,7);ctx.fill();
+  ctx.restore()});
+ // palm
+ ctx.fillStyle=palmG;ctx.beginPath();
+ ctx.moveTo(-len*.48,-pw*.34);
+ ctx.quadraticCurveTo(-len*.50,0,-len*.48,pw*.34);
+ ctx.quadraticCurveTo(-len*.20,pw*.54,len*.10,pw*.50);
+ ctx.quadraticCurveTo(len*.24,pw*.34,len*.22,0);
+ ctx.quadraticCurveTo(len*.24,-pw*.34,len*.10,-pw*.50);
+ ctx.quadraticCurveTo(-len*.20,-pw*.54,-len*.48,-pw*.34);
+ ctx.closePath();ctx.fill();
+ // thenar (thumb) mound + palm creases
+ ctx.fillStyle='rgba(255,217,184,.55)';
+ ctx.beginPath();ctx.ellipse(-len*.16,pw*.24,len*.24,pw*.20,.5,0,7);ctx.fill();
+ ctx.strokeStyle='rgba(150,92,58,.45)';ctx.lineWidth=Math.max(1,len*.022);
+ ctx.beginPath();ctx.moveTo(-len*.34,pw*.30);
+ ctx.quadraticCurveTo(-len*.05,pw*.10,len*.16,pw*.22);ctx.stroke();
+ ctx.beginPath();ctx.moveTo(-len*.30,-pw*.26);
+ ctx.quadraticCurveTo(len*.02,-pw*.34,len*.18,-pw*.20);ctx.stroke();
+ // thumb across the palm side
+ const thSide=opts.thumbSide||1;
+ const tbx=-len*.18,tby=thSide*pw*.42;
+ const tjx=tbx+len*.20,tjy=tby+thSide*pw*.30;
+ const ttx=tjx+len*.20,tty=tjy-thSide*pw*.06;
+ ctx.strokeStyle=skin;ctx.lineWidth=len*.135;
+ ctx.beginPath();ctx.moveTo(tbx,tby);ctx.lineTo(tjx,tjy);ctx.lineTo(ttx,tty);ctx.stroke();
+ ctx.strokeStyle=skinL;ctx.lineWidth=len*.05;
+ ctx.beginPath();ctx.moveTo(tbx,tby-thSide*len*.035);
+ ctx.lineTo(tjx,tjy-thSide*len*.035);ctx.lineTo(ttx,tty-thSide*len*.025);ctx.stroke();
+ ctx.save();ctx.translate(ttx,tty);ctx.rotate(thSide*-.2);
+ ctx.fillStyle='rgba(255,226,214,.95)';
+ ctx.beginPath();ctx.ellipse(-len*.02,-len*.014,len*.05,len*.038,0,0,7);ctx.fill();
+ ctx.restore();
+ ctx.restore();
+ return{wristX,wristY,elbowX:ex,elbowY:ey}}
 function drawShow(W,H,t){
  const DUR=15,p=(t-showAnim.t)/DUR;
  if(p>1){showAnim=null;syncShowBtns();return}
@@ -1928,7 +2251,14 @@ function drawShow(W,H,t){
  const actDur=DUR/acts.length,ai=Math.min(acts.length-1,Math.floor((t-showAnim.t)/actDur));
  const act=acts[ai],ap=((t-showAnim.t)-ai*actDur)/actDur;
  if(showAnim.actIdx!==ai){showAnim.actIdx=ai;
-  if(omakase){if(act==='touch'||act==='photo')cheer()}
+  if(omakase){ // gentle audience: applause and soft cheers, no stadium roar
+   const S2=(ms,kind,f)=>scheduleCrowd(showAnim,ms,kind,f);
+   if(act==='greet'){S2(120,'murmur',.55);S2(1100,'applause',.55)}
+   else if(act==='feeding'){S2(200,'murmur',.5);S2(1500,'applause',.6)}
+   else if(act==='stroll'){S2(200,'murmur',.5);S2(1600,'applause',.55)}
+   else if(act==='touch'){S2(150,'cheer',.55);S2(1500,'applause',.7)}
+   else if(act==='photo'){S2(500,'applause',.65);S2(1700,'cheer',.6)}
+   else{S2(150,'applause',.7);S2(1400,'cheer',.65)}}
   else{whistle();scheduleShowCrowd(act,big);
    const splashAt={skyrocket:1950,tailburst:1050,tailsplash:950,ball:1900,
     syncjump:1850,spin:1850,hurdle:1850,highjump:1900}[act];
@@ -2099,11 +2429,16 @@ function drawShow(W,H,t){
    ctx.quadraticCurveTo(ax-W*.05,groundY-bodyH*.55,ax-aw*.30,groundY-bodyH*.62);ctx.stroke();ctx.setLineDash([]);
   }else if(act==='touch'){
    drawTrainer(W*.72,groundY,trainerH,'signal',t);
-   // audience hands reaching in from the front row
-   for(let i=0;i<7;i++){const hx=W*(.18+i*.11),reach=Math.sin(t*2.6+i*1.7)*7;
-    ctx.strokeStyle=['#e85a6a','#2e7d6b','#f2b83a','#315a7a'][i%4];ctx.lineWidth=9;ctx.lineCap='round';
-    ctx.beginPath();ctx.moveTo(hx,H*.70);ctx.lineTo(hx+(ax-hx)*.16,groundY+16-reach);ctx.stroke();
-    ctx.fillStyle='#f2c49b';ctx.beginPath();ctx.arc(hx+(ax-hx)*.16,groundY+13-reach,6.4,0,7);ctx.fill()}
+   // audience hands reaching in from the front row: short forearms with
+   // elbows and fingers, reaching toward the animal (never stretching
+   // across the stage to it); hype makes the reach keener
+   const hypeReach=1+(showAnim.hype||0)*.55;
+   for(let i=0;i<7;i++){const hx=W*(.18+i*.11);
+    const bobH=Math.sin(t*2.6+i*1.7)*5;
+    const handX=hx+(ax-hx)*.10*hypeReach,handY=groundY+30-bobH*hypeReach;
+    drawHand(handX,handY,26,Math.atan2(groundY-bodyH*.5-handY,ax-handX),
+     ['#e85a6a','#2e7d6b','#f2b83a','#315a7a'][i%4],
+     {originX:hx,originY:H*.72,spread:.8})}
    for(let i=0;i<6;i++)heart(ax+Math.sin(i*2.1+t*1.4)*34,groundY-bodyH-10-((t*26+i*19)%58),6.5,.8);
   }else if(act==='photo'){
    drawTrainer(W*.66,groundY,trainerH,'wave',t);
@@ -2239,7 +2574,7 @@ function drawShow(W,H,t){
   fishShape(e,showLen,showLen*.36,t);ctx.restore();
   drawTrainer(x+showLen*.06,y-showLen*.10,trainerH,'ride',t);
  }
- if(!omakase&&(showAnim.hype||0)>.18){ // hype: audience on its feet, confetti
+ if((showAnim.hype||0)>.18){ // hype: audience on its feet, confetti
   for(let i=0;i<44;i++){const seed=(i*47)%101/101,seed2=(i*31)%89/89;
    const cx=seed*W,cy=H*.16+((t*(46+seed2*60)+i*37)%(H*.42));
    ctx.save();ctx.translate(cx,cy);ctx.rotate(t*3+i);
@@ -2416,8 +2751,8 @@ function grow(id){const cost=200*((S.levels[id]||1));if(S.coins<cost)return toas
 function startFureai(id){if(!id)return;const sp=byId(id);if(!sp)return;
  closeModal();if(sitting)standUp();showAnim=null;syncShowBtns();
  mode='fureai';setArea(sp.area);yawTarget=0;pitchTarget=-.10;autoZ=null;
- fureai={sp,dist:clamp(sp.size/85,2.0,3.8),side:.85,together:false,
-  anim:null,animT:0,walk:0,dir:1,moving:0};
+ fureai={sp,dist:clamp(sp.size/70,2.2,4.2),side:.70,together:false,
+  anim:null,animT:0,walk:0,dir:1,moving:0,speed:0};
  const bb=$('#backBtn');if(bb)bb.hidden=false;
  const sb=$('#sitBtn');if(sb)sb.hidden=true;
  const bar=$('#fureaiBar');if(bar)bar.hidden=false;
@@ -2428,83 +2763,148 @@ function exitFureai(){fureai=null;mode='walk';const i=areaIndex(cur);
  const bb=$('#backBtn');if(bb)bb.hidden=true;
  const bar=$('#fureaiBar');if(bar)bar.hidden=true;sfx(440)}
 function fureaiDist(){return fureai?Math.hypot(fureai.dist,fureai.side):99}
+// centre distance where your body meets the animal's body surface
+function fureaiMinDist(){return fureai?.55+fureai.sp.size/200:99}
+// arm's reach past that surface: touch/feed only inside this
+function fureaiTouchRange(){return fureaiMinDist()+.62}
 function syncFureaiBtns(){const b=$('#togetherBtn');if(!b||!fureai)return;
  b.textContent=fureai.together?'並んで歩いてる':'並んで歩く';
  b.classList.toggle('on',!!fureai.together)}
 function touchFureai(){if(!fureai)return;try{audio()}catch(e){}
- if(fureaiDist()>1.75)return toast('もっと近づいてから触ってみよう');
+ if(fureaiDist()>fureaiTouchRange())return toast('もっと近づいてから触ってみよう');
  fureai.anim='touch';fureai.animT=performance.now()/1000;
  S.happy=Math.min(100,S.happy+1);save();sfx(980,.18);
  toast(fureai.sp.name+'、気持ちよさそう')}
 function feedFureai(){if(!fureai)return;try{audio()}catch(e){}
- if(fureaiDist()>1.75)return toast('もっと近づいてから餌をあげよう');
+ if(fureaiDist()>fureaiTouchRange())return toast('もっと近づいてから餌をあげよう');
  if((S.full[fureai.sp.id]||50)>=97)return toast('もう満腹だよ');
  fureai.anim='feed';fureai.animT=performance.now()/1000;
  S.full[fureai.sp.id]=Math.min(100,(S.full[fureai.sp.id]||50)+38);
  S.happy=Math.min(100,S.happy+2);save();sfx(880,.2);
  toast(fureai.sp.name+'に'+fureai.sp.food+'をあげた')}
 function toggleTogether(){if(!fureai)return;try{audio()}catch(e){}
- if(!fureai.together&&fureaiDist()>2.3)return toast('近づいてから並んで歩こう');
+ if(!fureai.together&&fureaiDist()>fureaiTouchRange()+.55)return toast('近づいてから並んで歩こう');
  fureai.together=!fureai.together;syncFureaiBtns();
  toast(fureai.together?fureai.sp.name+'と並んで歩くよ。スティックで進んでね':'並んで歩くのをやめた')}
 function drawFureai(W,H,t,bob){
  const sp=fureai.sp;
- // first-person at the animal's own habitat edge: backdrop + path + pond
+ // Same pinhole camera as the corridor: focal F, eye 1.62m. The animal
+ // is a point (dist ahead, side right) in metres; its feet, head, size,
+ // shadow, the path and the pond all project from that one geometry.
+ const F=Math.min(W*.74,H*.60),cx=W/2,cy=H*.47+bob,eye=1.62;
+ const projPt=(d,s,hgt)=>{const dd=Math.max(.25,d);
+  return[cx+F*Math.tan(Math.atan2(s,dd)-yaw),
+         cy+F*Math.tan(Math.atan2(eye-(hgt||0),dd)+pitch)]};
+ const horizon=cy+F*Math.tan(pitch);
  const im=window.areaBgImg?areaBgImg(sp.area):null;
  if(im&&im.complete&&im.naturalWidth){
-  const sc=Math.max(W*1.25/im.naturalWidth,H*1.05/im.naturalHeight);
+  const sc=Math.max(W*1.3/im.naturalWidth,H*1.12/im.naturalHeight);
   const dw=im.naturalWidth*sc,dh=im.naturalHeight*sc;
-  ctx.drawImage(im,W/2-dw/2-yaw*W*.30,H*.46-dh/2+pitch*H*.22,dw,dh);
+  ctx.drawImage(im,cx-dw/2-Math.tan(yaw)*F*.38,horizon-dh*.46,dw,dh);
  }else{ctx.fillStyle='#2e7d6b';ctx.fillRect(0,0,W,H)}
- const horizon=H*.58+pitch*H*.30+bob;
+ // ground plane from the horizon down
  const gg=ctx.createLinearGradient(0,horizon,0,H);
- gg.addColorStop(0,'rgba(84,120,72,.88)');gg.addColorStop(1,'rgba(46,74,44,.96)');
+ gg.addColorStop(0,'rgba(92,130,78,.90)');gg.addColorStop(1,'rgba(44,72,42,.97)');
  ctx.fillStyle=gg;ctx.fillRect(0,horizon,W,H-horizon);
- // walking path receding ahead, scrolling as you stroll together
- ctx.fillStyle='rgba(216,196,150,.92)';ctx.beginPath();
- ctx.moveTo(W*.34,horizon);ctx.lineTo(W*.66,horizon);
- ctx.lineTo(W*1.02,H);ctx.lineTo(-W*.02,H);ctx.closePath();ctx.fill();
- ctx.strokeStyle='rgba(150,124,80,.55)';ctx.lineWidth=2;
- for(let i=0;i<7;i++){const f=((i/7)+(fureai.walk*.22%1)+1)%1;
-  const y=horizon+Math.pow(f,1.8)*(H-horizon);
-  const half=lerp(W*.16,W*.52,Math.pow(f,1.8));
-  ctx.beginPath();ctx.moveTo(W/2-half,y);ctx.lineTo(W/2+half,y);ctx.stroke()}
- // pond glint on the left
- ctx.fillStyle='rgba(90,190,220,.50)';ctx.beginPath();
- ctx.moveTo(0,horizon+8);ctx.lineTo(W*.30,horizon+4);ctx.lineTo(W*.10,H);ctx.lineTo(0,H);
+ // pond on the left, as a ground-plane quad (not a screen sticker)
+ const pond=[[.8,-2.6],[7,-2.6],[7,-1.15],[.8,-1.15]].map(([d,s])=>projPt(d,s,0));
+ ctx.fillStyle='rgba(84,178,216,.55)';ctx.beginPath();
+ pond.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));
  ctx.closePath();ctx.fill();
+ ctx.strokeStyle='rgba(255,255,255,.5)';ctx.lineWidth=1.6;
+ for(let i=0;i<3;i++){const d=1.4+i*1.7+Math.sin(t*.8+i)*.08;
+  const A=projPt(d,-2.5,0),B=projPt(d,-1.25,0);
+  ctx.beginPath();ctx.moveTo(A[0],A[1]);ctx.lineTo(B[0],B[1]);ctx.stroke()}
+ // walking path: ground quad 1.8m wide, cross seams every 0.9m scrolling
+ // with your actual walked distance
+ const pathQuad=[[.45,-.9],[9,-.9],[9,.9],[.45,.9]].map(([d,s])=>projPt(d,s,0));
+ ctx.fillStyle='rgba(216,196,150,.94)';ctx.beginPath();
+ pathQuad.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));
+ ctx.closePath();ctx.fill();
+ ctx.strokeStyle='rgba(150,124,80,.6)';ctx.lineWidth=2;
+ const seam0=((fureai.walk%.9)+.9)%.9;
+ for(let d=.6-seam0;d<9;d+=.9){if(d<.45)continue;
+  const A=projPt(d,-.9,0),B=projPt(d,.9,0);
+  ctx.beginPath();ctx.moveTo(A[0],A[1]);ctx.lineTo(B[0],B[1]);ctx.stroke()}
+ [-.9,.9].forEach(s=>{const A=projPt(.45,s,0),B=projPt(9,s,0);
+  ctx.strokeStyle='rgba(140,116,74,.8)';
+  ctx.beginPath();ctx.moveTo(A[0],A[1]);ctx.lineTo(B[0],B[1]);ctx.stroke()});
+ // grass tufts at fixed ground spots, sized by distance
+ for(let k=0;k<26;k++){const d=.7+hash01('g'+k)*6.5;
+  const s=(hash01('h'+k)-.5)*5.4;if(Math.abs(s)<1.05)continue;
+  const p=projPt(d,s,0),gh=F*.16/d;
+  if(p[0]<-20||p[0]>W+20||p[1]>H+10)continue;
+  ctx.strokeStyle='rgba(46,110,58,.85)';ctx.lineCap='round';
+  for(let j=-1;j<=1;j++){ctx.lineWidth=Math.max(1,gh*.07);
+   ctx.beginPath();ctx.moveTo(p[0]+j*gh*.16,p[1]);
+   ctx.quadraticCurveTo(p[0]+j*gh*.24,p[1]-gh*.6,
+    p[0]+j*gh*.34+Math.sin(t*1.6+k+j)*gh*.05,p[1]-gh);ctx.stroke()}}
+ // --- the animal, at its real size and distance ---
  const distTot=fureaiDist();
- const pxPerCm=(W*.92)/(distTot*100);
- const len=Math.min(W*1.15,sp.size*pxPerCm);
- const bodyH=sp.type==='penguin'?len:sp.type==='capybara'?len*.63
-  :sp.type==='bear'?len*.55:sp.type==='fox'?len*.63:sp.type==='bird'?len*.93:len*.30;
- const aw=sp.type==='penguin'?len*.58:len;
- const ah=sp.type==='penguin'?len:sp.type==='capybara'?len*.52:len*.36;
- const ax=W/2+(fureai.side/Math.max(.6,distTot))*W*.40-yaw*W*.55;
- const groundY=clamp(horizon+H*.20+(distTot-2)*H*.035,H*.62,H*.92)+bob;
+ const [wRatio,hRatio]=creatureDims(sp,'land');
+ const bodyHm=sp.size*hRatio/100;
+ const feet=projPt(fureai.dist,fureai.side,0);
+ const top=projPt(fureai.dist,fureai.side,bodyHm);
+ const bodyHpx=Math.max(6,feet[1]-top[1]);
+ const lenPx=sp.size*F/(Math.max(.4,distTot)*100);
  const walking=fureai.together&&(fureai.moving||0)>.12;
- const bobA=walking?Math.abs(Math.sin(t*6.2))*Math.min(7,len*.045):Math.sin(t*1.6)*1.2;
- const dir=fureai.together?fureai.dir:(ax>W/2?-1:1);
- ctx.fillStyle='rgba(20,40,24,.38)';ctx.beginPath();
- ctx.ellipse(ax,groundY+4,aw*.46,Math.max(3,len*.045),0,0,7);ctx.fill();
+ const stride=Math.max(.28,sp.size/100*.55);
+ const stepPh=fureai.walk/stride*Math.PI;
+ const bobA=walking?Math.abs(Math.sin(stepPh))*Math.min(6,bodyHpx*.035)
+  :Math.sin(t*1.6)*Math.min(1.6,bodyHpx*.008);
  const animAge=fureai.anim?t-fureai.animT:99;
- const lean=animAge<1.4?Math.sin(Math.min(1,animAge/1.4)*Math.PI)*.07:0;
- ctx.save();ctx.translate(ax,groundY-bodyH/2-bobA);ctx.rotate(lean*dir);
- fishShape({sp,dir,ph:2.0,mode:'land',depth:.95},aw,ah,t);ctx.restore();
- // your own hand reaching in (touch / feeding), first-person
- if(animAge<1.5){
-  const reach=Math.sin(Math.min(1,animAge/1.5)*Math.PI);
-  const hx=lerp(W*1.02,ax+aw*.30*dir,reach),hy=lerp(H*1.02,groundY-bodyH*.62,reach);
-  ctx.strokeStyle='#274b66';ctx.lineWidth=Math.max(16,W*.055);ctx.lineCap='round';
-  ctx.beginPath();ctx.moveTo(W*1.04,H*1.04);ctx.lineTo(hx,hy);ctx.stroke();
-  ctx.strokeStyle='#f2c49b';ctx.lineWidth=Math.max(11,W*.038);
-  ctx.beginPath();ctx.moveTo(lerp(W*1.04,hx,.72),lerp(H*1.04,hy,.72));ctx.lineTo(hx,hy);ctx.stroke();
-  ctx.fillStyle='#f2c49b';ctx.beginPath();ctx.arc(hx,hy,Math.max(9,W*.030),0,7);ctx.fill();
-  if(fureai.anim==='feed'&&reach>.45){
-   ctx.save();ctx.translate(hx+10*dir,hy-8);ctx.rotate(.5*dir);
-   ctx.fillStyle=sp.food.includes('野菜')||sp.food.includes('海藻')?'#57a84e':'#c9d6dd';
-   ctx.beginPath();ctx.ellipse(0,0,13,6,0,0,7);ctx.fill();ctx.restore()}
-  for(let i=0;i<5;i++){const hy2=groundY-bodyH-12-((animAge*36+i*17)%52);
+ const reach=animAge<1.5?Math.sin(Math.min(1,animAge/1.5)*Math.PI):0;
+ // heading: together = walking direction; idle = side profile to you,
+ // turning its head/body a little toward your hand when you reach out
+ const bearing=Math.atan2(fureai.side,Math.max(.25,fureai.dist));
+ let heading,flip;
+ if(fureai.together){heading=fureai.dir>0?0:Math.PI;
+  flip=Math.sin(heading-yaw)>=0?1:-1}
+ else{flip=fureai.side>0?-1:1;heading=bearing+flip*Math.PI/2}
+ const profile=.42+.58*Math.abs(Math.sin(heading-yaw));
+ const aw=lenPx*wRatio*profile,ah=bodyHpx;
+ let ax=feet[0],groundY=feet[1];
+ // lean in toward the hand while being touched / fed
+ const lean=reach*.06;
+ ax+= (cx-ax)*reach*.05;
+ ctx.fillStyle='rgba(20,40,24,.38)';ctx.beginPath();
+ ctx.ellipse(ax,groundY+Math.max(2,bodyHpx*.02),aw*.46,
+  Math.max(2.5,bodyHpx*.05),0,0,7);ctx.fill();
+ ctx.save();ctx.translate(ax,groundY-bodyHpx/2-bobA);
+ ctx.rotate(lean*flip);
+ fishShape({sp,dir:flip,ph:2.0,mode:'land',depth:.95,flat:true},aw,ah,t);
+ ctx.restore();
+ // dust puffs at the feet while strolling together
+ if(walking){for(let i=0;i<3;i++){const f=((stepPh/Math.PI+i/3)%1);
+  ctx.fillStyle=`rgba(216,196,150,${.35*(1-f)})`;ctx.beginPath();
+  ctx.ellipse(ax-flip*aw*.3-f*aw*.25,groundY-2-f*6,
+   4+f*11,2.4+f*4,0,0,7);ctx.fill()}}
+ // --- your hand: natural arm length, palm and fingers, stroking arc ---
+ if(reach>0){
+  const feed=fureai.anim==='feed';
+  // touch point on the back/head; stroking slides along the back
+  const stroke=feed?0:Math.sin(animAge*5.2)*aw*.13*reach;
+  const tx=ax+flip*(aw*.30)+stroke;
+  const ty=groundY-bodyHpx*(feed?.58:.80)-bobA;
+  const restX=W*.84,restY=H*.92;
+  const hx=lerp(restX,tx,reach),hy=lerp(restY,ty,reach);
+  const handLen=clamp(F*.21,54,98);
+  const ang=Math.atan2(ty-hy,tx-hx)+(feed?-.25:.15);
+  drawHand(hx,hy,handLen,ang,'#274b66',{
+   originX:W*1.06,originY:H*1.10,maxArm:W*.60,
+   spread:feed?.45:1.05,curl:feed?.55:.18,thumbSide:1});
+  if(feed&&reach>.4){ // food resting on the palm, eaten at the end
+   const eaten=animAge>1.25;
+   if(!eaten){ctx.save();ctx.translate(hx+handLen*.16,hy-handLen*.20);
+    ctx.rotate(.4);
+    ctx.fillStyle=sp.food.includes('野菜')||sp.food.includes('海藻')
+     ?'#57a84e':'#c9d6dd';
+    ctx.beginPath();ctx.ellipse(0,0,handLen*.17,handLen*.075,0,0,7);ctx.fill();
+    ctx.beginPath();ctx.moveTo(-handLen*.16,0);
+    ctx.lineTo(-handLen*.27,-handLen*.09);
+    ctx.lineTo(-handLen*.27,handLen*.09);ctx.closePath();ctx.fill();
+    ctx.restore()}}
+  for(let i=0;i<5;i++){const hy2=groundY-bodyHpx-12-((animAge*36+i*17)%52);
    ctx.save();ctx.globalAlpha=.85;ctx.fillStyle='#ff6b8a';
    const hs=6,hx2=ax+Math.sin(i*2.3+t*2)*30;
    ctx.beginPath();ctx.moveTo(hx2,hy2+hs*.9);
@@ -2512,7 +2912,9 @@ function drawFureai(W,H,t,bob){
    ctx.bezierCurveTo(hx2+hs*.7,hy2-hs*1.1,hx2+hs*1.3,hy2,hx2,hy2+hs*.9);
    ctx.fill();ctx.restore()}
  }
- // status plate: name, distance, what to do next (kept short)
+ // status plate: name, surface distance, what to do next (kept short)
+ const surfDist=Math.max(0,distTot-sp.size/200);
+ const canTouch=distTot<=fureaiTouchRange();
  ctx.save();ctx.textAlign='center';
  const plateW=Math.min(W*.88,330);
  ctx.fillStyle='rgba(5,22,36,.78)';rr(W*.5-plateW/2,H*.115,plateW,46,13);ctx.fill();
@@ -2520,8 +2922,15 @@ function drawFureai(W,H,t,bob){
  ctx.fillStyle='#fdf6e3';ctx.font='600 16px "Hiragino Mincho ProN","Yu Mincho",serif';
  ctx.fillText(sp.name+'とふれあい散歩',W*.5,H*.115+21);
  ctx.font='11px sans-serif';ctx.fillStyle='#e8cf96';
- ctx.fillText(fureai.together?'並んで歩いてるよ':distTot<1.75?'触れる距離だよ':'あと'+distTot.toFixed(1)+'m、近づいてみよう',W*.5,H*.115+38);
+ ctx.fillText(fureai.together?'並んで歩いてるよ'
+  :canTouch?'触れる距離だよ':'あと'+surfDist.toFixed(1)+'m、近づいてみよう',
+  W*.5,H*.115+38);
  ctx.restore();
+ // dim touch/feed buttons until in reach (DOM write only on change)
+ const btnState=canTouch?'on':'off';
+ if(drawFureai._btnState!==btnState){drawFureai._btnState=btnState;
+  document.querySelectorAll('#fureaiBar button').forEach((b,i)=>{
+   if(i<2)b.style.opacity=canTouch?'1':'.55'})}
 }
 function showUI(){if(window.preloadTrainers)preloadTrainers();const dolphin=SPECIES.find(s=>s.name==='バンドウイルカ'),orca=SPECIES.find(s=>s.name==='シャチ');
 const cap=SPECIES.filter(s=>S.owned[s.id]&&['seal','penguin','otter','capybara','turtle','bear','fox','bird'].includes(s.type));
@@ -2539,7 +2948,7 @@ function startShow(id,title,big){if(!id)return;closeModal();enterView('pacific')
  const now=Date.now(),rewarded=now-(S.lastShow||0)>180000;
  if(rewarded){S.lastShow=now;S.coins+=big?1200:700;S.visitors+=big?300:180;S.happy=Math.min(100,S.happy+5)}
  save();try{audio()}catch(e){}
- if(showAnim.omakase)cheer();else crowdCheer(big?.95:.8,'murmur');
+ crowdCheer(showAnim.omakase?.55:big?.95:.8,'murmur');
  toast(rewarded?title+'！ +'+(big?1200:700)+'コイン':title+'！')}
 const DECOR_AREAS={'氷山':['arctic','antarctic'],'雪だるま':['arctic','antarctic'],
  'サンゴ':['coral','pacific'],'イソギンチャク':['coral','pacific'],'貝殻':['coral','pacific','river','fresh'],

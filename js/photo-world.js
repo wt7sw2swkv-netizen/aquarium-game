@@ -100,6 +100,11 @@ window.drawPhotoSprite=function(e,w,h,t){
  // species' real body height.
  let dw=w,dh=dw/ar;
  const maxH=Math.max(h*1.3,w*0.34);if(dh>maxH){dh=maxH;dw=dh*ar}
+ // Corridor projection: w is the foreshortened body length along the
+ // tank axis and h the true body height. A side-profile plane seen
+ // obliquely compresses in length only, so draw exactly w x h instead
+ // of shrinking the height away with the length.
+ if(e.flat){dw=w;dh=h}
  ctx.save();ctx.scale(e.dir,1);
  // Undulation matched to the animal: giants sway slowly, small fish flick.
  const wf=e.sp.size>300?1.1:e.sp.size>80?1.7:e.sp.size>25?2.4:3.2;
