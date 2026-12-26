@@ -213,6 +213,7 @@ function drawVisitorsReal(W,H,t,pxPerCm){
   {x:.93,cm:171,skin:'#d99e6a',hair:'#0f1418',top:'#5a4a7a',bottom:'#1e2832',child:0}];
  const scale=pxPerCm||.55;
  people.forEach((p,i)=>{const x=W*p.x+Math.sin(t*.45+i*1.7)*4,base=H+4,h=p.cm*scale,bob=Math.sin(t*1.6+i)*1.2;
+  if(window.drawPersonSprite&&drawPersonSprite('visitor-'+((i*3)%8),x,base+bob,h,i%2===0,.97))return;
   ctx.save();ctx.translate(x,base+bob);ctx.globalAlpha=.96;
   ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();ctx.ellipse(0,2,h*.24,5,0,0,7);ctx.fill();
   // legs / shoes

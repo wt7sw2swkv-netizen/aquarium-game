@@ -22,7 +22,7 @@ let cur=S.area, entities=[], foods=[], bubbles=[], showAnim=null, dragDecor=null
 // yaw = look direction, pitch = look up/down. Joystick walks/runs; drag looks around.
 let mode='walk';
 let approach=.25, approachTarget=.25, yaw=0, yawTarget=0, pitch=0, pitchTarget=0, stepPhase=0, tankRect=null;
-let pos=0, lat=0, velZ=0, velLat=0, velA=0, autoZ=null, runMode=false, speedNorm=0, isRunning=false, lastStep=0;
+let pos=0, lat=0, velZ=0, velLat=0, velA=0, autoZ=null, speedNorm=0, lastStep=0;
 let tankQuads=[]; // screen-space tank windows in the corridor, for tap detection
 let viewTrans=0,pendingTank=null; // frontal-view dolly-in transition + tapped tank highlight
 const slotSide=i=>i%2===0?-1:1; // areas alternate left / right along the route
@@ -112,16 +112,70 @@ let walkX=AREA_POS[Math.max(0,AREAS.findIndex(a=>a.id===cur))], walking=0;
 pos=Math.max(ROUTE_MIN,Math.min(ROUTE_MAX,walkX-.45)); lat=slotSide(Math.max(0,AREAS.findIndex(a=>a.id===cur)))*.30;
 yawTarget=slotSide(Math.max(0,AREAS.findIndex(a=>a.id===cur)))*.35; lastZoneId=zoneAt(pos).id;
 const areaIndex=id=>AREAS.findIndex(a=>a.id===id);
+// ===== Benches you can sit on =====
+// One bench opposite each tank (same spots the corridor drawing uses) plus
+// a lobby bench. Sitting lowers the eye to seat height and turns you to
+// face the tank; standing restores your exact previous spot and heading.
+const BENCHES=AREA_POS.map((rp,i)=>({area:i,rp:rp+2.75/4.2,x:-slotSide(i)*1.85,z:routeZ(rp)+2.75,side:slotSide(i)}));
+BENCHES.push({area:-1,rp:-3.3/4.2,x:-1.7,z:-3.3,side:1});
+let sitting=false,sitF=0,sitReturn=null,sitBench=null;
+function nearestBench(){if(mode!=='walk')return null;
+ const camX=lat*1.55,camZ=routeZ(pos);let best=null,bd=1e9;
+ BENCHES.forEach(b=>{const d=Math.hypot(b.x-camX,b.z-camZ);if(d<bd){bd=d;best=b}});
+ return bd<2.1?best:null}
+function sitDown(b){if(!b||sitting)return;sitting=true;sitBench=b;
+ sitReturn={pos,lat,yaw:yawTarget,pitch:pitchTarget};
+ autoZ=null;velZ=0;velLat=0;
+ yawTarget=b.side*1.38;pitchTarget=.06;sfx(392,.25);
+ const sb=$('#sitBtn');if(sb)sb.textContent='立つ';toast('座った')}
+function standUp(){if(!sitting)return;sitting=false;
+ if(sitReturn){pos=sitReturn.pos;lat=sitReturn.lat;yawTarget=sitReturn.yaw;pitchTarget=sitReturn.pitch}
+ sitReturn=null;sitBench=null;velZ=0;velLat=0;sfx(520,.2);
+ const sb=$('#sitBtn');if(sb)sb.textContent='座る'}
+function syncSitBtn(){const sb=$('#sitBtn');if(!sb)return;
+ sb.hidden=!(sitting||nearestBench());
+ sb.textContent=sitting?'立つ':'座る'}
 // Modal + bottom-menu binding first, before any drawing/audio code can fail.
 const modal=$('#modal'),body=$('#sheetBody');
-function open(html){body.innerHTML=html;modal.hidden=false}function close(){modal.hidden=true}
+// NOTE: never name these open/close. Inline onclick="close()" resolves
+// through the document scope first, so it called document.close() and the
+// tutorial's はじめる/スキップ buttons silently did nothing.
+function openModal(html){resetInputs();body.innerHTML=html;modal.hidden=false}
+// Clear every in-flight touch/drag state. A pointerup that lands on the
+// modal, a lost pointer capture, or switching apps mid-drag used to leave
+// a stale pointer in the map, after which every drag was read as a pinch
+// and look-around appeared dead. Called on modal open/close, blur and
+// visibility change so view control can never stay stuck.
+function resetInputs(){try{pointers.clear()}catch(e){}
+ try{pinchD=0;tapStart=null;dragDecor=null;pendingTank=null}catch(e){}
+ joy.x=0;joy.y=0;joy.mag=0;joy.active=false;
+ const knob=$('#joyKnob');if(knob)knob.style.transform='translate(-50%,-50%)';
+ keys.clear()}
+function closeModal(){modal.hidden=true;resetInputs()}
+window.openModal=openModal;window.closeModal=closeModal;
+// Bind modal dismissal + tutorial paging HERE, before any drawing/audio
+// code can fail, via delegation so re-rendered sheet buttons always work.
+(function(){const cb=$('#close');
+ if(cb)cb.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();closeModal()});
+ modal.addEventListener('click',e=>{
+  if(e.target===modal){closeModal();return}
+  const c=e.target.closest('[data-close-modal]');
+  if(c){e.preventDefault();closeModal();return}
+  const t=e.target.closest('[data-tutorial-next]');
+  if(t){e.preventDefault();try{tutorial(+t.dataset.tutorialNext)}catch(err){console.error(err);closeModal()}}});
+})();
 let lastMenuTap=0,lastMenuAct='';
 function menuAction(act){const now=Date.now();if(act===lastMenuAct&&now-lastMenuTap<450)return;lastMenuTap=now;lastMenuAct=act;
 try{audio()}catch(e){}
 const fn={gacha:gachaUI,feed:feedUI,dex:dexUI,show:showUI,decor:decorUI,manage:manageUI,photo:photoUI,settings:settingsUI}[act];
 if(fn)try{fn()}catch(e){console.error(e);toast('開けなかった。もう一度押してね')}}
 $('#menu').addEventListener('click',e=>{const b=e.target.closest('#menu button[data-act]');if(!b)return;e.preventDefault();menuAction(b.dataset.act)});
-function setArea(id,saveIt=true){if(cur===id)return;cur=id;S.area=cur;spawn();if(window.preloadArea)preloadArea(cur);const nx=AREAS[areaIndex(cur)+1],pv=AREAS[areaIndex(cur)-1];if(nx&&window.preloadArea)preloadArea(nx.id);if(pv&&window.preloadArea)preloadArea(pv.id);if(saveIt)save();renderHead()}
+function setArea(id,saveIt=true){if(cur===id)return;cur=id;S.area=cur;spawn();
+ if(window.preloadArea)preloadArea(cur);
+ const nx=AREAS[areaIndex(cur)+1],pv=AREAS[areaIndex(cur)-1];
+ const idle=window.requestIdleCallback||(f=>setTimeout(f,600));
+ idle(()=>{if(nx&&window.preloadArea)preloadArea(nx.id);if(pv&&window.preloadArea)preloadArea(pv.id)},{timeout:2500});
+ if(saveIt)save();renderHead()}
 const save=()=>{S.last=Date.now();localStorage.setItem('aquarium-save-v1',JSON.stringify(S));renderHead()};
 const ownedList=()=>Object.keys(S.owned).filter(id=>S.owned[id]>0).map(byId).filter(Boolean);
 const capacity=()=>30+S.staff*10+S.decor.length*2, totalCount=()=>Object.values(S.owned).reduce((a,b)=>a+b,0);
@@ -130,7 +184,7 @@ function renderHead(){$('#nameBtn').innerHTML=realIcon('pencil')+'<span></span>'
 $('#status').innerHTML=`<span>幸福 ${Math.round(S.happy)}%｜水質 ${Math.round(S.water)}%｜来館 ${S.visitors}</span><span>図鑑 ${S.discovered.length}/143｜${totalCount()}/${capacity()}匹</span>`;
 document.querySelectorAll('#areas button').forEach(b=>b.classList.toggle('on',b.dataset.id===cur));}
 $('#areas').innerHTML=AREAS.map(a=>`<button data-id="${a.id}">${a.name}</button>`).join('');
-document.querySelectorAll('#areas button').forEach(b=>b.onclick=()=>{const i=areaIndex(b.dataset.id);sfx(520);
+document.querySelectorAll('#areas button').forEach(b=>b.onclick=()=>{const i=areaIndex(b.dataset.id);sfx(520);if(sitting)standUp();
  if(mode==='view'){setArea(b.dataset.id);walkX=AREA_POS[i];approachTarget=.5;yawTarget=0}
  else{autoZ=AREA_POS[i]-.15;yawTarget=Math.abs(autoZ-pos)>.8?(autoZ>pos?0:Math.PI):slotSide(i)*.55}});
 function resize(){const r=cv.parentElement.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);cv.width=r.width*d;cv.height=r.height*d;ctx.setTransform(d,0,0,d,0,0)}addEventListener('resize',resize);
@@ -406,7 +460,7 @@ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 // Footsteps: heel thump + shoe noise. Stairs sound hollower and alternate
 // pitch left/right; the landing and polished hall floor differ again.
 let stepSide=1, noiseBuf=null;
-function footstep(run,onStairs,onLanding){
+function footstep(loud,onStairs,onLanding){
  if(!AC||S.muted)return;stepSide*=-1;
  try{const t0=AC.currentTime;
   if(!noiseBuf){noiseBuf=AC.createBuffer(1,AC.sampleRate*.14,AC.sampleRate);
@@ -421,23 +475,34 @@ function footstep(run,onStairs,onLanding){
   const o=AC.createOscillator(),g=AC.createGain();o.type='sine';
   o.frequency.setValueAtTime((onStairs?118:92)*(stepSide>0?1:.94),t0);
   o.frequency.exponentialRampToValueAtTime(46,t0+.10);
-  g.gain.setValueAtTime(run?.075:.048,t0);
+  g.gain.setValueAtTime(loud?.075:.048,t0);
   g.gain.exponentialRampToValueAtTime(.0001,t0+.12);
   o.connect(g).connect(master);o.start(t0);o.stop(t0+.13);
  }catch(e){}}
-// Walk / run movement. Joystick up = forward along the corridor, left/right =
-// step toward the tank on that side. Push the stick fully (or toggle 走る, or
-// hold Shift) to run. In frontal view the stick moves you to/from the glass.
+// Walking only (no running). Joystick up = forward along the corridor,
+// left/right = step toward the tank on that side; how far you push the
+// stick only eases the walking pace up to a stroll. In frontal view the
+// stick moves you to/from the glass.
 function updateMovement(dt){
+ if(!isFinite(yawTarget))yawTarget=0;if(!isFinite(yaw))yaw=yawTarget;
+ if(!isFinite(pitchTarget))pitchTarget=0;if(!isFinite(pitch))pitch=pitchTarget;
+ if(!isFinite(approachTarget))approachTarget=.25;if(!isFinite(approach))approach=approachTarget;
+ if(!isFinite(pos))pos=0;if(!isFinite(lat))lat=0;
+ sitF+= ((sitting?1:0)-sitF)*Math.min(1,dt*3.2);
+ if(sitting&&sitBench){ // glide onto the seat, then rest
+  pos+=(sitBench.rp-pos)*Math.min(1,dt*2.6);
+  const seatLat=clamp(sitBench.x/1.55,-.84,.84);
+  lat+=(seatLat-lat)*Math.min(1,dt*2.6);
+  if(joy.mag>.55||keys.has('w')||keys.has('arrowup'))standUp();
+ }
  let ix=joy.x, iy=joy.y;
  if(keys.has('arrowleft')||keys.has('a'))ix-=1;
  if(keys.has('arrowright')||keys.has('d'))ix+=1;
  if(keys.has('arrowup')||keys.has('w'))iy-=1;
  if(keys.has('arrowdown')||keys.has('s'))iy+=1;
- const mag=Math.min(1,Math.hypot(ix,iy));
+ const mag=sitting?0:Math.min(1,Math.hypot(ix,iy));
  if(mag>0){const h=Math.hypot(ix,iy);ix/=h;iy/=h;autoZ=null}
- isRunning=runMode||mag>.92||keys.has('shift');
- const accel=Math.min(1,dt*(isRunning?4.2:6));
+ const accel=Math.min(1,dt*6);
  if(mode==='walk'){
   const onStairs=zoneAt(pos).stairs;
   // Joystick is heading-relative: push up to walk where you are looking,
@@ -445,20 +510,19 @@ function updateMovement(dt){
   const head=Math.cos(yaw), sideH=Math.sin(yaw);
   const fwd=-iy, strafe=ix;
   let routeIn=fwd*head+strafe*sideH, latIn=strafe*head-fwd*sideH;
-  // stairs: slower climbing up, careful coming down; running is capped
+  // stairs: slower climbing up, careful coming down
   const stairMul=onStairs?(routeIn>=0?.52:.66):1;
-  const runCap=onStairs?1.02:1.45;
-  let dz=routeIn*(isRunning?runCap:.58)*mag*stairMul,
-      dl=latIn*(isRunning?1.7:.95)*mag*(onStairs?.38:1);
+  let dz=routeIn*.58*mag*stairMul,
+      dl=latIn*.95*mag*(onStairs?.38:1);
   if(autoZ!=null){const d=autoZ-pos;
-   if(Math.abs(d)<.04){autoZ=null;dz=0}else dz=clamp(d*1.6,-1,1)*(isRunning?(onStairs?1.02:1.45):.58)*stairMul}
+   if(Math.abs(d)<.04){autoZ=null;dz=0}else dz=clamp(d*1.6,-1,1)*.58*stairMul}
   velZ+=(dz-velZ)*accel; velLat+=(dl-velLat)*accel;
   pos=clamp(pos+velZ*dt,ROUTE_MIN,ROUTE_MAX);
   lat=clamp(lat+velLat*dt,onStairs?-.46:-.84,onStairs?.46:.84);
   if(onStairs&&mag>0)lat+=(0-lat)*Math.min(1,dt*.55); // drift to stair centre
   if(pos<=ROUTE_MIN||pos>=ROUTE_MAX)velZ=0;
   walkX=pos;
-  speedNorm=clamp(Math.hypot(velZ/1.45,velLat/1.7),0,1);
+  speedNorm=clamp(Math.hypot(velZ/.58,velLat/.95),0,1);
   // nearest tank along the route (not by index: bends/stairs sit between)
   let ni=0,nd=1e9;AREA_POS.forEach((p,i)=>{const d=Math.abs(pos-p);if(d<nd){nd=d;ni=i}});
   if(AREAS[ni].id!==cur&&nd<.62)setArea(AREAS[ni].id);
@@ -469,26 +533,27 @@ function updateMovement(dt){
    lastZoneId=z.id;
    zoneToastAt=performance.now()}
  }else{
-  const da=-iy*(isRunning?.85:.42)*mag;
+  const da=-iy*.42*mag;
   velA+=(da-velA)*accel;
   if(mag>0){approach=clamp01(approach+velA*dt);approachTarget=approach}
   if(ix)yawTarget=wrapYaw(yawTarget+ix*dt*1.9);
-  speedNorm=clamp(Math.abs(velA)/.85,0,1);
+  speedNorm=clamp(Math.abs(velA)/.42,0,1);
  }
  walking=speedNorm;
  if(speedNorm>.04){const onSt=mode==='walk'&&zoneAt(pos).stairs;
-  stepPhase+=dt*(onSt?6.4:isRunning?11.5:7.6)*(.45+speedNorm);
+  stepPhase+=dt*(onSt?6.4:7.6)*(.45+speedNorm);
   const step=Math.floor(stepPhase/Math.PI);
   if(step!==lastStep){lastStep=step;
    const sd=stairFrac(pos)*STAIR_RUN;
-   footstep(isRunning,onSt,onSt&&sd>2.34&&sd<3.33)}}
+   footstep(false,onSt,onSt&&sd>2.34&&sd<3.33)}}
+ syncSitBtn();
  yaw=wrapYaw(yaw+wrapYaw(yawTarget-yaw)*Math.min(1,dt*9));
  pitch+=(pitchTarget-pitch)*Math.min(1,dt*8);
  turnYaw*=Math.pow(.22,dt); // corner turn settles into the new corridor
 }
-function enterView(areaId){mode='view';setArea(areaId);walkX=AREA_POS[areaIndex(areaId)];
+function enterView(areaId){if(sitting)standUp();mode='view';setArea(areaId);walkX=AREA_POS[areaIndex(areaId)];
  approach=.06;approachTarget=.5;yawTarget=0;pitchTarget=0;autoZ=null;viewTrans=1;pendingTank=null;
- const bb=$('#backBtn');if(bb)bb.hidden=false;
+ const bb=$('#backBtn');if(bb)bb.hidden=false;const sb=$('#sitBtn');if(sb)sb.hidden=true;
  sfx(660)}
 function exitView(){mode='walk';const i=areaIndex(cur);
  pos=clamp(AREA_POS[i]-.55,ROUTE_MIN,ROUTE_MAX);lat=slotSide(i)*.34;
@@ -504,7 +569,7 @@ function exitView(){mode='walk';const i=areaIndex(cur);
 function drawCorridor(W,H,t){
  tankQuads=[];
  const zone=zoneAt(pos);
- const camZ=routeZ(pos), camX=lat*1.55, eyeY=1.62+camHeightM(pos);
+ const camZ=routeZ(pos), camX=lat*1.55, eyeY=1.62+camHeightM(pos)-sitF*.50; // seated eye ~1.12m
  const yawE=yaw+turnYaw, pitchE=pitch+(zone.stairs?(velZ>=0?.10:-.14)*Math.min(1,Math.abs(velZ)*2.2):0);
  const F=Math.min(W*.74,H*.60), vx=W/2, vy=H*.47;
  const cy=Math.cos(yawE),sy=Math.sin(yawE),cp=Math.cos(pitchE),sp2=Math.sin(pitchE);
@@ -1077,6 +1142,7 @@ function drawCorridor(W,H,t){
    ctx.save();ctx.globalAlpha=.97;
    ctx.fillStyle='rgba(0,0,0,.42)';ctx.beginPath();
    ctx.ellipse(px,py,h*.20,h*.035,0,0,7);ctx.fill();
+   if(window.drawPersonSprite&&drawPersonSprite('visitor-'+(k%8),px,py+Math.sin(t*1.15+k*1.9)*h*.008,h,x<0,.97)){ctx.restore();return}
    ctx.strokeStyle=['#26313c','#3a3f4a','#4a3a30'][k%3];ctx.lineWidth=h*.105;ctx.lineCap='round';
    const sway=Math.sin(t*1.15+k*1.9)*h*.022;
    const stepUp=zone.stairs?Math.max(0,Math.sin(t*2.4+k*2.2))*h*.085:0;
@@ -1188,9 +1254,9 @@ updateMovement(dt);
 if(mode==='view')approach+=(approachTarget-approach)*Math.min(1,dt*3.4);
 viewTrans=Math.max(0,viewTrans-dt*1.7);
 const moving=speedNorm>.04;
-const bobAmp=isRunning?5.6:3.4;
-const bob=moving?Math.sin(stepPhase)*bobAmp*(.4+speedNorm):Math.sin(t*1.4)*.8; // head bob / breathing
-const roll=moving?Math.sin(stepPhase*.5)*(isRunning?.011:.006):0;
+const bobAmp=3.4;
+const bob=(moving?Math.sin(stepPhase)*bobAmp*(.4+speedNorm):Math.sin(t*1.4)*.8)*(1-sitF*.85); // head bob / breathing, calm when seated
+const roll=moving?Math.sin(stepPhase*.5)*.006:0;
 if(mode==='walk'){ctx.save();ctx.translate(W/2,H/2+bob);ctx.rotate(roll);ctx.translate(-W/2,-H/2);
  drawCorridor(W,H,t);ctx.restore();return}
 const a=areaById(cur),landH=a.land?H*a.land:0,waterY=landH;
@@ -1400,6 +1466,7 @@ function splashSound(big){if(!AC||S.muted)return;try{
  const g=AC.createGain();g.gain.value=big?.22:.13;
  src.connect(f).connect(g).connect(master);src.start()}catch(e){}}
 function drawTrainer(x,y,h,pose,t){
+ if(window.drawTrainerSprite&&drawTrainerSprite(x,y,h,pose,t))return;
  // photoreal-leaning trainer: wetsuit shading, skin, hair bun, posed arms/legs
  ctx.save();ctx.translate(x,y);const u=h/100;
  ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();ctx.ellipse(0,2,u*17,u*3.4,0,0,7);ctx.fill();
@@ -1442,6 +1509,10 @@ function drawTrainer(x,y,h,pose,t){
  ctx.beginPath();ctx.arc(0,-u*81.5,u*3.4,.15*Math.PI,.85*Math.PI);ctx.stroke();
  ctx.restore()}
 function drawCrowd(W,H,t,excite){
+ // nearest stand rows: photoreal visitor sprites over the drawn crowd
+ if(window.drawPersonSprite){for(let i=0;i<7;i++){const x=W*(i+.5)/7+Math.sin(i*7)*8;
+   const bob=Math.abs(Math.sin(t*(1.6+excite*1.8)+i*2.1))*(3+excite*7);
+   drawPersonSprite('visitor-'+(i%8),x,H*.455-bob,H*.30,i%2===0,.96)}}
  // tiered stands wrapping the pool: rows of people, arms up when excited
  const skins=['#f2c49b','#e8b88a','#d99e6a','#f7cf9f'],tops=['#315a7a','#e85a6a','#2e7d6b','#f2b83a','#5a4a7a','#e8ecee','#c0392b','#1b7fae'];
  for(let row=0;row<5;row++){const y=H*(.155+row*.052),n=26-row*2,sc=.62+row*.17;
@@ -1642,13 +1713,13 @@ function drawShow(W,H,t){
 // pointer: drag = look around (yaw/pitch). Tap a corridor tank = frontal view.
 // Pinch / wheel in frontal view = step to/from the glass.
 // Decor can be dragged once you are close to the glass (approach > .45).
-let pointers=new Map(),pinchD=0,tapStart=null;
+let pointers=new Map(),pinchD=0,tapStart=null;const resyncPtr=new Set();
 function pointInQuad(x,y,pts){let inside=false;
  for(let i=0,j=pts.length-1;i<pts.length;j=i++){
   const xi=pts[i][0],yi=pts[i][1],xj=pts[j][0],yj=pts[j][1];
   if(((yi>y)!==(yj>y))&&(x<(xj-xi)*(y-yi)/(yj-yi)+xi))inside=!inside}
  return inside}
-cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);
+cv.addEventListener('pointerdown',e=>{try{cv.setPointerCapture(e.pointerId)}catch(err){}
 pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
 if(pointers.size===1){tapStart={x:e.clientX,y:e.clientY,t:Date.now()};
  if(mode==='walk'){const r=cv.getBoundingClientRect();
@@ -1658,7 +1729,9 @@ dragDecor=null;
 if(mode==='view'&&approach>.45&&tankRect){const r=cv.getBoundingClientRect();
  const x=(e.clientX-r.left-tankRect.x)/tankRect.w,y=(e.clientY-r.top-tankRect.y)/tankRect.h;
  dragDecor=[...S.decor].reverse().find(d=>d.area===cur&&Math.abs(d.x-x)<.09&&Math.abs(d.y-y)<.09)||null}});
-cv.addEventListener('pointermove',e=>{if(!pointers.has(e.pointerId))return;const old=pointers.get(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+cv.addEventListener('pointermove',e=>{if(!pointers.has(e.pointerId))return;
+if(resyncPtr.has(e.pointerId)){resyncPtr.delete(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});return}
+const old=pointers.get(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
 if(pointers.size===2){const p=[...pointers.values()],d=Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);
  if(pinchD&&mode==='view')approachTarget=clamp01(approachTarget+(d-pinchD)/230);pinchD=d;tapStart=null}
 else if(dragDecor&&tankRect){const r=cv.getBoundingClientRect();
@@ -1666,14 +1739,17 @@ else if(dragDecor&&tankRect){const r=cv.getBoundingClientRect();
  dragDecor.y=Math.max(.05,Math.min(.97,(e.clientY-r.top-tankRect.y)/tankRect.h))}
 else{const dx=e.clientX-old.x,dy=e.clientY-old.y;
  // drag = turn your head: right looks right, up looks up
- if(mode==='walk')yawTarget=wrapYaw(yawTarget+dx/cv.clientWidth*3.4); // full 360 in the hall
- else yawTarget=clamp(yawTarget+dx/cv.clientWidth*2.3,-1.15,1.15); // at the glass
- pitchTarget=clamp(pitchTarget-dy/cv.clientHeight*1.7,-1.22,1.22);
+ const vw=Math.max(1,cv.clientWidth),vh=Math.max(1,cv.clientHeight);
+ if(mode==='walk')yawTarget=wrapYaw(yawTarget+dx/vw*3.4); // full 360 in the hall
+ else yawTarget=clamp(yawTarget+dx/vw*2.3,-1.15,1.15); // at the glass
+ pitchTarget=clamp(pitchTarget-dy/vh*1.7,-1.22,1.22);
  if(mode==='view'&&Math.abs(dy)>Math.abs(dx)*1.6)
-  approachTarget=clamp01(approachTarget-dy/cv.clientHeight*1.15)}});
+  approachTarget=clamp01(approachTarget-dy/Math.max(1,cv.clientHeight)*1.15)}});
 const endP=e=>{const wasTap=tapStart&&pointers.size===1&&Date.now()-tapStart.t<560&&
  Math.hypot(e.clientX-tapStart.x,e.clientY-tapStart.y)<20;
- pointers.delete(e.pointerId);pinchD=0;
+ pointers.delete(e.pointerId);resyncPtr.delete(e.pointerId);
+ if(pointers.size<2)pinchD=0;
+ pointers.forEach((v,id)=>resyncPtr.add(id)); // remaining finger: no jump
  if(dragDecor){dragDecor=null;save()}
  else if(wasTap&&mode==='walk'){const r=cv.getBoundingClientRect();
   const x=e.clientX-r.left,y=e.clientY-r.top;
@@ -1685,11 +1761,21 @@ const endP=e=>{const wasTap=tapStart&&pointers.size===1&&Date.now()-tapStart.t<5
   if(hit)enterView(hit.areaId);else pendingTank=null}
  tapStart=null};
 cv.addEventListener('pointerup',endP);
-cv.addEventListener('pointercancel',e=>{pointers.delete(e.pointerId);pinchD=0;tapStart=null;dragDecor=null});
+const cancelP=e=>{pointers.delete(e.pointerId);resyncPtr.delete(e.pointerId);
+ if(pointers.size<2)pinchD=0;pointers.forEach((v,id)=>resyncPtr.add(id));
+ tapStart=null;dragDecor=null};
+cv.addEventListener('pointercancel',cancelP);
+cv.addEventListener('lostpointercapture',cancelP);
+// A pointerup/cancel that lands outside the canvas (modal, system UI)
+// must still release the drag, or look-around dies on the next touch.
+addEventListener('pointerup',e=>{if(pointers.has(e.pointerId))cancelP(e)});
+addEventListener('pointercancel',e=>{if(pointers.has(e.pointerId))cancelP(e)});
+addEventListener('blur',resetInputs);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)resetInputs()});
 cv.addEventListener('wheel',e=>{e.preventDefault();
  if(mode==='view')approachTarget=clamp01(approachTarget+(e.deltaY<0?.13:-.13));
- else pos=clamp(pos+(e.deltaY<0?.22:-.22)*Math.cos(yaw),ROUTE_MIN,ROUTE_MAX)},{passive:false});
-// --- joystick: left thumb walks/runs; knob follows the finger, springs back ---
+ else if(!sitting)pos=clamp(pos+(e.deltaY<0?.22:-.22)*Math.cos(yaw),ROUTE_MIN,ROUTE_MAX)},{passive:false});
+// --- joystick: left thumb walks; knob follows the finger, springs back ---
 (function(){const joyEl=$('#joy'),knob=$('#joyKnob'),label=$('#joyLabel');
  if(!joyEl)return;let joyId=null;
  function setKnob(dx,dy){knob.style.transform=`translate(calc(-50% + ${dx}px),calc(-50% + ${dy}px))`}
@@ -1700,32 +1786,30 @@ cv.addEventListener('wheel',e=>{e.preventDefault();
   joy.x=dx/max;joy.y=dy/max;joy.mag=Math.min(1,Math.hypot(joy.x,joy.y));
   if(joy.mag<.14){joy.x=0;joy.y=0;joy.mag=0}
   setKnob(dx,dy);
-  if(label)label.textContent=joy.mag>.92||runMode?'走る':'歩く'}
- joyEl.addEventListener('pointerdown',e=>{e.preventDefault();joyEl.setPointerCapture(e.pointerId);
+  if(label)label.textContent='歩く'}
+ joyEl.addEventListener('pointerdown',e=>{e.preventDefault();try{joyEl.setPointerCapture(e.pointerId)}catch(err){}
   joyId=e.pointerId;joy.active=true;try{audio()}catch(err){}update(e)});
  joyEl.addEventListener('pointermove',e=>{if(e.pointerId===joyId)update(e)});
  const endJoy=e=>{if(e.pointerId!==joyId)return;joyId=null;joy.active=false;
-  joy.x=0;joy.y=0;joy.mag=0;setKnob(0,0);if(label)label.textContent=runMode?'走る':'歩く'};
- joyEl.addEventListener('pointerup',endJoy);joyEl.addEventListener('pointercancel',endJoy)})();
-// --- run toggle + back to corridor + keyboard (WASD/arrows, Shift = run) ---
-(function(){const rb=$('#runBtn');
- function syncRun(){if(!rb)return;rb.classList.toggle('on',runMode);
-  rb.setAttribute('aria-pressed',runMode?'true':'false');
-  const st=$('#runState');if(st)st.textContent=runMode?'走る':'歩く';
-  const small=rb.querySelector('small');if(small)small.textContent=runMode?'タップで歩く':'タップで走る';
-  const label=$('#joyLabel');if(label&&!joy.active)label.textContent=runMode?'走る':'歩く'}
- if(rb)rb.addEventListener('click',()=>{runMode=!runMode;syncRun();sfx(runMode?760:520)});
- syncRun();
+  joy.x=0;joy.y=0;joy.mag=0;setKnob(0,0);if(label)label.textContent='歩く'};
+ joyEl.addEventListener('pointerup',endJoy);joyEl.addEventListener('pointercancel',endJoy);
+ joyEl.addEventListener('lostpointercapture',endJoy);
+ addEventListener('pointerup',endJoy);addEventListener('pointercancel',endJoy)})();
+// --- back to corridor + bench + keyboard (WASD/arrows, walking only) ---
+(function(){
  const bb=$('#backBtn');if(bb)bb.addEventListener('click',exitView);
+ const sb=$('#sitBtn');if(sb)sb.addEventListener('click',()=>{try{audio()}catch(e){}
+  if(sitting)standUp();else sitDown(nearestBench())});
  addEventListener('keydown',e=>{const k=e.key.toLowerCase();
   if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k))e.preventDefault();
-  if(k==='shift')keys.add('shift');else keys.add(k);
-  if(k==='escape'&&mode==='view')exitView()});
+  if(k!=='shift')keys.add(k);
+  if(k==='escape'&&mode==='view')exitView();
+  if(k==='e'&&mode==='walk'){if(sitting)standUp();else sitDown(nearestBench())}});
  addEventListener('keyup',e=>{const k=e.key.toLowerCase();
-  keys.delete(k==='shift'?'shift':k)});
+  keys.delete(k)});
  addEventListener('blur',()=>keys.clear())})();
-// modal UI (open/close and menu binding are defined near the top)
-$('#close').onclick=close;modal.addEventListener('click',e=>{if(e.target===modal)close()});
+// Modal open/close, the X button, backdrop tap and tutorial paging are
+// bound by delegation near the top of this file (see openModal).
 const rarityName=r=>starIcons(r);document.querySelectorAll('[data-icon]').forEach(e=>e.innerHTML=realIcon(e.dataset.icon));$('#close').innerHTML=realIcon('close');
 function pick(pool,premium){let r=Math.random(),rar;if(premium){rar=r<.12?4:r<.45?3:2}else{rar=r<.03?4:r<.15?3:r<.45?2:1}
 let c=pool.filter(s=>s.rarity===rar);if(!c.length)c=pool;return c[Math.floor(Math.random()*c.length)]}
@@ -1740,33 +1824,33 @@ if(count===10&&kind!=='premium'&&!results.some(s=>s.rarity>=2))results[0]=pick(p
 let refund=0;results.forEach(sp=>{if(S.owned[sp.id]&&Math.random()<0){} if(!S.discovered.includes(sp.id))S.discovered.push(sp.id);
 if(S.owned[sp.id]>=3){const v=Math.min(900,Math.floor(200+sp.rarity*80));refund+=v}else S.owned[sp.id]=(S.owned[sp.id]||0)+1});
 S.coins+=refund;S.happy=Math.min(100,S.happy+3);spawn();save();cheer();
-open(`<h2>ガチャ結果</h2><div class="result">${results.map(s=>`<div class="rare${s.rarity} resultRow"><span class="speciesMini">${speciesArt(s,true)}</span><span>${rarityName(s.rarity)} ${s.name} <span class="small">${areaById(s.area).name}</span></span></div>`).join('')}</div>${refund?`<p>重複変換 +${refund}コイン</p>`:''}<button class="btn" onclick="close()">水槽を見る</button>`)}
-function gachaUI(){open(`<h2>ガチャ</h2><p>コイン ${Math.floor(S.coins).toLocaleString()}｜図鑑 ${S.discovered.length}/143</p>
+openModal(`<h2>ガチャ結果</h2><div class="result">${results.map(s=>`<div class="rare${s.rarity} resultRow"><span class="speciesMini">${speciesArt(s,true)}</span><span>${rarityName(s.rarity)} ${s.name} <span class="small">${areaById(s.area).name}</span></span></div>`).join('')}</div>${refund?`<p>重複変換 +${refund}コイン</p>`:''}<button type="button" class="btn" data-close-modal>水槽を見る</button>`)}
+function gachaUI(){openModal(`<h2>ガチャ</h2><p>コイン ${Math.floor(S.coins).toLocaleString()}｜図鑑 ${S.discovered.length}/143</p>
 <button class="btn" onclick="doGacha('normal',1)">通常 1回 250</button><button class="btn" onclick="doGacha('normal',10)">通常 10連 2,250（星2以上1体確定）</button>
 <button class="btn alt" onclick="doGacha('area',1)">${areaById(cur).name}エリア指定 1回 250</button><button class="btn alt" onclick="doGacha('area',10)">${areaById(cur).name}エリア指定 10連 2,250</button>
 <h3>プレミアムガチャ</h3><p class="small">星2 55% / 星3 33% / 星4 12%。10連は未所持1体＋星3以上1体確定。</p>
 <button class="btn" onclick="doGacha('premium',1)">プレミアム 1回 750</button><button class="btn" onclick="doGacha('premium',10)">プレミアム 10連 9,000（未所持確定）</button>`)}
-function feedUI(){const list=ownedList().filter(s=>s.area===cur);open(`<h2>${areaById(cur).name}の餌やり</h2>${list.length?list.map(s=>`<div class="card"><div class="decorThumb">${speciesArt(s,true)}</div><b>${s.name}</b><span class="small">餌: ${s.food}｜満腹 ${Math.round(S.full[s.id]||50)}%</span><button class="btn" onclick="feedOne('${s.id}')">餌をあげる</button></div>`).join(''):'<p>このエリアに生き物がいないよ。</p>'}
+function feedUI(){const list=ownedList().filter(s=>s.area===cur);openModal(`<h2>${areaById(cur).name}の餌やり</h2>${list.length?list.map(s=>`<div class="card"><div class="decorThumb">${speciesArt(s,true)}</div><b>${s.name}</b><span class="small">餌: ${s.food}｜満腹 ${Math.round(S.full[s.id]||50)}%</span><button class="btn" onclick="feedOne('${s.id}')">餌をあげる</button></div>`).join(''):'<p>このエリアに生き物がいないよ。</p>'}
 <button class="btn alt" onclick="feedAll()">このエリア全員に餌（100コイン）</button>`)}
-function feedOne(id){S.full[id]=100;S.happy=Math.min(100,S.happy+2);const sp=byId(id);for(let i=0;i<14;i++)foods.push({x:.2+Math.random()*.6,y:Math.random()*.25,t:performance.now()/1000});save();sfx(880);toast(sp.name+'に'+sp.food);close()}
-function feedAll(){if(S.coins<100)return toast('コイン不足');S.coins-=100;ownedList().filter(s=>s.area===cur).forEach(s=>S.full[s.id]=100);for(let i=0;i<40;i++)foods.push({x:Math.random(),y:Math.random()*.3,t:performance.now()/1000});save();sfx(880);close();toast('餌やり完了')}
-function dexUI(){open(`<h2>図鑑 ${S.discovered.length}/143</h2><div class="grid">${SPECIES.map(s=>{const got=S.discovered.includes(s.id);return `<div class="card"><div class="decorThumb">${speciesArt(s,got)}</div><b>${got?s.name:'？？？'}</b><span class="small">${areaById(s.area).name}｜${rarityName(s.rarity)}<br>${got?s.desc+'<br>大きさ約'+s.size+'cm｜餌 '+s.food:'未発見。エリア指定ガチャで狙える'}</span>${got&&S.owned[s.id]>=2?`<button class="btn" onclick="breed('${s.id}')">繁殖</button>`:''}${got?`<button class="btn alt" onclick="grow('${s.id}')">育てる Lv${S.levels[s.id]||1}</button>`:''}</div>`}).join('')}</div>`)}
+function feedOne(id){S.full[id]=100;S.happy=Math.min(100,S.happy+2);const sp=byId(id);for(let i=0;i<14;i++)foods.push({x:.2+Math.random()*.6,y:Math.random()*.25,t:performance.now()/1000});save();sfx(880);toast(sp.name+'に'+sp.food);closeModal()}
+function feedAll(){if(S.coins<100)return toast('コイン不足');S.coins-=100;ownedList().filter(s=>s.area===cur).forEach(s=>S.full[s.id]=100);for(let i=0;i<40;i++)foods.push({x:Math.random(),y:Math.random()*.3,t:performance.now()/1000});save();sfx(880);closeModal();toast('餌やり完了')}
+function dexUI(){openModal(`<h2>図鑑 ${S.discovered.length}/143</h2><div class="grid">${SPECIES.map(s=>{const got=S.discovered.includes(s.id);return `<div class="card"><div class="decorThumb">${speciesArt(s,got)}</div><b>${got?s.name:'？？？'}</b><span class="small">${areaById(s.area).name}｜${rarityName(s.rarity)}<br>${got?s.desc+'<br>大きさ約'+s.size+'cm｜餌 '+s.food:'未発見。エリア指定ガチャで狙える'}</span>${got&&S.owned[s.id]>=2?`<button class="btn" onclick="breed('${s.id}')">繁殖</button>`:''}${got?`<button class="btn alt" onclick="grow('${s.id}')">育てる Lv${S.levels[s.id]||1}</button>`:''}</div>`}).join('')}</div>`)}
 function breed(id){if(totalCount()>=capacity())return toast('水槽がいっぱい（'+totalCount()+'/'+capacity()+'）。経営で容量を増やして');S.owned[id]++;save();spawn();toast(byId(id).name+'の赤ちゃん誕生');dexUI()}
 function grow(id){const cost=200*((S.levels[id]||1));if(S.coins<cost)return toast('コイン不足');S.coins-=cost;S.levels[id]=(S.levels[id]||1)+1;S.happy=Math.min(100,S.happy+2);save();toast(byId(id).name+' Lv'+S.levels[id]+(S.levels[id]%5===0?' 進化！':''));dexUI()}
-function showUI(){const dolphin=SPECIES.find(s=>s.name==='バンドウイルカ'),orca=SPECIES.find(s=>s.name==='シャチ');
+function showUI(){if(window.preloadTrainers)preloadTrainers();const dolphin=SPECIES.find(s=>s.name==='バンドウイルカ'),orca=SPECIES.find(s=>s.name==='シャチ');
 const cap=SPECIES.filter(s=>S.owned[s.id]&&['dolphin','orca','seal','penguin','otter','whale'].includes(s.type));
-open(`<h2>ショー</h2>
+openModal(`<h2>ショー</h2>
 <button class="btn" ${S.owned[dolphin.id]?'':'disabled'} onclick="startShow('${dolphin.id}','イルカショー',false)">イルカショー ${S.owned[dolphin.id]?'':'（バンドウイルカが必要）'}</button>
 <button class="btn" ${S.owned[orca.id]?'':'disabled'} onclick="startShow('${orca.id}','シャチショー',true)">シャチショー ${S.owned[orca.id]?'':'（シャチが必要）'}</button>
 <button class="btn alt" ${cap.length?'':'disabled'} onclick="startShow('${cap.length?cap[Math.floor(Math.random()*cap.length)].id:''}','おまかせパフォーマンスショー',false)">おまかせパフォーマンス ${cap.length?'':'（ショーできる生き物が必要）'}</button>
 `)}
-function startShow(id,title,big){if(!id)return;close();enterView('pacific');approach=.3;approachTarget=.3;showAnim={sp:byId(id),t:performance.now()/1000,title,big,actIdx:-1};S.coins+=big?1200:700;S.visitors+=big?300:180;S.happy=Math.min(100,S.happy+5);save();cheer();toast(title+'！ +'+(big?1200:700)+'コイン')}
-function decorUI(){open(`<h2>飾り（22種）</h2><div class="grid">${DECOR.map(d=>`<div class="card"><div class="decorThumb">${decorIcon(d.name)}</div><b>${d.name}</b><span class="small">${d.price}コイン</span><button class="btn" onclick="buyDecor('${d.id}')">${areaById(cur).name}に置く</button></div>`).join('')}</div>
+function startShow(id,title,big){if(!id)return;closeModal();enterView('pacific');approach=.3;approachTarget=.3;showAnim={sp:byId(id),t:performance.now()/1000,title,big,actIdx:-1};S.coins+=big?1200:700;S.visitors+=big?300:180;S.happy=Math.min(100,S.happy+5);save();cheer();toast(title+'！ +'+(big?1200:700)+'コイン')}
+function decorUI(){openModal(`<h2>飾り（22種）</h2><div class="grid">${DECOR.map(d=>`<div class="card"><div class="decorThumb">${decorIcon(d.name)}</div><b>${d.name}</b><span class="small">${d.price}コイン</span><button class="btn" onclick="buyDecor('${d.id}')">${areaById(cur).name}に置く</button></div>`).join('')}</div>
 <h3>配置済み</h3>${S.decor.map((d,i)=>{const m=DECOR.find(x=>x.id===d.id);return `<div class="card"><span class="decorMini">${decorIcon(m.name)}</span> ${m.name}（${areaById(d.area).name}）<div class="row"><button class="btn" onclick="decorOp(${i},'big')">大きく</button><button class="btn" onclick="decorOp(${i},'small')">小さく</button><button class="btn" onclick="decorOp(${i},'rot')">回転</button><button class="btn" onclick="decorOp(${i},'del')">しまう</button></div></div>`}).join('')||'<p>まだないよ</p>'}`)}
 function buyDecor(id){const d=DECOR.find(x=>x.id===id);if(S.coins<d.price)return toast('コイン不足');S.coins-=d.price;S.decor.push({id,area:cur,x:.5,y:.78,scale:1,rot:0});S.happy=Math.min(100,S.happy+2);save();toast(d.name+'を置いた');decorUI()}
 function decorOp(i,op){const d=S.decor[i];if(op==='big')d.scale=Math.min(2,(d.scale||1)*1.2);if(op==='small')d.scale=Math.max(.4,(d.scale||1)*.85);if(op==='rot')d.rot=(d.rot||0)+.3;if(op==='del')S.decor.splice(i,1);save();decorUI()}
 function manageUI(){const score=S.discovered.length*100+totalCount()*10+Math.floor(S.coins/100);
-open(`<h2>経営</h2><p>来館者 ${S.visitors}｜幸福 ${Math.round(S.happy)}%｜水質 ${Math.round(S.water)}%<br>容量 ${totalCount()}/${capacity()}匹｜スコア ${score.toLocaleString()}</p>
+openModal(`<h2>経営</h2><p>来館者 ${S.visitors}｜幸福 ${Math.round(S.happy)}%｜水質 ${Math.round(S.water)}%<br>容量 ${totalCount()}/${capacity()}匹｜スコア ${score.toLocaleString()}</p>
 <label>入館料（円）<input id="adm" type="number" value="${S.admission}" min="0" max="5000" step="100"></label><button class="btn" onclick="setAdmission()">入館料を設定</button>
 <button class="btn" onclick="hire()">スタッフを増やす（3,000コイン）現在${S.staff}人・容量+10</button>
 <button class="btn alt" onclick="clean()">掃除・水質回復（200コイン）</button>
@@ -1776,10 +1860,10 @@ function setAdmission(){S.admission=Math.max(0,Math.min(5000,+$('#adm').value||0
 function hire(){if(S.coins<3000)return toast('コイン不足');S.coins-=3000;S.staff++;save();manageUI()}
 function clean(){if(S.coins<200)return toast('コイン不足');S.coins-=200;S.water=100;S.happy=Math.min(100,S.happy+3);save();manageUI()}
 function claim(i,v){S.claimed.push(i);S.coins+=v;save();manageUI()}
-function photoUI(){open(`<h2>写真モード</h2><button class="btn" onclick="takePhoto()">写真を撮る</button>`)}
-async function takePhoto(){close();await new Promise(r=>setTimeout(r,80));cv.toBlob(async b=>{const f=new File([b],'aquarium.png',{type:'image/png'});if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:S.name});return}catch(e){}}
+function photoUI(){openModal(`<h2>写真モード</h2><button class="btn" onclick="takePhoto()">写真を撮る</button>`)}
+async function takePhoto(){closeModal();await new Promise(r=>setTimeout(r,80));cv.toBlob(async b=>{const f=new File([b],'aquarium.png',{type:'image/png'});if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:S.name});return}catch(e){}}
 const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='aquarium.png';a.click()},'image/png')}
-function settingsUI(){open(`<h2>設定</h2><label>水族館名<input id="aqname" value="${S.name}"></label><button class="btn" onclick="setName()">名前を変更</button>
+function settingsUI(){openModal(`<h2>設定</h2><label>水族館名<input id="aqname" value="${S.name}"></label><button class="btn" onclick="setName()">名前を変更</button>
 <label>音量<input id="vol" type="range" min="0" max="100" value="${S.volume*100}"></label><button class="btn" onclick="setVol()">音量を設定</button>
 <button class="btn alt" onclick="toggleMute()">${S.muted?'音を出す':'ミュート'}</button>
 
@@ -1790,10 +1874,10 @@ function setVol(){S.volume=$('#vol').value/100;if(master)master.gain.value=S.mut
 function toggleMute(){S.muted=!S.muted;if(master)master.gain.value=S.muted?0:S.volume;save();settingsUI()}
 function resetGame(){if(confirm('本当にリセットしますか？')){localStorage.removeItem('aquarium-save-v1');location.reload()}}
 const tut=[['ようこそ','館内を歩いて、水槽を眺めよう。'],['ガチャで集める','通常・エリア指定・プレミアムガチャで143種を集めよう。'],['来館者とコイン','来館者が増えるとコインが貯まります。飾りとショーで人気アップ。'],['餌とお世話','エリアごとに餌をあげて、水質と幸福を保とう。']];
-function tutorial(i){S.tutorial=1;save();open(`<h2>${tut[i][0]}（${i+1}/4）</h2><div class="tutorialWrap">${tutorialArt(i)}</div><p>${tut[i][1]}</p>${i<3?`<button class="btn" onclick="tutorial(${i+1})">次へ</button>`:`<button class="btn" onclick="close()">はじめる</button>`}<button class="btn alt" onclick="close()">スキップ</button>`)}
+function tutorial(i){S.tutorial=1;save();openModal(`<h2>${tut[i][0]}（${i+1}/4）</h2><div class="tutorialWrap">${tutorialArt(i)}</div><p>${tut[i][1]}</p>${i<3?`<button type="button" class="btn" data-tutorial-next="${i+1}">次へ</button>`:`<button type="button" class="btn" data-close-modal>はじめる</button>`}<button type="button" class="btn alt" data-close-modal>スキップ</button>`)}
 // Bottom menu is bound by delegation near the top of this file.
 $('#nameBtn').onclick=settingsUI;$('#dayBtn').onclick=()=>{S.night=!S.night;save()};
-$('#soundBtn').onclick=()=>{audio();toggleMute();close()};
+$('#soundBtn').onclick=()=>{audio();toggleMute();closeModal()};
 // visitors / economy tick + speech
 const speeches=['ペンギンかわいい！','ジンベエザメ大きい！','チンアナゴいた！','また来たいね','ショー楽しみ！'];
 setInterval(()=>{const gain=Math.round((S.admission/100)*(1+S.decor.length*.08)*(S.happy/70));S.coins+=gain;S.visitors+=Math.max(1,Math.round(gain/3));S.water=Math.max(35,S.water-.4);S.happy=Math.max(30,Math.min(100,S.happy+(S.water>70?.2:-.4)));const bb=$('#bubble');if(Math.random()<.55){bb.textContent=speeches[Math.floor(Math.random()*speeches.length)];

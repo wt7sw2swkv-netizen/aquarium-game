@@ -5,9 +5,12 @@ const EXACT=['coral-0','coral-1','coral-11','coral-12','coral-13','coral-14','co
 'pacific-0','pacific-1','pacific-2','pacific-3','pacific-4','pacific-5','pacific-12','pacific-13','pacific-16','pacific-20',
 'fresh-0','fresh-1','fresh-2','fresh-3','fresh-4','fresh-6','fresh-7','fresh-8','fresh-20',
 'deep-0','deep-1','deep-2','deep-3','deep-4','deep-5','deep-6','deep-7','deep-8','deep-9','deep-10','deep-11','deep-12','deep-13','deep-14','deep-15','deep-16','deep-17','deep-18','deep-19','arctic-0','arctic-1','arctic-4','arctic-5','arctic-9','arctic-17',
-'antarctic-17','river-4','river-18'];
+'antarctic-17','river-4','river-18',
+'river-0','river-1','river-2','river-3','river-6','river-7','river-14','river-20','fresh-5','fresh-9','fresh-11','fresh-15','fresh-18',
+'coral-2','coral-3','coral-6','coral-9','coral-10','coral-21','pacific-6','pacific-8','pacific-9','pacific-10','pacific-11','pacific-19',
+'arctic-3','arctic-10','arctic-11','arctic-12','arctic-14','antarctic-7','antarctic-14','antarctic-15'];
 const imgCache={};
-function img(src){if(!imgCache[src]){const i=new Image();i.src=src;imgCache[src]=i}return imgCache[src]}
+function img(src){if(!imgCache[src]){const i=new Image();i.decoding='async';i.src=src;imgCache[src]=i}return imgCache[src]}
 function hash(s){let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))%360;return h}
 function spriteFor(sp,mode){
  if(sp.area==='deep')return sp.id; // all 20 deep species have dedicated photoreal sprites
@@ -45,6 +48,28 @@ function spriteFor(sp,mode){
  return null;
 }
 window.photoSpriteFor=spriteFor;
+// Photoreal people (AI-generated, chroma-keyed): visitors + show trainer.
+window.drawPersonSprite=function(name,x,baseY,heightPx,flip,alpha){
+ const im=img('assets/sprites/'+name+'.webp');
+ if(!im.complete||!im.naturalWidth)return false;
+ const ar=im.naturalWidth/im.naturalHeight,dh=heightPx,dw=dh*ar;
+ ctx.save();ctx.globalAlpha=alpha==null?1:alpha;
+ ctx.shadowColor='rgba(0,0,0,.42)';ctx.shadowBlur=Math.min(16,dh*.05);ctx.shadowOffsetY=Math.min(8,dh*.03);
+ if(flip){ctx.translate(x,0);ctx.scale(-1,1);ctx.drawImage(im,-dw/2,baseY-dh,dw,dh)}
+ else ctx.drawImage(im,x-dw/2,baseY-dh,dw,dh);
+ ctx.restore();return true};
+window.drawTrainerSprite=function(x,baseY,heightPx,pose,t){
+ const name=pose==='ride'||pose==='fly'?'trainer-ride':pose==='swim'?'trainer-swim':'trainer-signal';
+ const sway=pose==='wave'?Math.sin(t*4.5)*.03:Math.sin(t*1.8)*.012;
+ ctx.save();ctx.translate(x,baseY);ctx.rotate(sway);ctx.translate(-x,-baseY);
+ const ok=window.drawPersonSprite(name,x,baseY,heightPx,false,1);
+ ctx.restore();return ok};
+let peopleQueued=false;
+window.preloadPeople=function(){if(peopleQueued)return;peopleQueued=true;
+ const idle=window.requestIdleCallback||(f=>setTimeout(f,500));
+ idle(()=>{for(let i=0;i<8;i++)img('assets/sprites/visitor-'+i+'.webp')},{timeout:2000})};
+window.preloadTrainers=function(){['trainer-signal','trainer-swim','trainer-ride','trainer-kneel']
+ .forEach(n=>img('assets/sprites/'+n+'.webp'))};
 window.drawPhotoSprite=function(e,w,h,t){
  const name=spriteFor(e.sp,e.mode);if(!name)return false;
  const im=img('assets/sprites/'+name+'.webp');
@@ -63,8 +88,11 @@ window.drawPhotoSprite=function(e,w,h,t){
  const depth=e.depth||0.75;
  let f='';
  if(!exact)f+='hue-rotate('+(hash(e.sp.id)%140-70)+'deg) saturate(1.05) ';
- if(depth<0.45)f+='blur(1.4px) saturate(.62) brightness(1.10) contrast(.92)';
- else if(depth>0.85)f+='saturate(1.12) contrast(1.03)';
+ // continuous water attenuation: farther = bluer, paler, softer
+ const att=1-depth;
+ f+='saturate('+(1.12-att*.5).toFixed(2)+') brightness('+(1.02+att*.10).toFixed(2)+') contrast('+(1.04-att*.14).toFixed(2)+') ';
+ if(depth<0.45)f+='blur(1.4px) ';
+ else if(depth<0.65)f+='blur(.6px) ';
  if(f)ctx.filter=f;
  ctx.drawImage(im,-dw/2,-dh/2,dw,dh);
  ctx.restore();return true;
@@ -107,25 +135,30 @@ window.drawPhotoDecor=function(name,t){
 const origSpeciesArt=window.speciesArt;
 window.speciesArt=function(sp,got){
  const name=spriteFor(sp,'water');
- if(name&&got)return '<img src="assets/sprites/'+name+'.webp" alt="" style="width:100%;height:74px;object-fit:contain;background:linear-gradient(#7fd0ee,#146b9c);border-radius:11px;display:block">';
- if(name&&!got)return '<img src="assets/sprites/'+name+'.webp" alt="" style="width:100%;height:74px;object-fit:contain;background:linear-gradient(#7fd0ee,#146b9c);border-radius:11px;display:block;filter:brightness(0) opacity(.55)">';
+ if(name&&got)return '<img loading="lazy" decoding="async" src="assets/sprites/'+name+'.webp" alt="" style="width:100%;height:74px;object-fit:contain;background:linear-gradient(#7fd0ee,#146b9c);border-radius:11px;display:block">';
+ if(name&&!got)return '<img loading="lazy" decoding="async" src="assets/sprites/'+name+'.webp" alt="" style="width:100%;height:74px;object-fit:contain;background:linear-gradient(#7fd0ee,#146b9c);border-radius:11px;display:block;filter:brightness(0) opacity(.55)">';
  return origSpeciesArt?origSpeciesArt(sp,got):'';
 };
 const origDecorIcon=window.decorIcon;
 window.decorIcon=function(name){
  const f=DECOR_PHOTO[name];
- if(f)return '<img src="assets/sprites/'+f+'.webp" alt="" style="width:100%;height:74px;object-fit:contain;background:linear-gradient(#7fd0ee,#146b9c);border-radius:11px;display:block">';
+ if(f)return '<img loading="lazy" decoding="async" src="assets/sprites/'+f+'.webp" alt="" style="width:100%;height:74px;object-fit:contain;background:linear-gradient(#7fd0ee,#146b9c);border-radius:11px;display:block">';
  return origDecorIcon?origDecorIcon(name):'';
 };
 window.tutorialArt=function(i){
  const src=['assets/bg/coral.jpg','assets/bg/pacific.jpg','assets/bg/antarctic.jpg','assets/bg/river.jpg'][i]||'assets/bg/coral.jpg';
- return '<img src="'+src+'" alt="" style="width:100%;height:190px;object-fit:cover;border-radius:16px;display:block;box-shadow:0 8px 24px #0004">';
+ return '<img decoding="async" src="'+src+'" alt="" style="width:100%;height:190px;object-fit:cover;border-radius:16px;display:block;box-shadow:0 8px 24px #0004">';
 };
 // preload current + neighbour backgrounds/sprites lazily
 window.areaBgImg=function(id){return BG[id]?img(BG[id]):null};
-window.preloadArea=function(areaId){
+// Only what the corridor/tank actually shows: the background plus the
+// sprites of species the player owns in that area. Unowned species load
+// lazily from the field guide / gacha thumbnails instead of up front.
+window.preloadArea=function(areaId){window.preloadPeople();
  if(BG[areaId])img(BG[areaId]);
- (window.SPECIES||[]).filter(s=>s.area===areaId).forEach(s=>{const n=spriteFor(s,'water');if(n)img('assets/sprites/'+n+'.webp');
+ let owned={};try{owned=(JSON.parse(localStorage.getItem('aquarium-save-v1'))||{}).owned||{}}catch(e){}
+ (window.SPECIES||[]).filter(s=>s.area===areaId&&owned[s.id]>0).forEach(s=>{
+  const n=spriteFor(s,'water');if(n)img('assets/sprites/'+n+'.webp');
   const n2=spriteFor(s,'land');if(n2&&n2!==n)img('assets/sprites/'+n2+'.webp')});
 };
 })();
