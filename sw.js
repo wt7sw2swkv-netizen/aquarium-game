@@ -2,7 +2,7 @@
 // are runtime-cached cache-first as they are actually seen, instead of
 // downloading 60+ images during install and revalidating every image
 // over the network on every visit (the old network-first-for-everything).
-const C='aquarium-v38-belly-rides-smaller-squid';
+const C='aquarium-v39-show-ovation';
 const SHELL=['./','index.html','css/style.css','js/data.js','js/realism-patch.js',
  'js/photo-icons.js','js/photo-world.js','js/main.js','manifest.webmanifest',
  'assets/icons/icon-192.png','assets/icons/icon-512.png','assets/icons/apple-touch-icon.png'];
