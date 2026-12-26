@@ -24,6 +24,7 @@ let mode='walk';
 let approach=.25, approachTarget=.25, yaw=0, yawTarget=0, pitch=0, pitchTarget=0, stepPhase=0, tankRect=null;
 let pos=0, lat=0, velZ=0, velLat=0, velA=0, autoZ=null, runMode=false, speedNorm=0, isRunning=false, lastStep=0;
 let tankQuads=[]; // screen-space tank windows in the corridor, for tap detection
+let viewTrans=0,pendingTank=null; // frontal-view dolly-in transition + tapped tank highlight
 const slotSide=i=>i%2===0?-1:1; // areas alternate left / right along the corridor
 const joy={x:0,y:0,mag:0,active:false};
 const keys=new Set();
@@ -371,7 +372,7 @@ function updateMovement(dt){
  if(mode==='walk'&&!joy.active)yawTarget*=Math.pow(.55,dt); // gaze settles forward
 }
 function enterView(areaId){mode='view';setArea(areaId);walkX=areaIndex(areaId);
- approach=Math.min(approach,.16);approachTarget=.62;yawTarget=0;pitchTarget=0;autoZ=null;
+ approach=.06;approachTarget=.60;yawTarget=0;pitchTarget=0;autoZ=null;viewTrans=1;pendingTank=null;
  const bb=$('#backBtn');if(bb)bb.hidden=false;
  toast(areaById(areaId).name+'の水槽');sfx(660)}
 function exitView(){mode='walk';const i=areaIndex(cur);
@@ -457,7 +458,7 @@ function drawCorridor(W,H,t){
   const nT=[nearX,cy-qh0*.54,pp],fT=[farX,cy-qh0*.42,pp],
         fB=[farX,cy+qh0*.42,pp],nB=[nearX,cy+qh0*.54,pp];
   const quad=[nT,fT,fB,nB];
-  tankQuads.push({areaId:a.id,pts:quad.map(p=>[p[0],p[1]])});
+  tankQuads.push({areaId:a.id,pts:[[nT[0]-14,nT[1]-14],[fT[0]+14,fT[1]-14],[fB[0]+14,fB[1]+64*pp+18],[nB[0]-14,nB[1]+64*pp+18]]});
   const minX=Math.min(nT[0],fT[0]),maxX=Math.max(nT[0],fT[0]);
   const minY=Math.min(nT[1],fT[1]),maxY=Math.max(nB[1],fB[1]);
   const qw=maxX-minX,qh=maxY-minY,pN=nT[2];
@@ -535,6 +536,11 @@ function drawCorridor(W,H,t){
   ctx.strokeStyle='rgba(232,207,150,.55)';ctx.lineWidth=Math.max(1,2.4*pN);
   ctx.beginPath();ctx.moveTo(nB[0],nB[1]+ft*.18);ctx.lineTo(fB[0],fB[1]+ft*.18);ctx.stroke();
   ctx.restore();
+  // nearest / tapped tank: pulsing brass outline so the tap target is obvious
+  if(Math.abs(dz)<1.15||pendingTank===a.id){const pulse=.55+.45*Math.sin(t*4.2);
+   ctx.save();ctx.strokeStyle=`rgba(255,214,140,${pendingTank===a.id?.95:.35+.4*pulse})`;
+   ctx.lineWidth=pendingTank===a.id?4.5:2.6;ctx.lineJoin='round';
+   ctx.beginPath();ctx.moveTo(nT[0],nT[1]);ctx.lineTo(fT[0],fT[1]);ctx.lineTo(fB[0],fB[1]);ctx.lineTo(nB[0],nB[1]);ctx.closePath();ctx.stroke();ctx.restore()}
   // name plate on the wall beside the window
   if(pN>.30){const px=(nB[0]+fB[0])/2,py=(nB[1]+fB[1])/2+Math.max(14,30*pN);
    const pw2=Math.min(qw*.92,190*pN+44);
@@ -547,6 +553,28 @@ function drawCorridor(W,H,t){
     ctx.fillText('タップで水槽を見る',px,py+6*pN+Math.max(13,17*pN))}
    ctx.restore()}
  });
+ // brass handrails in front of both tank walls + spotlight cones from ceiling
+ [-1,1].forEach(side=>{ctx.save();ctx.lineCap='round';
+  ctx.strokeStyle='rgba(201,163,92,.75)';ctx.lineWidth=3.4;
+  ctx.beginPath();for(let z=pos-.4;z<=endZ;z+=.25){const q=proj(z,side,-.42);z===pos-.4?ctx.moveTo(q[0],q[1]):ctx.lineTo(q[0],q[1])}ctx.stroke();
+  ctx.strokeStyle='rgba(160,190,215,.5)';ctx.lineWidth=2;
+  for(let i=0;i<8;i++){const z=Math.floor(pos)+i;if(z<pos-.3)continue;
+   const a2=proj(z,side,-.42),b2=proj(z,side,-1);
+   ctx.beginPath();ctx.moveTo(a2[0],a2[1]);ctx.lineTo(b2[0],b2[1]);ctx.stroke()}
+  ctx.restore()});
+ for(let i=0;i<6;i++){const z=Math.floor(pos)+i+.5;if(z<pos+.2)continue;
+  const c=proj(z,0,1),p=c[2];
+  const cone=ctx.createLinearGradient(0,c[1],0,c[1]+H*.52*p);
+  cone.addColorStop(0,`rgba(255,228,175,${.14*p})`);cone.addColorStop(1,'rgba(255,228,175,0)');
+  ctx.fillStyle=cone;ctx.beginPath();
+  ctx.moveTo(c[0]-W*.05*p,c[1]);ctx.lineTo(c[0]+W*.05*p,c[1]);
+  ctx.lineTo(c[0]+W*.30*p,c[1]+H*.52*p);ctx.lineTo(c[0]-W*.30*p,c[1]+H*.52*p);ctx.closePath();ctx.fill()}
+ // foreground pillars sweeping past at the edges (parallax depth)
+ [-1,1].forEach(side=>{const fr=((pos%1)+1)%1,px=side<0?-W*.06+fr*W*.05:W*1.06-fr*W*.05,pw=W*.075;
+  const pg2=ctx.createLinearGradient(px-pw/2,0,px+pw/2,0);
+  pg2.addColorStop(0,'rgba(3,12,22,.92)');pg2.addColorStop(.55,'rgba(18,52,80,.88)');pg2.addColorStop(1,'rgba(3,12,22,.92)');
+  ctx.fillStyle=pg2;ctx.fillRect(px-pw/2,0,pw,H);
+  ctx.fillStyle='rgba(201,163,92,.5)';ctx.fillRect(px+(side<0?pw/2-2:-pw/2),0,2,H)});
  // other visitors ahead of you in the corridor (back view, real scale)
  [[1.6,-.45,'#315a7a',170],[2.7,.42,'#e85a6a',150],[4.1,-.3,'#2e7d6b',172],[5.3,.38,'#5a4a7a',165]].forEach(([vz,vl,top2,cm],k)=>{
   const z=pos+((vz-pos)%7+7)%7;if(z<pos+.55)return;
@@ -569,7 +597,7 @@ function drawCorridor(W,H,t){
   ctx.restore()});
  // minimap + hint
  ctx.save();ctx.textAlign='center';
- AREAS.forEach((ar,i)=>{const mx2=W*.5+(i-(AREAS.length-1)/2)*30,my=H-16;
+ AREAS.forEach((ar,i)=>{const mx2=W*.5+(i-(AREAS.length-1)/2)*30,my=H-176;
   ctx.fillStyle=i===areaIndex(cur)?'#ffb020':'rgba(255,255,255,.45)';
   ctx.beginPath();ctx.arc(mx2,my,i===areaIndex(cur)?6.5:4.2,0,7);ctx.fill();
   ctx.fillStyle='rgba(255,255,255,.75)';ctx.font='9px sans-serif';
@@ -577,9 +605,9 @@ function drawCorridor(W,H,t){
  if(speedNorm<.05){ctx.font='12px sans-serif';
   const hint='左スティックで歩く ・ 深く倒す／走るボタンで走る ・ 水槽タップで正面から見る';
   const hw=Math.min(W-24,((ctx.measureText&&ctx.measureText(hint)&&ctx.measureText(hint).width)||hint.length*12)+28);
-  ctx.fillStyle='rgba(5,22,36,.82)';rr(W*.5-hw/2,H-48,hw,25,12);ctx.fill();
+  ctx.fillStyle='rgba(5,22,36,.82)';rr(W*.5-hw/2,H-168,hw,25,12);ctx.fill();
   ctx.strokeStyle='rgba(201,163,92,.55)';ctx.lineWidth=1;ctx.stroke();
-  ctx.fillStyle='rgba(253,246,227,.95)';ctx.fillText(hint,W*.5,H-31)}
+  ctx.fillStyle='rgba(253,246,227,.95)';ctx.fillText(hint,W*.5,H-151)}
  if(isRunning&&speedNorm>.25){ctx.font='700 12px sans-serif';ctx.fillStyle='rgba(232,207,150,.95)';
   ctx.fillText('走っています',W*.5,26)}
  ctx.restore();
@@ -629,7 +657,8 @@ function drawHall(W,H,t,top,bot,tankX,tankW,ap){
 function draw(ts){requestAnimationFrame(draw);const t=ts/1000,dt=Math.min(.05,t-(lastT||t));lastT=t;const W=cv.clientWidth,H=cv.clientHeight;if(!W)return;if(cv.width!==W*Math.min(devicePixelRatio||1,2))resize();
 // first-person: joystick walks/runs the corridor; frontal view steps to the glass
 updateMovement(dt);
-if(mode==='view')approach+=(approachTarget-approach)*Math.min(1,dt*4.2);
+if(mode==='view')approach+=(approachTarget-approach)*Math.min(1,dt*3.4);
+viewTrans=Math.max(0,viewTrans-dt*1.7);
 const moving=speedNorm>.04;
 const bobAmp=isRunning?5.6:3.4;
 const bob=moving?Math.sin(stepPhase)*bobAmp*(.4+speedNorm):Math.sin(t*1.4)*.8; // head bob / breathing
@@ -646,7 +675,7 @@ const tankCY=H*lerp(.495,.515,ap),top=tankCY-tankH/2,bot=tankCY+tankH/2;
 const tankX=mx-yaw*W*.028;
 const tScale=tankW/W, yScale=tankH/H, yComp=tScale/yScale;
 tankRect={x:tankX,y:top+bob,w:tankW,h:tankH};
-ctx.save();ctx.translate(W/2,H/2+bob);ctx.rotate(roll);ctx.translate(-W/2,-H/2);
+ctx.save();ctx.translate(W/2,H/2+bob);ctx.rotate(roll);const tz=1+viewTrans*viewTrans*.16;ctx.scale(tz,tz);ctx.translate(-W/2,-H/2);
 drawHall(W,H,t,top,bot,tankX,tankW,ap);
 // tank window: everything inside is drawn in tank coordinates and clipped to the glass
 ctx.save();rr(tankX,top,tankW,tankH,lerp(20,6,ap));ctx.clip();
@@ -770,16 +799,17 @@ if(ap<.86){ctx.globalAlpha=Math.min(1,(.86-ap)/.3);
  ctx.fillText(a.name+(cur==='pacific'?' ・ ショープール':''),W*.5,Math.max(4,top-52)+24);
  ctx.font='11px sans-serif';ctx.fillStyle='#c9a35c';ctx.fillText(a.desc,W*.5,Math.max(4,top-52)+38);
  ctx.globalAlpha=1}
-AREAS.forEach((ar,i)=>{const mx2=W*.5+(i-(AREAS.length-1)/2)*30,my=H-16;
+AREAS.forEach((ar,i)=>{const mx2=W*.5+(i-(AREAS.length-1)/2)*30,my=H-176;
  ctx.fillStyle=i===areaIndex(cur)?'#ffb020':'rgba(255,255,255,.45)';
  ctx.beginPath();ctx.arc(mx2,my,i===areaIndex(cur)?6.5:4.2,0,7);ctx.fill()});
 if(!moving){ctx.font='12px sans-serif';const hint='スティック上／ピンチでガラスに近づく ・ ドラッグで見回す';
  const hw=Math.min(W-24,((ctx.measureText&&ctx.measureText(hint)&&ctx.measureText(hint).width)||hint.length*12)+28);ctx.fillStyle='rgba(5,22,36,.78)';
- rr(W*.5-hw/2,H-46,hw,24,12);ctx.fill();ctx.strokeStyle='rgba(201,163,92,.55)';ctx.lineWidth=1;ctx.stroke();
- ctx.fillStyle='rgba(253,246,227,.95)';ctx.fillText(hint,W*.5,H-30)}
+ rr(W*.5-hw/2,H-168,hw,24,12);ctx.fill();ctx.strokeStyle='rgba(201,163,92,.55)';ctx.lineWidth=1;ctx.stroke();
+ ctx.fillStyle='rgba(253,246,227,.95)';ctx.fillText(hint,W*.5,H-152)}
 ctx.restore();
 // glass reflection
 const gg=ctx.createLinearGradient(0,0,W,H);gg.addColorStop(0,'rgba(255,255,255,.16)');gg.addColorStop(.35,'rgba(255,255,255,0)');gg.addColorStop(1,'rgba(255,255,255,.07)');ctx.save();rr(tankX,top,tankW,tankH,lerp(20,6,ap));ctx.clip();ctx.fillStyle=gg;ctx.fillRect(0,0,W,H);ctx.restore();const vg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.34,W/2,H/2,Math.max(W,H)*.78);vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,12,28,.34)');ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);ctx.fillStyle='rgba(255,255,255,.10)';ctx.beginPath();ctx.moveTo(W*.08,0);ctx.lineTo(W*.30,0);ctx.lineTo(W*.10,H);ctx.lineTo(-W*.04,H);ctx.closePath();ctx.fill();
+if(viewTrans>0){ctx.fillStyle=`rgba(3,14,26,${viewTrans*.42})`;ctx.fillRect(0,0,W,H)}
 if(showAnim)drawShow(W,H,t);
 ctx.restore();}
 requestAnimationFrame(draw);
@@ -1047,7 +1077,10 @@ function pointInQuad(x,y,pts){let inside=false;
  return inside}
 cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);
 pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
-if(pointers.size===1)tapStart={x:e.clientX,y:e.clientY,t:Date.now()};
+if(pointers.size===1){tapStart={x:e.clientX,y:e.clientY,t:Date.now()};
+ if(mode==='walk'){const r=cv.getBoundingClientRect();
+  const hit=[...tankQuads].reverse().find(q=>pointInQuad(e.clientX-r.left,e.clientY-r.top,q.pts));
+  pendingTank=hit?hit.areaId:null}}
 dragDecor=null;
 if(mode==='view'&&approach>.45&&tankRect){const r=cv.getBoundingClientRect();
  const x=(e.clientX-r.left-tankRect.x)/tankRect.w,y=(e.clientY-r.top-tankRect.y)/tankRect.h;
@@ -1063,14 +1096,18 @@ else{const dx=e.clientX-old.x,dy=e.clientY-old.y;
  pitchTarget=clamp(pitchTarget+dy/cv.clientHeight*1.1,-.7,.7);
  if(mode==='view'&&Math.abs(dy)>Math.abs(dx)*1.6)
   approachTarget=clamp01(approachTarget-dy/cv.clientHeight*1.15)}});
-const endP=e=>{const wasTap=tapStart&&pointers.size===1&&Date.now()-tapStart.t<380&&
- Math.hypot(e.clientX-tapStart.x,e.clientY-tapStart.y)<12;
+const endP=e=>{const wasTap=tapStart&&pointers.size===1&&Date.now()-tapStart.t<560&&
+ Math.hypot(e.clientX-tapStart.x,e.clientY-tapStart.y)<20;
  pointers.delete(e.pointerId);pinchD=0;
  if(dragDecor){dragDecor=null;save()}
  else if(wasTap&&mode==='walk'){const r=cv.getBoundingClientRect();
   const x=e.clientX-r.left,y=e.clientY-r.top;
-  const hit=[...tankQuads].reverse().find(q=>pointInQuad(x,y,q.pts));
-  if(hit)enterView(hit.areaId)}
+  let hit=[...tankQuads].reverse().find(q=>pointInQuad(x,y,q.pts));
+  if(!hit){ // forgiving fallback: nearest tank centre within reach
+   let best=1e9;for(const q of tankQuads){const cx=q.pts.reduce((s,p)=>s+p[0],0)/4,cy=q.pts.reduce((s,p)=>s+p[1],0)/4;
+    const d=Math.hypot(x-cx,y-cy);if(d<best){best=d;hit=q}}
+   if(best>Math.max(120,cv.clientWidth*.42))hit=null}
+  if(hit)enterView(hit.areaId);else pendingTank=null}
  tapStart=null};
 cv.addEventListener('pointerup',endP);
 cv.addEventListener('pointercancel',e=>{pointers.delete(e.pointerId);pinchD=0;tapStart=null;dragDecor=null});
