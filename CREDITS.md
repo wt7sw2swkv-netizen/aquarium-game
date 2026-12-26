@@ -10,7 +10,7 @@
 - `assets/bg/pacific.jpg`（pacific）: 生成AIで作成した実写風の太平洋水槽背景（v32で再生成: 水面からのゴッドレイ、火山岩の岩礁、コースティクスの砂底、漂うマリンスノー。人・魚・ダイバーなし）
 - `assets/bg/deep.jpg`（deep）: 生成AIで作成した実写風の深海熱水噴出孔背景（旧ファイルがイラストだったため差し替え）
 - `assets/bg/arctic.jpg`（arctic）: File:Iceberg in the Arctic with its underside exposed.jpg — AWeith / CC BY-SA 4.0 / https://commons.wikimedia.org/wiki/File:Iceberg_in_the_Arctic_with_its_underside_exposed.jpg
-- `assets/bg/antarctic.jpg`（antarctic）: 生成AIで作成した実写風の水族館ペンギン展示背景（v32で再生成: 雪と氷の斜面、岩場のプール、氷山の壁画風バック。ペンギン・人なし）
+- `assets/bg/antarctic.jpg`（antarctic）: 生成AIで作成した実写風の屋内水族館ペンギン展示背景（v42で再生成: 天井照明と氷壁の壁画、人工岩と雪の斜面、展示プールの水面と水中。海・空・水平線・遠景の氷山なし。ペンギン・人なし）
 
 ## 生き物・飾りスプライト（生成画像）
 
