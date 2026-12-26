@@ -1,11 +1,11 @@
 # 素材クレジット
 
-## 背景写真（Wikimedia Commons）
+## 背景写真（Wikimedia Commons／生成AI）
 
 各エリアの背景は Wikimedia Commons の写真を使用しています。ライセンス条件に従い、作者・ライセンス・出典を明記します。
 
 - `assets/bg/river.jpg`（river）: File:Oirase Mountain stream - panoramio.jpg — Ocavis Leechroot / CC BY 3.0 / https://commons.wikimedia.org/wiki/File:Oirase_Mountain_stream_-_panoramio.jpg
-- `assets/bg/fresh.jpg`（fresh）: File:Amazonia.jpg — Andre Deak / CC BY 2.0 / https://commons.wikimedia.org/wiki/File:Amazonia.jpg
+- `assets/bg/fresh.jpg`（fresh）: 生成AIで作成した実写風の淡水水槽背景（水際の草地と水中の水草・砂底。旧Amazonia写真は木だらけで水槽らしくなかったため差し替え）
 - `assets/bg/coral.jpg`（coral）: File:Underwater photo of coral reef.jpg — Jerry Reid, U.S. Fish and Wildlife Service / Public domain / https://commons.wikimedia.org/wiki/File:Underwater_photo_of_coral_reef.jpg
 - `assets/bg/pacific.jpg`（pacific）: File:Sun light in the Underwater.jpg — Mudasir Zainuddin / CC BY-SA 4.0 / https://commons.wikimedia.org/wiki/File:Sun_light_in_the_Underwater.jpg
 - `assets/bg/deep.jpg`（deep）: 生成AIで作成した実写風の深海熱水噴出孔背景（旧ファイルがイラストだったため差し替え）
