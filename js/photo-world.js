@@ -4,12 +4,13 @@
 const EXACT=['coral-0','coral-1','coral-11','coral-12','coral-13','coral-14','coral-16','coral-17','coral-19','coral-20',
 'pacific-0','pacific-1','pacific-2','pacific-3','pacific-4','pacific-5','pacific-12','pacific-13','pacific-16','pacific-20',
 'fresh-0','fresh-1','fresh-2','fresh-3','fresh-4','fresh-6','fresh-7','fresh-8','fresh-20',
-'deep-0','deep-1','deep-7','arctic-0','arctic-1','arctic-4','arctic-5','arctic-9','arctic-17',
+'deep-0','deep-1','deep-2','deep-3','deep-4','deep-5','deep-6','deep-7','deep-8','deep-9','deep-10','deep-11','deep-12','deep-13','deep-14','deep-15','deep-16','deep-17','deep-18','deep-19','arctic-0','arctic-1','arctic-4','arctic-5','arctic-9','arctic-17',
 'antarctic-17','river-4','river-18'];
 const imgCache={};
 function img(src){if(!imgCache[src]){const i=new Image();i.src=src;imgCache[src]=i}return imgCache[src]}
 function hash(s){let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))%360;return h}
 function spriteFor(sp,mode){
+ if(sp.area==='deep')return sp.id; // all 20 deep species have dedicated photoreal sprites
  if(sp.type==='penguin')return mode==='land'?(sp.id==='antarctic-1'?'antarctic-1-land':'antarctic-0-land'):'antarctic-0-swim';
  if(EXACT.includes(sp.id))return sp.id;
  const t=sp.type;
@@ -50,8 +51,9 @@ window.drawPhotoSprite=function(e,w,h,t){
  if(!im.complete||!im.naturalWidth)return false;
  const exact=EXACT.includes(e.sp.id)||e.sp.type==='penguin';
  const ar=im.naturalWidth/im.naturalHeight;
- let dw=w*1.9,dh=dw/ar;
- const maxH=h*2.6;if(dh>maxH){dh=maxH;dw=dh*ar}
+ // w = body length px from the unified real-size scale; fit inside (w x h*1.7)
+ let dw=w,dh=dw/ar;
+ const maxH=Math.max(h*1.7,w*0.55);if(dh>maxH){dh=maxH;dw=dh*ar}
  ctx.save();ctx.scale(e.dir,1);
  ctx.rotate(Math.sin(t*2.2+e.ph)*0.045);
  const wag=Math.sin(t*4.2+e.ph);
@@ -72,12 +74,12 @@ window.drawPhotoBg=function(W,H,waterY,t,cur,a,walkFrac){
  const dw=im.naturalWidth*scale,dh=im.naturalHeight*scale;
  const px=-(dw-W)*(0.5+(walkFrac||0)*0.5);
  ctx.save();
- if(cur==='deep')ctx.filter='brightness(.75) saturate(.9)';
+ if(cur==='deep')ctx.filter='brightness(.92) saturate(1.02) contrast(1.04)';
  ctx.drawImage(im,px,(H-dh)/2,dw,dh);
  ctx.restore();
  // water tint so creatures sit in the same water
  const g=ctx.createLinearGradient(0,waterY,0,H);
- g.addColorStop(0,'rgba(90,190,230,.16)');g.addColorStop(1,'rgba(4,40,80,.42)');
+ g.addColorStop(0,cur==='deep'?'rgba(20,60,110,.10)':'rgba(90,190,230,.16)');g.addColorStop(1,cur==='deep'?'rgba(0,4,14,.38)':'rgba(4,40,80,.42)');
  ctx.fillStyle=g;ctx.fillRect(0,waterY,W,H-waterY);
  if(a.land){const g2=ctx.createLinearGradient(0,0,0,waterY);
   g2.addColorStop(0,'rgba(255,255,255,.05)');g2.addColorStop(1,'rgba(255,255,255,0)');
@@ -112,6 +114,7 @@ window.tutorialArt=function(i){
  return '<img src="'+src+'" alt="" style="width:100%;height:190px;object-fit:cover;border-radius:16px;display:block;box-shadow:0 8px 24px #0004">';
 };
 // preload current + neighbour backgrounds/sprites lazily
+window.areaBgImg=function(id){return BG[id]?img(BG[id]):null};
 window.preloadArea=function(areaId){
  if(BG[areaId])img(BG[areaId]);
  (window.SPECIES||[]).filter(s=>s.area===areaId).forEach(s=>{const n=spriteFor(s,'water');if(n)img('assets/sprites/'+n+'.webp');

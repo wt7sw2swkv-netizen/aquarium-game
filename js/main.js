@@ -13,7 +13,15 @@ if(!S||S.v!==1){S={v:1,name:'マイ水族館',coins:8000,area:'coral',owned:{},l
 S=Object.assign({name:'マイ水族館',coins:8000,area:'coral',admission:800,staff:1,water:100,happy:70,visitors:0,night:false,volume:.8,muted:false,tutorial:0,pity:0},S);
 ['owned','levels','full'].forEach(k=>{if(!S[k]||typeof S[k]!=='object')S[k]={}});
 ['discovered','decor','claimed'].forEach(k=>{if(!Array.isArray(S[k]))S[k]=[]});
-let cur=S.area, zoom=1, panX=0, panY=0, entities=[], foods=[], bubbles=[], showAnim=null, dragDecor=null;
+let cur=S.area, entities=[], foods=[], bubbles=[], showAnim=null, dragDecor=null;
+// First-person walk state: walkX = position along the hall (one unit per tank),
+// approach = distance to the glass (0 far / 1 nose to glass), yaw = look direction.
+let approach=.25, approachTarget=.25, yaw=0, yawTarget=0, stepPhase=0, tankRect=null;
+// Unified real-life size scale (compressed, but one formula for every species):
+// body length px from real length cm. e.g. clownfish 8cm~24px, capybara 120cm~81px,
+// emperor penguin 115cm~80px tall, orca 700cm~179px, whale 1600cm~259px (at W=390, depth .9).
+function realLengthPx(sizeCm,depth,W){const d=.74+(depth==null?.85:depth)*.36;
+ return Math.max(9,Math.min(W*.94,25*Math.pow(Math.max(1,sizeCm)/10,.45)*(W/390)*d))}
 let walkX=Math.max(0,AREAS.findIndex(a=>a.id===cur)), walkTarget=walkX, walking=0;
 const areaIndex=id=>AREAS.findIndex(a=>a.id===id);
 // Modal + bottom-menu binding first, before any drawing/audio code can fail.
@@ -34,7 +42,7 @@ function renderHead(){$('#nameBtn').innerHTML=realIcon('pencil')+'<span></span>'
 $('#status').innerHTML=`<span>幸福 ${Math.round(S.happy)}%｜水質 ${Math.round(S.water)}%｜来館 ${S.visitors}</span><span>図鑑 ${S.discovered.length}/143｜${totalCount()}/${capacity()}匹</span>`;
 document.querySelectorAll('#areas button').forEach(b=>b.classList.toggle('on',b.dataset.id===cur));}
 $('#areas').innerHTML=AREAS.map(a=>`<button data-id="${a.id}">${a.name}</button>`).join('');
-document.querySelectorAll('#areas button').forEach(b=>b.onclick=()=>{walkTarget=areaIndex(b.dataset.id);zoom=1;panX=panY=0;sfx(520)});
+document.querySelectorAll('#areas button').forEach(b=>b.onclick=()=>{walkTarget=areaIndex(b.dataset.id);approachTarget=.22;yawTarget=0;sfx(520)});
 function resize(){const r=cv.parentElement.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);cv.width=r.width*d;cv.height=r.height*d;ctx.setTransform(d,0,0,d,0,0)}addEventListener('resize',resize);
 // idle income
 (function(){const sec=Math.min(8*3600,(Date.now()-(S.last||Date.now()))/1000),gain=Math.floor(sec/60)*(20+S.admission/40)*(1+S.decor.length*.05);if(gain>10){S.coins+=gain;setTimeout(()=>toast('放置収入 +'+gain+'コイン'),600)}})();
@@ -300,13 +308,69 @@ else{ // fish / shark / whale / dolphin / orca / eel / discus
 ctx.restore()}
 
 let lastT=0;
+const lerp=(x,y,f)=>x+(y-x)*f, clamp01=v=>Math.max(0,Math.min(1,v));
+// First-person hall: wall, ceiling lights, perspective floor, neighbour tanks.
+// Lightweight pseudo-3D (a true 3D hall with 143 photoreal species would be too
+// heavy for phones); the tank itself is a window you walk up to.
+function drawHall(W,H,t,top,bot,tankX,tankW,ap){
+ const vx=W/2-yaw*W*.20, vy=H*.44; // vanishing point follows look direction
+ let g=ctx.createLinearGradient(0,0,0,H);
+ g.addColorStop(0,S.night?'#050d18':'#0a2236');g.addColorStop(.55,S.night?'#081826':'#10334e');g.addColorStop(1,'#061626');
+ ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ // ceiling with light strips converging ahead
+ ctx.fillStyle='rgba(0,0,0,.42)';ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(W,0);ctx.lineTo(vx+W*.30,top);ctx.lineTo(vx-W*.30,top);ctx.closePath();ctx.fill();
+ ctx.strokeStyle='rgba(232,207,150,.42)';ctx.lineWidth=2;
+ [-.42,-.18,.18,.42].forEach(f=>{ctx.beginPath();ctx.moveTo(W/2+f*W*1.5,0);ctx.lineTo(vx+f*W*.55,top);ctx.stroke()});
+ for(let i=0;i<3;i++){const f=i/3,ly=lerp(6,top,f*f),lw=lerp(W*.8,W*.34,f);
+  ctx.fillStyle=`rgba(255,232,190,${.22-.12*f})`;rr(vx-lw/2,ly,lw,3.5,2);ctx.fill()}
+ // neighbouring tanks glimpsed at the edges while walking between areas
+ const frac=walkX-Math.round(walkX), idx=areaIndex(cur);
+ [[frac>.14?idx+1:-1,1],[frac<-.14?idx-1:-1,-1]].forEach(([ni,side])=>{
+  if(ni<0||ni>=AREAS.length||!window.areaBgImg)return;
+  const im=areaBgImg(AREAS[ni].id);if(!im.complete||!im.naturalWidth)return;
+  const sw=Math.abs(frac)*W*.42,sx=side>0?W-sw:0;
+  ctx.save();ctx.beginPath();ctx.rect(sx,top+8,sw,bot-top-16);ctx.clip();
+  ctx.filter='brightness(.62) saturate(.85)';
+  const sc=Math.max(sw/im.naturalWidth,(bot-top)/im.naturalHeight);
+  ctx.drawImage(im,sx+(sw-im.naturalWidth*sc)/2,top,im.naturalWidth*sc,im.naturalHeight*sc);
+  ctx.restore();
+  ctx.fillStyle='rgba(255,255,255,.75)';ctx.font='bold 11px sans-serif';ctx.textAlign='center';
+  ctx.fillText(AREAS[ni].name,sx+sw/2,top+24)});
+ // perspective floor from the tank sill to your feet
+ const fg=ctx.createLinearGradient(0,bot,0,H);
+ fg.addColorStop(0,'#123650');fg.addColorStop(1,'#050f1a');
+ ctx.fillStyle=fg;ctx.beginPath();ctx.moveTo(0,H);ctx.lineTo(W,H);ctx.lineTo(tankX+tankW,bot);ctx.lineTo(tankX,bot);ctx.closePath();ctx.fill();
+ // tank light spilling on the floor
+ const spill=ctx.createRadialGradient(W/2,bot,8,W/2,bot,W*.62);
+ spill.addColorStop(0,`rgba(120,205,245,${.34*(1-ap*.55)})`);spill.addColorStop(1,'rgba(120,205,245,0)');
+ ctx.fillStyle=spill;ctx.fillRect(0,bot,W,H-bot);
+ ctx.strokeStyle='rgba(200,230,250,.22)';ctx.lineWidth=1.2;
+ for(let i=-4;i<=4;i++){ctx.beginPath();ctx.moveTo(W/2+i*W*.30,H);ctx.lineTo(vx+i*W*.085,bot);ctx.stroke()}
+ const scroll=(Math.abs(walkX)*2.2+approach*1.6)%1;
+ for(let i=0;i<5;i++){const f=((i+scroll)/5),y=lerp(H,bot,Math.pow(f,1.7));
+  ctx.strokeStyle=`rgba(200,230,250,${.05+.20*f})`;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
+}
 function draw(ts){requestAnimationFrame(draw);const t=ts/1000,dt=Math.min(.05,t-(lastT||t));lastT=t;const W=cv.clientWidth,H=cv.clientHeight;if(!W)return;if(cv.width!==W*Math.min(devicePixelRatio||1,2))resize();
-// pseudo open-world walk: drag to move through the connected hall
+// first-person walk: sideways along the hall, forward/back to the glass, look with yaw
 walkX+=(walkTarget-walkX)*Math.min(1,dt*3.2);walking=Math.abs(walkTarget-walkX);
+approach+=(approachTarget-approach)*Math.min(1,dt*4.2);
+yaw+=(yawTarget-yaw)*Math.min(1,dt*7);yawTarget*=Math.pow(.35,dt);
+const moving=walking>.012||Math.abs(approachTarget-approach)>.012;
+if(moving)stepPhase+=dt*7.5;
+const bob=moving?Math.sin(stepPhase)*3.4:Math.sin(t*1.4)*.8; // head bob / breathing
+const roll=moving?Math.sin(stepPhase*.5)*.006:0;
 const nearArea=AREAS[Math.max(0,Math.min(AREAS.length-1,Math.round(walkX)))];
 if(nearArea.id!==cur)setArea(nearArea.id);
 const a=areaById(cur),landH=a.land?H*a.land:0,waterY=landH;
-ctx.save();ctx.translate(W/2+panX,H/2+panY);ctx.scale(zoom,zoom);ctx.translate(-W/2,-H/2);
+const ap=approach;
+const mx=lerp(W*.145,W*.012,ap),top=lerp(H*.175,H*.022,ap),bot=lerp(H*.795,H*.985,ap);
+const tankX=mx-yaw*W*.028,tankW=W-2*mx,tankH=bot-top;
+tankRect={x:tankX,y:top+bob,w:tankW,h:tankH};
+ctx.save();ctx.translate(W/2,H/2+bob);ctx.rotate(roll);ctx.translate(-W/2,-H/2);
+drawHall(W,H,t,top,bot,tankX,tankW,ap);
+// tank window: everything inside is drawn in tank coordinates and clipped to the glass
+ctx.save();rr(tankX,top,tankW,tankH,lerp(20,6,ap));ctx.clip();
+ctx.translate(tankX-yaw*W*.02,top);ctx.scale(tankW/W,tankH/H);
 // sky / land
 let g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,S.night?'#10243d':a.sky[0]);g.addColorStop(1,S.night?'#1b3a5c':a.sky[1]);ctx.fillStyle=g;ctx.fillRect(-W,-H,W*3,H*3);
 const photoBg=window.drawPhotoBg&&drawPhotoBg(W,H,waterY,t,cur,a,walkX-Math.round(walkX));
@@ -331,8 +395,9 @@ ctx.strokeStyle='rgba(255,255,255,.65)';bubbles.forEach(b=>{b.y-=b.s*dt;if(b.y<0
 foods=foods.filter(f=>t-f.t<4);foods.forEach((f,i)=>{drawFoodReal(f.x*W+Math.sin(t*2+i)*4,waterY+((t-f.t)*.08+f.y)*(H-waterY),i,t)});
 // entities sorted by depth
 entities.sort((x,y)=>x.depth-y.depth).forEach(e=>{const sp=e.sp;e.timer-=dt;
-const base=Math.max(16,Math.min(210,Math.pow(sp.size,0.62)*4.2));const scale=(0.55+e.depth*.65);let w=base*scale,h=w*.55;
-if(sp.type==='penguin'){h=base*scale;w=h*.62} // same body size land/swim
+const len=realLengthPx(sp.size,sp.land&&e.mode==='land'?.88:e.depth,W);
+let w=len,h=w*.55;
+if(sp.type==='penguin'){if(e.mode==='land'){h=len;w=h*.58}else{w=len*1.08;h=w*.34}} // height = body length, same size land/swim
 const speed=(sp.size>300?.012:sp.size>80?.025:.05)*(.5+e.depth*.7);
 if(sp.land){if(e.timer<0){e.mode=e.mode==='land'?'water':'land';e.timer=5+Math.random()*7;if(e.mode==='land')e.x=.25+Math.random()*.5}
  if(e.mode==='land'){e.x+=e.dir*speed*.35*dt*10;if(e.x<.08||e.x>.92)e.dir*=-1;e.y=(waterY-8)/H}
@@ -345,39 +410,56 @@ ctx.shadowColor='rgba(0,0,0,.35)';ctx.shadowBlur=10*e.depth;ctx.shadowOffsetY=8*
 if(e.depth<.45)ctx.filter='blur(1.2px) saturate(.75) brightness(1.05)';else if(e.depth>.85)ctx.filter='saturate(1.15)';
 fishShape(e,w,h,t);ctx.restore()});
 if(!entities.length){ctx.fillStyle='#ffffffdd';ctx.font='bold 17px sans-serif';ctx.textAlign='center';ctx.fillText('このエリアは空きです。下のガチャで迎えよう',W/2,H*.55)}
-// visitors (realistic people outside glass)
-drawVisitorsReal(W,H,t);
-// aquarium hall: sign, floor reflection, walk minimap
-ctx.save();
-const bob=walking>.02?Math.sin(t*9)*3:0;
-ctx.fillStyle='rgba(6,32,52,.82)';rr(W*.5-118,14+bob*.3,236,40,12);ctx.fill();
-ctx.strokeStyle='rgba(255,255,255,.35)';ctx.stroke();
-ctx.fillStyle='#fff';ctx.font='bold 19px sans-serif';ctx.textAlign='center';
-ctx.fillText(a.name+(cur==='pacific'?' ・ ショープール':''),W*.5,41+bob*.3);
-ctx.font='11px sans-serif';ctx.fillStyle='#bfe6ff';ctx.fillText(a.desc,W*.5,52+bob*.3);
-// floor
-const fg=ctx.createLinearGradient(0,H-54,0,H);fg.addColorStop(0,'rgba(10,30,48,0)');fg.addColorStop(1,'rgba(8,24,40,.88)');
-ctx.fillStyle=fg;ctx.fillRect(0,H-54,W,54);
-ctx.strokeStyle='rgba(255,255,255,.20)';for(let i=0;i<7;i++){const fx=((i/6-(walkX%1)*.16)%1)*W;ctx.beginPath();ctx.moveTo(fx,H);ctx.lineTo(fx+(fx-W/2)*.25,H-52);ctx.stroke()}
-// minimap of connected hall
-AREAS.forEach((ar,i)=>{const mx=W*.5+(i-(AREAS.length-1)/2)*34,my=H-24;
+ctx.restore(); // un-clip tank
+// tank frame + sill
+ctx.save();ctx.strokeStyle='rgba(8,26,42,.95)';ctx.lineWidth=lerp(10,3,ap);
+rr(tankX,top,tankW,tankH,lerp(20,6,ap));ctx.stroke();
+ctx.strokeStyle='rgba(201,163,92,.75)';ctx.lineWidth=1.6;
+rr(tankX+3,top+3,tankW-6,tankH-6,lerp(17,5,ap));ctx.stroke();ctx.restore();
+// passing pillar between tanks (sweeps across your view as you walk)
+const frac2=walkX-Math.round(walkX);
+if(Math.abs(frac2)>.13){const px=W/2-frac2*W*1.18,pw=W*(.055+Math.abs(frac2)*.13);
+ const pg=ctx.createLinearGradient(px-pw/2,0,px+pw/2,0);
+ pg.addColorStop(0,'#07182a');pg.addColorStop(.5,'#17415f');pg.addColorStop(1,'#051222');
+ ctx.fillStyle=pg;ctx.beginPath();ctx.moveTo(px-pw*.62,0);ctx.lineTo(px+pw*.62,0);
+ ctx.lineTo(px+pw*.5,H);ctx.lineTo(px-pw*.5,H);ctx.closePath();ctx.fill();
+ ctx.fillStyle='rgba(255,214,140,.85)';ctx.beginPath();ctx.arc(px,H*.20,3.2,0,7);ctx.fill();
+ const halo=ctx.createRadialGradient(px,H*.20,2,px,H*.20,34);
+ halo.addColorStop(0,'rgba(255,214,140,.4)');halo.addColorStop(1,'rgba(255,214,140,0)');
+ ctx.fillStyle=halo;ctx.beginPath();ctx.arc(px,H*.20,34,0,7);ctx.fill()}
+// other visitors in front of you; you walk past them as you approach the glass
+if(ap<.78){ctx.save();ctx.globalAlpha=Math.min(1,(.78-ap)/.5)*.97;
+ const vs=1-ap*.34;ctx.translate(W/2,H);ctx.scale(vs,vs);ctx.translate(-W/2,-H);
+ drawVisitorsReal(W,H,t);ctx.restore()}
+// sign plate above the tank + hall minimap + controls hint
+ctx.save();ctx.textAlign='center';
+if(ap<.86){ctx.globalAlpha=Math.min(1,(.86-ap)/.3);
+ ctx.fillStyle='rgba(5,22,36,.9)';rr(W*.5-118,Math.max(4,top-52),236,44,12);ctx.fill();
+ ctx.strokeStyle='rgba(201,163,92,.8)';ctx.lineWidth=1.4;ctx.stroke();
+ ctx.strokeStyle='rgba(232,207,150,.35)';ctx.lineWidth=1;rr(W*.5-113,Math.max(4,top-52)+5,226,34,9);ctx.stroke();
+ ctx.fillStyle='#fdf6e3';ctx.font='600 19px "Hiragino Mincho ProN","Yu Mincho",serif';
+ ctx.fillText(a.name+(cur==='pacific'?' ・ ショープール':''),W*.5,Math.max(4,top-52)+24);
+ ctx.font='11px sans-serif';ctx.fillStyle='#c9a35c';ctx.fillText(a.desc,W*.5,Math.max(4,top-52)+38);
+ ctx.globalAlpha=1}
+AREAS.forEach((ar,i)=>{const mx2=W*.5+(i-(AREAS.length-1)/2)*30,my=H-16;
  ctx.fillStyle=i===areaIndex(cur)?'#ffb020':'rgba(255,255,255,.45)';
- ctx.beginPath();ctx.arc(mx,my,i===areaIndex(cur)?7:4.5,0,7);ctx.fill();
- if(i===areaIndex(cur)){ctx.fillStyle='#fff';ctx.font='bold 10px sans-serif';ctx.fillText(ar.name,mx,my-12)}});
-if(walking<=.02){ctx.fillStyle='rgba(255,255,255,.85)';ctx.font='12px sans-serif';
- ctx.fillText('← ドラッグで館内を歩く ・ ピンチで水槽に近づく →',W*.5,H-62)}
+ ctx.beginPath();ctx.arc(mx2,my,i===areaIndex(cur)?6.5:4.2,0,7);ctx.fill()});
+if(!moving){ctx.font='12px sans-serif';const hint='左右ドラッグで歩く ・ 上へドラッグ／ピンチで水槽に近づく';
+ const hw=Math.min(W-24,((ctx.measureText&&ctx.measureText(hint)&&ctx.measureText(hint).width)||hint.length*12)+28);ctx.fillStyle='rgba(5,22,36,.78)';
+ rr(W*.5-hw/2,H-46,hw,24,12);ctx.fill();ctx.strokeStyle='rgba(201,163,92,.55)';ctx.lineWidth=1;ctx.stroke();
+ ctx.fillStyle='rgba(253,246,227,.95)';ctx.fillText(hint,W*.5,H-30)}
 ctx.restore();
 // glass reflection
-const gg=ctx.createLinearGradient(0,0,W,H);gg.addColorStop(0,'rgba(255,255,255,.16)');gg.addColorStop(.35,'rgba(255,255,255,0)');gg.addColorStop(1,'rgba(255,255,255,.07)');ctx.fillStyle=gg;ctx.fillRect(0,0,W,H);const vg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.34,W/2,H/2,Math.max(W,H)*.78);vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,12,28,.34)');ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);ctx.fillStyle='rgba(255,255,255,.10)';ctx.beginPath();ctx.moveTo(W*.08,0);ctx.lineTo(W*.30,0);ctx.lineTo(W*.10,H);ctx.lineTo(-W*.04,H);ctx.closePath();ctx.fill();
+const gg=ctx.createLinearGradient(0,0,W,H);gg.addColorStop(0,'rgba(255,255,255,.16)');gg.addColorStop(.35,'rgba(255,255,255,0)');gg.addColorStop(1,'rgba(255,255,255,.07)');ctx.save();rr(tankX,top,tankW,tankH,lerp(20,6,ap));ctx.clip();ctx.fillStyle=gg;ctx.fillRect(0,0,W,H);ctx.restore();const vg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.34,W/2,H/2,Math.max(W,H)*.78);vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,12,28,.34)');ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);ctx.fillStyle='rgba(255,255,255,.10)';ctx.beginPath();ctx.moveTo(W*.08,0);ctx.lineTo(W*.30,0);ctx.lineTo(W*.10,H);ctx.lineTo(-W*.04,H);ctx.closePath();ctx.fill();
 if(showAnim)drawShow(W,H,t);
 ctx.restore();}
 requestAnimationFrame(draw);
 function drawShow(W,H,t){const p=(t-showAnim.t)/9;if(p>1){showAnim=null;return}const jump=Math.sin(Math.min(1,p)*Math.PI),x=W*(.15+.7*p),y=H*.72-jump*H*.52;
 ctx.fillStyle='#bfe9ff';ctx.fillRect(0,0,W,H*.30);ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(W*.85,H*.12,28,0,7);ctx.fill();
 ctx.strokeStyle='#888';ctx.beginPath();ctx.moveTo(W*.62,0);ctx.lineTo(W*.62,H*.18);ctx.stroke();ctx.fillStyle='#ff4757';ctx.beginPath();ctx.arc(W*.62,H*.21,17,0,7);ctx.fill();
-const sp=showAnim.sp,e={sp,dir:1,ph:0,mode:'water'};ctx.save();ctx.translate(x,y);ctx.rotate(-.5+jump);fishShape(e,showAnim.big?230:170,90,t);ctx.restore();
+const sp=showAnim.sp,e={sp,dir:1,ph:0,mode:'water'};ctx.save();ctx.translate(x,y);ctx.rotate(-.5+jump);const showLen=realLengthPx(sp.size,.92,W)*1.12;fishShape(e,showLen,showLen*.36,t);ctx.restore();
 // diver/instructor (human scale, wetsuit)
-ctx.save();ctx.translate(x-70,y+35);ctx.rotate(-.25);
+ctx.save();ctx.translate(x-showLen*.42,y+35);ctx.rotate(-.25);const dsc=realLengthPx(170,.92,W)/105;ctx.scale(dsc,dsc);
 ctx.strokeStyle='#16222e';ctx.lineCap='round';ctx.lineWidth=11;
 ctx.beginPath();ctx.moveTo(0,-6);ctx.lineTo(-30,30);ctx.moveTo(0,-6);ctx.lineTo(22,34);ctx.stroke();
 ctx.strokeStyle='#1e3448';ctx.lineWidth=13;ctx.beginPath();ctx.moveTo(0,-34);ctx.lineTo(0,-4);ctx.stroke();
@@ -389,19 +471,28 @@ ctx.fillStyle='#ffd21f';ctx.beginPath();ctx.ellipse(-34,36,13,5,.5,0,7);ctx.elli
 ctx.restore();
 ctx.fillStyle='#fff';for(let i=0;i<28;i++){ctx.beginPath();ctx.arc(x+(Math.random()-.5)*150,H*.74-Math.random()*jump*70,3,0,7);ctx.fill()}
 ctx.fillStyle='#123';ctx.font='bold 22px sans-serif';ctx.textAlign='center';ctx.fillText(showAnim.title,W/2,42)}
-// pointer: pinch zoom (no zoom-out below 1), pan, decor drag
+// pointer: first-person controls. Left/right drag = walk along the hall + look,
+// up drag / pinch = step toward the glass, down drag = step back.
+// Decor can be dragged once you are close to the glass (approach > .45).
 let pointers=new Map(),pinchD=0;
 cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
-const r=cv.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
-dragDecor=[...S.decor].reverse().find(d=>d.area===cur&&Math.abs(d.x-x)<.09&&Math.abs(d.y-y)<.09)||null});
+dragDecor=null;
+if(approach>.45&&tankRect){const r=cv.getBoundingClientRect();
+ const x=(e.clientX-r.left-tankRect.x)/tankRect.w,y=(e.clientY-r.top-tankRect.y)/tankRect.h;
+ dragDecor=[...S.decor].reverse().find(d=>d.area===cur&&Math.abs(d.x-x)<.09&&Math.abs(d.y-y)<.09)||null}});
 cv.addEventListener('pointermove',e=>{if(!pointers.has(e.pointerId))return;const old=pointers.get(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
-if(pointers.size===2){const p=[...pointers.values()],d=Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);if(pinchD)zoom=Math.max(1,Math.min(2.6,zoom*d/pinchD));pinchD=d;if(zoom===1)panX=panY=0}
-else if(dragDecor){const r=cv.getBoundingClientRect();dragDecor.x=(e.clientX-r.left)/r.width;dragDecor.y=(e.clientY-r.top)/r.height}
-else if(zoom>1){panX+=e.clientX-old.x;panY+=e.clientY-old.y}
-else{walkTarget=Math.max(0,Math.min(AREAS.length-1,walkTarget-(e.clientX-old.x)/cv.clientWidth*1.15))}});
+if(pointers.size===2){const p=[...pointers.values()],d=Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);
+ if(pinchD)approachTarget=clamp01(approachTarget+(d-pinchD)/230);pinchD=d}
+else if(dragDecor&&tankRect){const r=cv.getBoundingClientRect();
+ dragDecor.x=Math.max(.03,Math.min(.97,(e.clientX-r.left-tankRect.x)/tankRect.w));
+ dragDecor.y=Math.max(.05,Math.min(.97,(e.clientY-r.top-tankRect.y)/tankRect.h))}
+else{const dx=e.clientX-old.x,dy=e.clientY-old.y;
+ walkTarget=Math.max(0,Math.min(AREAS.length-1,walkTarget-dx/cv.clientWidth*1.15));
+ yawTarget=Math.max(-1,Math.min(1,yawTarget-dx/cv.clientWidth*1.5));
+ approachTarget=clamp01(approachTarget-dy/cv.clientHeight*1.7)}});
 const endP=e=>{pointers.delete(e.pointerId);pinchD=0;if(dragDecor){dragDecor=null;save()}};
 cv.addEventListener('pointerup',endP);cv.addEventListener('pointercancel',endP);
-cv.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(1,Math.min(2.6,zoom*(e.deltaY<0?1.08:.92)));if(zoom===1)panX=panY=0},{passive:false});
+cv.addEventListener('wheel',e=>{e.preventDefault();approachTarget=clamp01(approachTarget+(e.deltaY<0?.13:-.13))},{passive:false});
 // modal UI (open/close and menu binding are defined near the top)
 $('#close').onclick=close;modal.addEventListener('click',e=>{if(e.target===modal)close()});
 const rarityName=r=>starIcons(r);document.querySelectorAll('[data-icon]').forEach(e=>e.innerHTML=realIcon(e.dataset.icon));$('#close').innerHTML=realIcon('close');
@@ -467,7 +558,7 @@ function setName(){S.name=$('#aqname').value.trim()||S.name;save();toast('名前
 function setVol(){S.volume=$('#vol').value/100;if(master)master.gain.value=S.muted?0:S.volume;save()}
 function toggleMute(){S.muted=!S.muted;if(master)master.gain.value=S.muted?0:S.volume;save();settingsUI()}
 function resetGame(){if(confirm('本当にリセットしますか？')){localStorage.removeItem('aquarium-save-v1');location.reload()}}
-const tut=[['ようこそ','下のボタンで7つのエリアを切り替えます。'],['ガチャで集める','通常・エリア指定・プレミアムガチャで143種を集めよう。'],['来館者とコイン','来館者が増えるとコインが貯まります。飾りとショーで人気アップ。'],['餌とお世話','エリアごとに餌をあげて、水質と幸福を保とう。']];
+const tut=[['ようこそ','一人称で館内を歩けます。左右ドラッグで歩き、上へドラッグやピンチで水槽に近づきます。'],['ガチャで集める','通常・エリア指定・プレミアムガチャで143種を集めよう。'],['来館者とコイン','来館者が増えるとコインが貯まります。飾りとショーで人気アップ。'],['餌とお世話','エリアごとに餌をあげて、水質と幸福を保とう。']];
 function tutorial(i){S.tutorial=1;save();open(`<h2>${tut[i][0]}（${i+1}/4）</h2><div class="tutorialWrap">${tutorialArt(i)}</div><p>${tut[i][1]}</p>${i<3?`<button class="btn" onclick="tutorial(${i+1})">次へ</button>`:`<button class="btn" onclick="close()">はじめる</button>`}<button class="btn alt" onclick="close()">スキップ</button>`)}
 // Bottom menu is bound by delegation near the top of this file.
 $('#nameBtn').onclick=settingsUI;$('#dayBtn').onclick=()=>{S.night=!S.night;save()};
