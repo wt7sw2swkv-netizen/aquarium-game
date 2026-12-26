@@ -31,3 +31,16 @@ header .realIcon{width:19px;height:19px;display:inline-block;vertical-align:-4px
 #menu button{gap:2px;padding:7px 4px}nav button:active,.btn:active{transform:scale(.97)}
 .card{box-shadow:0 3px 10px #0b3d5c14}
 .resultRow{display:flex;align-items:center;gap:10px;margin:7px 0}.speciesMini{width:76px;flex:none}.speciesMini svg{width:76px;height:auto;border-radius:9px;display:block;box-shadow:0 3px 9px #0003}
+
+/* Bottom-menu tap reliability: canvas/walk layer must never cover the menu,
+   and the 8 buttons must all fit without a horizontal-scroll trap on iPhone. */
+#tankWrap{z-index:0}
+#bubble{pointer-events:none}
+#areas,#menu{position:relative;z-index:30;pointer-events:auto}
+#areas{padding-bottom:7px}
+#menu{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));overflow:visible}
+#menu button{min-width:0;padding:7px 1px;touch-action:manipulation;cursor:pointer;-webkit-user-select:none;user-select:none}
+#menu button>*{pointer-events:none}
+#menu .ic svg{width:26px;height:26px}
+#modal{z-index:50}
+button{touch-action:manipulation}
