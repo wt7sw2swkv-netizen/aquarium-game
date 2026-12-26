@@ -209,3 +209,21 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--brass2);outline
 .campaignBox strong{font-size:20px;color:#fff}
 .campaignBox s,.btn s{opacity:.72;text-decoration-thickness:2px}
 .btn.campaignBtn{background:linear-gradient(180deg,#ff9a3d,#e84e2b);border-color:rgba(255,220,150,.95)}
+
+/* Duplicate-cap conversion notices can be longer than one phone line. */
+#toast{white-space:normal;text-align:center;line-height:1.35;border-radius:18px}
+
+
+/* ===== Gift shop + 9-button bottom menu ===== */
+#menu{grid-template-columns:repeat(9,minmax(0,1fr))}
+#menu .ic svg{width:23px;height:23px}
+#menu span{font-size:9.5px;letter-spacing:.04em}
+.shopHero{position:relative;margin:0 0 14px;border-radius:20px;overflow:hidden;border:1px solid rgba(232,207,150,.55);box-shadow:0 16px 36px rgba(0,0,0,.45)}
+.shopHero img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover}
+.shopHero figcaption{position:absolute;left:0;right:0;bottom:0;padding:26px 16px 13px;background:linear-gradient(transparent,rgba(3,18,32,.92));color:#fdf6e3}
+.shopHero figcaption b{display:block;font-family:"Hiragino Mincho ProN","Yu Mincho",serif;font-size:22px;letter-spacing:.12em}
+.shopHero figcaption span{font-size:12.5px;color:#e8cf96}
+.shopFacts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+.shopFacts div{padding:10px 6px;text-align:center;border-radius:14px;background:rgba(255,255,255,.07);border:1px solid rgba(201,163,92,.28);font-size:12px;color:var(--muted)}
+.shopFacts b{display:block;color:#fdf6e3;font-size:15px;margin-bottom:2px}
+.btn.premiumShow{background:linear-gradient(180deg,#ff9ec4,#e84e7a);border-color:#ffd6e6;color:#fff}
