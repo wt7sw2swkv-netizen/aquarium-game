@@ -1715,24 +1715,125 @@ function splashBurst(x,y,scale,phase,big){
  ctx.strokeStyle=`rgba(255,255,255,${.65*(1-phase)})`;ctx.lineWidth=2.4*scale;
  [0.5,0.85,1.25].forEach((f,k)=>{ctx.beginPath();
   ctx.ellipse(x,y,(26+phase*150*f)*scale,(6+phase*30*f)*scale,0,0,7);ctx.stroke()})}
-function clapSound(){if(!AC||S.muted)return;try{
- const dur=.5,buf=AC.createBuffer(1,AC.sampleRate*dur,AC.sampleRate),d=buf.getChannelData(0);
- for(let j=0;j<d.length;j++){const ph=(j/AC.sampleRate*7)%1;
-  d[j]=(Math.random()*2-1)*Math.pow(1-ph,3)*.8}
- const src=AC.createBufferSource();src.buffer=buf;
- const f=AC.createBiquadFilter();f.type='bandpass';f.frequency.value=1700;f.Q.value=.7;
- const g=AC.createGain();g.gain.value=.20;
- src.connect(f).connect(g).connect(master);src.start()}catch(e){}}
+// --- Stadium crowd: synthesized murmur / gasps / cheers / applause ---
+// Dozens of detuned formant-filtered voices (adults + excited kids),
+// a filtered-noise swell for the whole stand, and individually timed
+// hand claps spread across the stereo field. No musical jingle.
+let _noiseBuf=null,_crowdTimers=[],_lastCrowdAt=0;
+function noiseBuffer(){if(_noiseBuf)return _noiseBuf;
+ const len=AC.sampleRate*2;_noiseBuf=AC.createBuffer(1,len,AC.sampleRate);
+ const d=_noiseBuf.getChannelData(0);let lp=0;
+ for(let j=0;j<len;j++){const w=Math.random()*2-1;lp=lp*.72+w*.28;d[j]=lp*1.7}
+ return _noiseBuf}
+function crowdOut(node,pan){try{if(AC.createStereoPanner){const p=AC.createStereoPanner();
+  p.pan.value=pan;node.connect(p).connect(master);return}}catch(e){}
+ node.connect(master)}
+function crowdSwell(t0,dur,peak,freq,q){ // the whole stand breathing as one
+ const src=AC.createBufferSource();src.buffer=noiseBuffer();src.loop=true;
+ src.playbackRate.value=.85+Math.random()*.3;
+ const f=AC.createBiquadFilter();f.type='bandpass';f.Q.value=q||.55;
+ f.frequency.setValueAtTime(freq*.8,t0);
+ f.frequency.exponentialRampToValueAtTime(freq*1.25,t0+dur*.35);
+ f.frequency.exponentialRampToValueAtTime(freq*.85,t0+dur);
+ const g=AC.createGain();g.gain.setValueAtTime(.0001,t0);
+ g.gain.exponentialRampToValueAtTime(Math.max(.0002,peak),t0+dur*.28);
+ g.gain.setValueAtTime(Math.max(.0002,peak),t0+dur*.55);
+ g.gain.exponentialRampToValueAtTime(.0001,t0+dur);
+ src.connect(f).connect(g);crowdOut(g,0);
+ src.start(t0,Math.random()*1.4);src.stop(t0+dur+.05)}
+function crowdVoices(t0,count,dur,intensity,kind){
+ for(let i=0;i<count;i++){const kid=Math.random()<.34;
+  const base=kid?430+Math.random()*330:150+Math.random()*190;
+  const st=t0+Math.random()*Math.min(.38,dur*.3); // voices don't start in unison
+  const vd=dur*(.55+Math.random()*.55);
+  const o=AC.createOscillator();o.type=Math.random()<.6?'sawtooth':'triangle';
+  o.detune.value=(Math.random()-.5)*70;
+  const up=kind==='gasp'?1.38:kind==='murmur'?1.06:1.22+Math.random()*.16;
+  o.frequency.setValueAtTime(base*(.92+Math.random()*.12),st);
+  o.frequency.exponentialRampToValueAtTime(base*up,st+vd*.38);
+  o.frequency.exponentialRampToValueAtTime(base*(kind==='gasp'?1.18:.94),st+vd);
+  // vowel formant sweep ("waa!") keeps it voice-like, not a synth note
+  const f=AC.createBiquadFilter();f.type='bandpass';f.Q.value=1.15;
+  const f0=kid?850+Math.random()*450:520+Math.random()*380;
+  f.frequency.setValueAtTime(f0*.75,st);
+  f.frequency.exponentialRampToValueAtTime(f0*1.3,st+vd*.4);
+  f.frequency.exponentialRampToValueAtTime(f0*.9,st+vd);
+  const g=AC.createGain(),peak=(kid?.0105:.0085)*intensity*(.6+Math.random()*.7);
+  g.gain.setValueAtTime(.0001,st);
+  g.gain.exponentialRampToValueAtTime(peak,st+vd*.22);
+  g.gain.setValueAtTime(peak*.85,st+vd*.6);
+  g.gain.exponentialRampToValueAtTime(.0001,st+vd);
+  o.connect(f).connect(g);crowdOut(g,Math.random()*1.7-.85);
+  o.start(st);o.stop(st+vd+.05)}}
+function crowdClaps(t0,count,dur,intensity){
+ for(let i=0;i<count;i++){const st=t0+Math.pow(Math.random(),1.35)*dur;
+  const src=AC.createBufferSource();src.buffer=noiseBuffer();
+  src.playbackRate.value=1.5+Math.random()*1.1;
+  const f=AC.createBiquadFilter();f.type='bandpass';f.Q.value=.8;
+  f.frequency.value=1250+Math.random()*1250;
+  const g=AC.createGain(),peak=.020*intensity*(.55+Math.random()*.8);
+  g.gain.setValueAtTime(peak,st);
+  g.gain.exponentialRampToValueAtTime(.0001,st+.045+Math.random()*.03);
+  src.connect(f).connect(g);crowdOut(g,Math.random()*1.8-.9);
+  src.start(st,Math.random()*1.6);src.stop(st+.1)}}
+function crowdCheer(intensity=1,kind='cheer'){if(!AC||S.muted)return;try{
+ const now=performance.now();
+ // rapid repeats (hype mashing) still answer, but don't stack to clipping
+ const damp=now-_lastCrowdAt<260?.55:1;_lastCrowdAt=now;
+ const k=Math.min(1.6,intensity)*damp,t0=AC.currentTime+.01;
+ if(kind==='murmur'){crowdSwell(t0,1.7,.030*k,620,.5);
+  crowdVoices(t0,9,1.5,.45*k,'murmur');crowdClaps(t0+.5,10,1.0,.5*k)}
+ else if(kind==='gasp'){crowdSwell(t0,.75,.052*k,1750,.7);
+  crowdVoices(t0,17,.72,.8*k,'gasp')}
+ else if(kind==='applause'){crowdSwell(t0,1.8,.038*k,900,.55);
+  crowdVoices(t0,12,1.5,.55*k,'cheer');crowdClaps(t0,72,1.55,k)}
+ else if(kind==='big'||kind==='finale'){crowdSwell(t0,2.3,.105*k,1050,.5);
+  crowdSwell(t0+.12,1.9,.055*k,2300,.65);
+  crowdVoices(t0,36,1.9,k,'cheer');crowdClaps(t0+.18,88,1.85,k);
+  if(kind==='finale'){crowdVoices(t0+.85,22,1.6,.8*k,'cheer');
+   crowdClaps(t0+.8,64,1.5,.9*k)}}
+ else{crowdSwell(t0,1.7,.082*k,980,.5);
+  crowdVoices(t0,28,1.45,k,'cheer');crowdClaps(t0+.15,58,1.35,k)}
+}catch(e){}}
+function clapSound(){crowdCheer(.8,'applause')}
+function clearCrowdTimers(){_crowdTimers.forEach(clearTimeout);_crowdTimers=[]}
+function scheduleCrowd(show,delayMs,kind,intensity){
+ const id=setTimeout(()=>{if(showAnim===show&&!show.omakase)
+  crowdCheer(intensity,kind)},delayMs);_crowdTimers.push(id)}
+// Crowd arc per act: anticipatory murmur -> gasp as it leaves the water
+// -> cheer at the peak / soak -> applause on the landing. Orca = louder.
+function scheduleShowCrowd(act,big){const show=showAnim,k=big?1.22:1;
+ const S2=(ms,kind,f)=>scheduleCrowd(show,ms,kind,k*f);
+ if(act==='signal'){S2(60,'murmur',.8);S2(950,'applause',.55)}
+ else if(act==='skyrocket'){S2(80,'murmur',.9);S2(760,'gasp',1.05);
+  S2(1400,'big',1.18);S2(2150,'applause',.9)}
+ else if(act==='tailburst'||act==='tailsplash'){S2(120,'murmur',.85);
+  S2(560,'gasp',1);S2(980,'big',1.22);S2(1850,'applause',.95)}
+ else if(act==='ball'){S2(100,'murmur',.8);S2(700,'gasp',.95);
+  S2(1280,'big',1.12);S2(2000,'applause',.9)}
+ else if(act==='ride'){S2(80,'cheer',.95);S2(1050,'applause',.95);
+  S2(1980,'finale',1.15)}
+ else{ // syncjump / spin / hurdle / highjump
+  S2(100,'murmur',.8);S2(620,'gasp',.95);
+  S2(1180,act==='highjump'?'big':'cheer',act==='highjump'?1.12:1);
+  S2(1920,'applause',.9)}}
 function syncShowBtns(){
  const hype=$('#hypeBtn'),joyEl=$('#joy');
+ if(!showAnim)clearCrowdTimers(); // no stray cheers after leaving the show
  const stadium=!!(showAnim&&!showAnim.omakase);
  if(hype)hype.hidden=!stadium;
  if(joyEl)joyEl.style.display=stadium?'none':''; // no stick in dolphin/orca shows
 }
 function hypeShow(){if(!showAnim||showAnim.omakase)return;
- try{audio()}catch(e){}
+ try{audio();if(AC&&AC.state==='suspended')AC.resume()}catch(e){}
+ const now=performance.now();
+ // pressing in rhythm builds the stand up: each quick press cheers louder
+ showAnim.hypeCombo=(now-(showAnim.hypeAt||0)<1600)?
+  Math.min(4,(showAnim.hypeCombo||0)+1):0;
+ showAnim.hypeAt=now;
  showAnim.hype=Math.min(1.1,(showAnim.hype||0)+.6);
- clapSound();cheer();sfx(1180,.22)}
+ const k=(showAnim.big?1.12:.95)+showAnim.hypeCombo*.16;
+ crowdCheer(k,showAnim.hypeCombo>=2?'big':'cheer')}
 function drawShow(W,H,t){
  const DUR=15,p=(t-showAnim.t)/DUR;
  if(p>1){showAnim=null;syncShowBtns();return}
@@ -1745,7 +1846,11 @@ function drawShow(W,H,t){
  const act=acts[ai],ap=((t-showAnim.t)-ai*actDur)/actDur;
  if(showAnim.actIdx!==ai){showAnim.actIdx=ai;
   if(omakase){if(act==='touch'||act==='photo')cheer()}
-  else if(act==='signal')whistle();else{whistle();setTimeout(()=>splashSound(big),act==='tailsplash'||act==='tailburst'?650:420);cheer()}}
+  else{whistle();scheduleShowCrowd(act,big);
+   const splashAt={skyrocket:1950,tailburst:1050,tailsplash:950,ball:1900,
+    syncjump:1850,spin:1850,hurdle:1850,highjump:1900}[act];
+   if(splashAt){const show=showAnim;
+    _crowdTimers.push(setTimeout(()=>{if(showAnim===show)splashSound(big)},splashAt))}}}
  const actName={signal:'トレーナーの合図',hurdle:'ハードルジャンプ',spin:'スピンジャンプ',
   syncjump:'複数頭のシンクロジャンプ',tailburst:'テールバースト！',
   ball:'ワイヤーボール・タッチ',ride:big?'トレーナーを乗せて回遊':'トレーナーを背に乗せて',
@@ -2340,11 +2445,14 @@ openModal(`<h2>ショー</h2>
 <button class="btn alt" ${oma?'':'disabled'} onclick="startFureai('${oma?oma.id:''}')">自分もふれあい散歩（一人称）${oma?'｜'+oma.name:''}</button>
 `)}
 function startShow(id,title,big){if(!id)return;closeModal();enterView('pacific');approach=.3;approachTarget=.3;
+ clearCrowdTimers();
  showAnim={sp:byId(id),t:performance.now()/1000,title,big,actIdx:-1,
   omakase:title.includes('おまかせ'),hype:0};syncShowBtns();
  const now=Date.now(),rewarded=now-(S.lastShow||0)>180000;
  if(rewarded){S.lastShow=now;S.coins+=big?1200:700;S.visitors+=big?300:180;S.happy=Math.min(100,S.happy+5)}
- save();cheer();toast(rewarded?title+'！ +'+(big?1200:700)+'コイン':title+'！')}
+ save();try{audio()}catch(e){}
+ if(showAnim.omakase)cheer();else crowdCheer(big?.95:.8,'murmur');
+ toast(rewarded?title+'！ +'+(big?1200:700)+'コイン':title+'！')}
 const DECOR_AREAS={'氷山':['arctic','antarctic'],'雪だるま':['arctic','antarctic'],
  'サンゴ':['coral','pacific'],'イソギンチャク':['coral','pacific'],'貝殻':['coral','pacific','river','fresh'],
  '流木':['river','fresh'],'滝':['river','fresh'],'橋':['river','fresh'],
