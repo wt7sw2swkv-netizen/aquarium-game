@@ -245,3 +245,24 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--brass2);outline
 .gachaAgain{position:sticky;top:0;z-index:2;display:flex;gap:8px;padding:6px 0 10px;
  background:linear-gradient(180deg,rgba(8,34,56,.97),rgba(8,34,56,.88))}
 .gachaAgain .btn{flex:1;margin:0}
+
+/* ===== Blocked buttons explain why instead of looking dead =====
+   Native disabled buttons never receive taps, so blocked actions use
+   aria-disabled + data-blocked-reason and stay tappable. The toast lives
+   outside #tankWrap (whose paint containment trapped it under the modal),
+   fixed above every sheet so the reason is always visible. */
+#toast{position:fixed;top:calc(12px + env(safe-area-inset-top));left:50%;
+ transform:translateX(-50%);z-index:80;width:max-content;max-width:min(92vw,560px);
+ pointer-events:none;font-size:15px;font-weight:700}
+#toast.reason{background:rgba(74,32,8,.96);border:2px solid #ffb020;color:#fff3d6;
+ box-shadow:0 16px 38px rgba(0,0,0,.65)}
+button[aria-disabled="true"]{cursor:not-allowed}
+.btn[aria-disabled="true"],.btn.alt[aria-disabled="true"],
+.btn.premiumShow[aria-disabled="true"],.btn.campaignBtn[aria-disabled="true"],
+#shopBuyBtn[aria-disabled="true"]{
+ background:linear-gradient(180deg,#33566e,#244254);color:#a9c2d2;
+ border-color:rgba(255,255,255,.16);box-shadow:none}
+button.blockedShake{animation:blockedShake .32s ease-in-out}
+@keyframes blockedShake{0%,100%{transform:translateX(0)}25%{transform:translateX(-5px)}
+ 55%{transform:translateX(5px)}80%{transform:translateX(-3px)}}
+@media (prefers-reduced-motion:reduce){button.blockedShake{animation:none}}
