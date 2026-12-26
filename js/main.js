@@ -11,6 +11,17 @@ if(typeof palette==='undefined')window.palette=()=>({top:'#2a6a9e',mid:'#5a96bd'
 ['drawBackdropDetails','drawVisitorsReal','drawFoodReal','drawDecorReal'].forEach(k=>{if(typeof window[k]!=='function')window[k]=()=>{}});
 const _spMap=new Map(SPECIES.map(s=>[s.id,s])),_arMap=new Map(AREAS.map(a=>[a.id,a]));
 const byId=id=>_spMap.get(id), areaById=id=>_arMap.get(id);
+// ===== Gift-shop catalogue (displayed in the walk-in shop at route end) =====
+// manpukuPlush keeps its original save key; the rest are new in v36.
+const SHOP_PRODUCTS=[
+ {key:'manpukuPlush',name:'満腹シャチぬいぐるみ',price:1800,happy:2,img:'assets/sprites/manpuku-orca.webp?v=28',note:'丸いお腹・ハート模様'},
+ {key:'penguinPlush',name:'ペンギンぬいぐるみ',price:1200,happy:2,img:'assets/sprites/antarctic-1-land.webp?v=33',note:'アデリーペンギン'},
+ {key:'whaleSharkPlush',name:'ジンベエザメぬいぐるみ',price:2600,happy:3,img:'assets/sprites/pacific-0.webp?v=33',note:'大きな水玉模様'},
+ {key:'jellyLamp',name:'クラゲランプ',price:1500,happy:2,img:'assets/sprites/coral-20.webp?v=33',note:'ゆらゆら光る'},
+ {key:'toteBag',name:'水族館トートバッグ',price:900,happy:1,img:'assets/sprites/pacific-2.webp?v=33',note:'イルカ柄'},
+ {key:'postcardSet',name:'ポストカードセット',price:400,happy:1,img:'assets/sprites/coral-0.webp?v=33',note:'生き物6枚入り'}];
+let shopSel='manpukuPlush';
+const shopProduct=key=>SHOP_PRODUCTS.find(p=>p.key===key)||SHOP_PRODUCTS[0];
 let S; try{S=JSON.parse(localStorage.getItem('aquarium-save-v1'))}catch(e){}
 if(!S||S.v!==1){S={v:1,name:'マイ水族館',coins:8000,area:'coral',owned:{},levels:{},discovered:[],decor:[],admission:800,staff:1,full:{},water:100,happy:70,visitors:0,last:Date.now(),night:false,volume:.8,muted:false,tutorial:0,pity:0,claimed:[],shop:{manpukuPlush:0},manpukuShow:false};
 ['coral-0','coral-6','pacific-10','antarctic-1','fresh-0'].forEach(id=>{S.owned[id]=1;S.discovered.push(id)});}
@@ -22,7 +33,8 @@ let _capTrimmed=0,_capRefund=0;
 // Normalize older saves so a missing field cannot break a menu screen.
 S=Object.assign({name:'マイ水族館',coins:8000,area:'coral',admission:800,staff:1,water:100,happy:70,visitors:0,night:false,volume:.8,muted:false,tutorial:0,pity:0,calm:false,lastShow:0,lastBreed:0,shop:{manpukuPlush:0},manpukuShow:false},S);
 ['owned','levels','full','shop'].forEach(k=>{if(!S[k]||typeof S[k]!=='object')S[k]={}});
-S.shop.manpukuPlush=Math.max(0,Math.min(9999,Math.round(+S.shop.manpukuPlush||0)));S.manpukuShow=!!S.manpukuShow;
+SHOP_PRODUCTS.forEach(p=>{S.shop[p.key]=Math.max(0,Math.min(9999,Math.round(+S.shop[p.key]||0)))});
+S.manpukuShow=!!S.manpukuShow;
 ['discovered','decor','claimed'].forEach(k=>{if(!Array.isArray(S[k]))S[k]=[]});
 // Sanitize: a corrupted/edited save must never NaN the economy or break a screen.
 const _num=(v,d,a,b)=>{v=+v;return isFinite(v)?Math.max(a,Math.min(b,v)):d};
@@ -367,11 +379,19 @@ list.forEach((sp,i)=>{const n=Math.min(S.owned[sp.id]||0,MAX_PER_SPECIES);
   const depthBase=sp.size>=500?.16+Math.random()*.22
    :sp.size>250?.28+Math.random()*.24
    :sp.size>70?.40+Math.random()*.40:.45+Math.random()*.55;
+  const _dir=schooling?schoolDir:(Math.random()<.5?-1:1);
+  const _depth=schooling?schoolDepth+(k%3)*.04:depthBase;
   entities.push({sp,x:schooling?schoolX+(k-(n-1)/2)*.035:Math.random(),
    y:homeY+(schooling?(k%2?.018:-.018):0),homeY,
-   depth:schooling?schoolDepth+(k%3)*.04:depthBase,
-   dir:schooling?schoolDir:(Math.random()<.5?-1:1),ph:Math.random()*9,
-   mode:sp.land?'land':'water',landF:sp.land?1:0,timer:4+Math.random()*8})}});
+   depth:_depth,depthHome:_depth,
+   dir:_dir,ph:Math.random()*9,
+   mode:sp.land?'land':'water',landF:sp.land?1:0,timer:4+Math.random()*8,
+   // natural-swim state: smoothed velocity, eased turns, burst-and-glide
+   // cycle, slow vertical/depth wander, tail-beat phase tied to speed
+   vx:0,vy:0,turn:0,turnTo:_dir,turnF:1,pitch:0,
+   cruise:.85+Math.random()*.3,glidePh:Math.random()*9,
+   wanderT:2+Math.random()*6,targetY:homeY,wagPh:Math.random()*9,
+   retract:0,retractTo:0})}});
 entities.sort((x,y)=>x.depth-y.depth); // depth is static: sort once, not per frame
 bubbles=Array.from({length:cur==='deep'?12:30},()=>({x:Math.random(),y:Math.random(),r:.8+Math.random()*2.6,s:.015+Math.random()*.04}));}
 spawn();if(window.preloadArea)preloadArea(cur);
@@ -396,7 +416,7 @@ function drawGlow(x,y,r,alpha){ // cached radial glow: no gradient alloc per lig
   g.fillStyle=gr;g.fillRect(0,0,128,128)}
  const pa=ctx.globalAlpha;ctx.globalAlpha=alpha;ctx.drawImage(_glowCv,x-r,y-r,r*2,r*2);ctx.globalAlpha=pa}
 function fishShape(e,w,h,t){if(window.drawPhotoSprite&&drawPhotoSprite(e,w,h,t))return;const sp=e.sp,p=palette(sp),depth=e.depth||.75;
-ctx.save();ctx.scale(e.dir,1);const wf=wagFreq(sp,e.mode),wag=Math.sin(t*wf+e.ph),wag2=Math.sin(t*wf+e.ph-1.1);
+ctx.save();ctx.scale(e.dir,1);const wf=wagFreq(sp,e.mode),wp=e.wagPh!=null?e.wagPh:t*wf+e.ph,wag=Math.sin(wp),wag2=Math.sin(wp-1.1);
 const grad=bodyGrad(p,h,depth);
 function bodyPath(hh,pointed=0){ctx.beginPath();
  ctx.moveTo(w*.58,0);
@@ -880,6 +900,20 @@ function drawCorridor(W,H,t){
   poly([[side*wallX,ya,za],[side*wallX,yb,za],[side*wallX,yb,zb],[side*wallX,ya,zb]],fill)}
  function floorSlab(za,zb,y,fill){
   poly([[-wallX,y,za],[wallX,y,za],[wallX,y,zb],[-wallX,y,zb]],fill)}
+ function routeGuide(za,zb,y){ // brass route line + chevrons on the floor
+  // A quiet wayfinding ribbon down the middle of the hall: follow the
+  // chevrons and you pass every tank, climb to 2F, and end at the shop.
+  const gz0=Math.max(za,camZ-11),gz1=Math.min(zb,camZ+11);
+  if(gz1<=gz0)return;
+  poly([[-.055,y+.017,gz0],[.055,y+.017,gz0],[.055,y+.017,gz1],[-.055,y+.017,gz1]],
+   'rgba(201,163,92,.30)');
+  line3([-.075,y+.018,gz0],[-.075,y+.018,gz1],'rgba(232,207,150,.45)',1.2);
+  line3([.075,y+.018,gz0],[.075,y+.018,gz1],'rgba(232,207,150,.45)',1.2);
+  for(let z=Math.ceil(gz0/1.4)*1.4;z<gz1;z+=1.4){
+   // chevron arrowhead lying in the floor plane, pointing forward (+z)
+   poly([[-.20,y+.019,z-.16],[0,y+.019,z+.14],[.20,y+.019,z-.16],
+         [.20,y+.019,z-.30],[0,y+.019,z-.02],[-.20,y+.019,z-.30]],
+    'rgba(140,225,250,.55)','rgba(220,248,255,.35)',1)}}
  function tactile(za,zb,y){ // yellow tactile paving dots before/after stairs
   for(let z=za;z<zb;z+=.16)for(let x=-1.2;x<=1.21;x+=.24){
    const c=proj([x,y+.012,z]);if(!c||c[2]<20)continue;
@@ -992,9 +1026,9 @@ function drawCorridor(W,H,t){
      ctx.ellipse(c[0],c[1],Math.max(1.4,.038*c[2]),Math.max(2,.065*c[2]),0,0,7);ctx.fill()}}
   });
   floorSlab(z0,sz0,0,'#173d5c');           // approach floor (1F)
-  floorTexture(z0,sz0,0);
+  floorTexture(z0,sz0,0);routeGuide(z0,sz0-.55,0);
   floorSlab(sz1,z1,3.2,'#173d5c');         // top landing floor (2F)
-  floorTexture(sz1,z1,3.2);
+  floorTexture(sz1,z1,3.2);routeGuide(sz1+.55,z1,3.2);
   tactile(sz0-.52,sz0-.08,.0);tactile(sz1+.06,sz1+.5,3.2);
   // recessed downlights in the sloped soffit + pools on the treads
   for(let z=sz0+.4;z<sz1;z+=1.05){const y=stairProfileY(z);
@@ -1032,6 +1066,8 @@ function drawCorridor(W,H,t){
          [side*.35,fy+.014,zc+1.15],[side*2.45,fy+.014,zc+1.7]],
     'rgba(110,205,250,.13)')});
   floorTexture(z0,z1,fy);
+  // route ribbon stops at the shop threshold; inside, wood floor takes over
+  routeGuide(z0,zone.id==='D'?SHOP_ARCH_Z-.15:z1,fy);
   [-1,1].forEach(side=>{
    const wg=ctx.createLinearGradient(side<0?0:W,0,vx,0);
    wg.addColorStop(0,'#071a2c');wg.addColorStop(1,'#184263');
@@ -1187,9 +1223,10 @@ function drawCorridor(W,H,t){
  if(zone.stairs){endWall(z0,0,0,1.75,3.1);endWall(z1,3.2,0,1.75,3.1)}
  else{endWall(z1,fy,openSide*1.05,1.55,3.35);
       endWall(z0,fy,zone.id==='A'?0:-openSide*1.05,1.55,3.35)}
- // one small hanging sign: arrow + floor only, readable at a glance
- const signZ=zone.id==='D'?SHOP_ARCH_Z-.55:z1-1.15, signBaseY=zone.stairs?3.2:fy, signC=proj([openSide*1.05,signBaseY+3.78,signZ]);
- if(signC&&signC[2]>28){const sw=Math.min(W*.52,1.7*signC[2]),sh=Math.max(26,.44*signC[2]);
+ // hanging wayfinding sign: where you are (small) + where the route
+ // goes next (large, with arrow). Two lines, no paragraphs.
+ const signZ=zone.id==='D'?SHOP_ARCH_Z-.55:z1-1.15, signBaseY=zone.stairs?3.2:fy, signC=proj([openSide*1.05,signBaseY+3.72,signZ]);
+ if(signC&&signC[2]>28){const sw=Math.min(W*.66,2.15*signC[2]),sh=Math.max(40,.62*signC[2]);
   ctx.save();ctx.textAlign='center';
   // suspension rods, ceiling mounts and the sign's own drop shadow
   ctx.strokeStyle='rgba(190,215,232,.82)';ctx.lineWidth=2;
@@ -1214,9 +1251,14 @@ function drawCorridor(W,H,t){
   ctx.moveTo(signC[0]-sw*.42,signC[1]+sh/2);ctx.lineTo(signC[0]-sw*.08,signC[1]-sh/2);
   ctx.lineTo(signC[0]+sw*.16,signC[1]-sh/2);ctx.lineTo(signC[0]-sw*.18,signC[1]+sh/2);
   ctx.closePath();ctx.fill();ctx.restore();
-  ctx.fillStyle='#fdf6e3';ctx.font='600 '+Math.max(13,Math.min(21,sh*.52))+'px "Hiragino Mincho ProN","Yu Mincho",serif';
-  const signTxt=zone.id==='A'?'→':zone.id==='B'?'2F ↑':zone.stairs?'2F':zone.id==='C'?'南極 →':'売店 →';
-  ctx.fillText(signTxt,signC[0],signC[1]+sh*.19);
+  const signHere={A:'1F 日本の川・淡水',B:'1F サンゴ礁・太平洋',S:'階段',
+   C:'2F 深海・北極',D:'2F 南極'}[zone.id]||'';
+  const signNext={A:'サンゴ礁・太平洋 →',B:'階段で2Fへ ↑',S:'深海・北極 2F',
+   C:'南極ホール →',D:'売店・出口 →'}[zone.id]||'';
+  ctx.fillStyle='#c9a35c';ctx.font='600 '+Math.max(9,Math.min(13,sh*.24))+'px sans-serif';
+  ctx.fillText(signHere,signC[0],signC[1]-sh*.13);
+  ctx.fillStyle='#fdf6e3';ctx.font='600 '+Math.max(13,Math.min(22,sh*.38))+'px "Hiragino Mincho ProN","Yu Mincho",serif';
+  ctx.fillText(signNext,signC[0],signC[1]+sh*.30);
   ctx.restore()}
  // entrance lobby: arch, counter, queue rope, turnstile, directory, clock
  if(zone.id==='A'){
@@ -1303,14 +1345,18 @@ function drawCorridor(W,H,t){
         [-2.74,fy+2.24,-1.48],[-2.74,fy+.66,-2.18]],
    'rgba(235,250,255,.075)');
   const dc=proj([-2.72,fy+1.95,-2.0]);
-  if(dc&&dc[2]>34){ctx.save();ctx.textAlign='center';ctx.fillStyle='#fdf6e3';
-   ctx.font='700 '+Math.max(15,Math.min(24,.34*dc[2]))+'px sans-serif';
-   ctx.fillText('1F　2F',dc[0],dc[1]);
-   ['#7fd4a8','#4ab8e8','#f2b83a','#b48ce8','#e87a9a'].forEach((c2,k)=>{
+  if(dc&&dc[2]>34){ctx.save();ctx.textAlign='center';
+   // floor directory: follow the brass floor line, tanks in order
+   ctx.fillStyle='#c9a35c';ctx.font='700 '+Math.max(10,Math.min(15,.22*dc[2]))+'px sans-serif';
+   ctx.fillText('館内案内',dc[0],dc[1]-.30*dc[2]);
+   ctx.fillStyle='#fdf6e3';ctx.font='600 '+Math.max(9,Math.min(14,.20*dc[2]))+'px sans-serif';
+   ctx.fillText('1F 日本の川・淡水',dc[0],dc[1]-.02*dc[2]);
+   ctx.fillText('1F サンゴ礁・太平洋',dc[0],dc[1]+.26*dc[2]);
+   ctx.fillText('2F 深海・北極',dc[0],dc[1]+.54*dc[2]);
+   ctx.fillText('2F 南極・売店 →',dc[0],dc[1]+.82*dc[2]);
+   ['#7fd4a8','#4ab8e8','#f2b83a','#b48ce8'].forEach((c2,k)=>{
     ctx.fillStyle=c2;ctx.beginPath();
-    ctx.arc(dc[0]+(k-2)*.22*dc[2],dc[1]+.34*dc[2],Math.max(2.4,.055*dc[2]),0,7);ctx.fill();
-    ctx.fillStyle='rgba(255,255,255,.72)';ctx.beginPath();
-    ctx.arc(dc[0]+(k-2)*.22*dc[2]-1.5,dc[1]+.34*dc[2]-1.5,Math.max(1,.018*dc[2]),0,7);ctx.fill()});
+    ctx.arc(dc[0]-.78*dc[2],dc[1]+(-.08+k*.28)*dc[2],Math.max(2.2,.05*dc[2]),0,7);ctx.fill()});
    ctx.restore()}
   // wall clock
   const ck=proj([2.9,fy+3.05,-.4]);
@@ -1659,8 +1705,10 @@ function drawCorridor(W,H,t){
     // transition, so the body is not standing on the shore plane while
     // its height is still down in the water (or vice versa).
     if(sp.land)fBase=lerp(.68+h2*.18,.34+h2*.16,smooth01(landF));
+    // slow depth wander (two incommensurate drifts, never a metronome)
     let f=clamp(fBase+(sp.land||bottomTypes.includes(sp.type)?0
-     :Math.sin(t*.11+phase)*.035)+(k%3-1)*.028,fMin,fMax);
+     :Math.sin(t*.11+phase)*.030+Math.sin(t*.043+phase*2.7)*.022)
+     +(k%3-1)*.028,fMin,fMax);
     // Vertical layer by habitat. v is measured down the glass, so a
     // larger v is lower. Fish used to be spread over the WHOLE column
     // including right under the surface, which read as "everything is
@@ -1725,9 +1773,26 @@ function drawCorridor(W,H,t){
     const pace=creatureSpeedFrac(sp,mode,winCm);
     const omega=clamp(pace/Math.max(amp,.02),.07,.7)*(calmMotion()?.65:1);
     const theta=t*omega+phase;
-    const u=clamp(u0+Math.sin(theta)*amp,.02,.98);
-    const vel=Math.cos(theta),dir=vel>=0?1:-1;
-    const turnScale=landMode?1:.34+.66*Math.abs(vel);
+    // Burst-and-glide: warp the phase so speed surges and eases within
+    // each pass instead of a perfect sine cruise. Small fish dart more,
+    // giants barely; bottom dwellers and jellyfish keep their own rhythm.
+    const warpAmp=(landMode||bottomTypes.includes(sp.type)||sp.type==='jelly')?0
+     :sp.size<25?.22:sp.size>250?.08:.15;
+    const thetaW=theta+warpAmp*Math.sin(2*theta+phase);
+    const u=clamp(u0+Math.sin(thetaW)*amp,.02,.98);
+    const velRaw=Math.cos(thetaW)*(1+2*warpAmp*Math.cos(2*theta+phase));
+    const vel=clamp(velRaw/1.44,-1,1),dir=velRaw>=0?1:-1;
+    const turnScale=landMode?1:.30+.70*Math.abs(vel);
+    if(!sp.land&&!bottomTypes.includes(sp.type)){
+     // glide arc: rises a touch at speed, settles as it turns; and the
+     // turn itself swings a little toward the glass, like a real fish
+     // coming around instead of flipping on a rail.
+     const arc=(.45-Math.abs(vel))*.011;
+     const loV=surfF+halfHV+.015,hiV=1-halfHV-.015;
+     if(hiV>loV)v=clamp(v+arc,loV,hiV);
+     f=clamp(f+(1-Math.abs(vel))*.030,fMin,fMax)}
+    // tail-beat phase speeds up with the surge, eases in the glide
+    const wagPhC=phase*3+t*wagFreq(sp,mode)+1.1*Math.sin(theta);
     items.push({f,draw:()=>{
      const P=planePt(u,v,f),c=cam(P);if(c[2]<.30)return;
      const s=projC(c),pxPerCm=s[2]/100;
@@ -1752,7 +1817,7 @@ function drawCorridor(W,H,t){
       ctx.beginPath();
       ctx.ellipse(fl[0],fl[1],Math.max(2,bodyW*.44),
        Math.max(1.2,len*.038),0,0,7);ctx.fill()}
-     const e={sp,dir:1,ph:phase,mode,depth:f,flat:true};
+     const e={sp,dir:1,ph:phase,mode,depth:f,flat:true,wagPh:wagPhC};
      ctx.save();ctx.translate(s[0],s[1]);
      ctx.rotate(flip*tilt);ctx.scale(flip,1);
      fishShape(e,bodyW,bodyH,t);ctx.restore()}});
@@ -1945,9 +2010,12 @@ function drawCorridor(W,H,t){
    faces.map(f=>{const c=f.pts.reduce((a,q)=>[a[0]+q[0]/4,a[1]+q[1]/4,a[2]+q[2]/4],[0,0,0]);
      return{...f,d:Math.hypot(c[0]-camX,c[1]-eyeY,c[2]-camZ)}})
     .sort((a,b)=>b.d-a.d).forEach(f=>poly(f.pts,f.c,'rgba(70,45,20,.28)',1))};
-  const plush=(x,y,z,hgt)=>{
+  const shopImgs={};
+  const shopImg=src=>{if(!shopImgs[src]){const i=new Image();
+    i.decoding='async';i.src=src;shopImgs[src]=i}return shopImgs[src]};
+  const productSprite=(src,x,y,z,hgt,price)=>{
    const base=proj([x,y,z]);if(!base)return;
-   const img=manpukuImg(),ph=hgt*base[2];
+   const img=shopImg(src),ph=hgt*base[2];
    ctx.save();ctx.fillStyle='rgba(35,20,8,.38)';ctx.beginPath();
    ctx.ellipse(base[0],base[1],ph*.34,ph*.055,0,0,7);ctx.fill();
    if(img&&img.complete&&img.naturalWidth){
@@ -1959,8 +2027,18 @@ function drawCorridor(W,H,t){
     rr(base[0]+pw*.20,base[1]-th*.72,tw,th,3);ctx.fill();ctx.stroke();
     if(tw>30){ctx.fillStyle='#6b4a18';ctx.textAlign='center';
      ctx.font='700 '+Math.max(8,th*.58)+'px sans-serif';
-     ctx.fillText('1,800',base[0]+pw*.20+tw/2,base[1]-th*.72+th*.72)}}
+     ctx.fillText(price,base[0]+pw*.20+tw/2,base[1]-th*.72+th*.72)}}
    ctx.restore()};
+  const plush=(x,y,z,hgt)=>productSprite(
+   'assets/sprites/manpuku-orca.webp?v=28',x,y,z,hgt,'1,800');
+  const shelfLabel=(x,y,z,text)=>{
+   const c=proj([x,y,z]);if(!c||c[2]<48)return;
+   ctx.save();ctx.textAlign='center';
+   const lw=Math.min(170,Math.max(54,text.length*.34*c[2])),lh=Math.max(15,.20*c[2]);
+   ctx.fillStyle='rgba(255,246,223,.96)';rr(c[0]-lw/2,c[1]-lh/2,lw,lh,4);ctx.fill();
+   ctx.strokeStyle='rgba(150,110,55,.85)';ctx.lineWidth=1;ctx.stroke();
+   ctx.fillStyle='#6b4a18';ctx.font='700 '+Math.max(8,Math.min(13,lh*.62))+'px sans-serif';
+   ctx.fillText(text,c[0],c[1]+lh*.23);ctx.restore()};
   const giftBox=(x,y,z,w,h,d,c1,c2)=>box(x-w/2,x+w/2,y,y+h,z-d/2,z+d/2,c1,c2,c1);
   const paperBag=(x,y,z,w,h,d)=>{
    box(x-w/2,x+w/2,y,y+h,z-d/2,z+d/2,'#e8dcc2','#cbb98f','#f4ead2');
@@ -1985,11 +2063,15 @@ function drawCorridor(W,H,t){
    '#7a5632','#654626','#8a653c'));
   plush(-1.45,fy+1.955,bz-.34,.46);
   plush(1.42,fy+1.295,bz-.34,.46);
-  giftBox(-.55,fy+1.955,bz-.34,.42,.34,.30,'#315a7a','#274a66');
+  productSprite('assets/sprites/antarctic-1-land.webp?v=33',
+   -.55,fy+1.955,bz-.34,.42,'1,200');
+  shelfLabel(-.55,fy+1.90,bz-.55,'ペンギン 1,200');
   giftBox(.08,fy+1.955,bz-.34,.36,.28,.28,'#b84a5e','#9c3c4e');
   paperBag(.72,fy+1.955,bz-.34,.30,.42,.20);
   giftBox(-1.72,fy+1.295,bz-.34,.38,.30,.28,'#2e7d6b','#256857');
-  giftBox(-.92,fy+1.295,bz-.34,.44,.36,.30,'#d9a441','#bd8a32');
+  productSprite('assets/sprites/pacific-0.webp?v=33',
+   -.92,fy+1.295,bz-.34,.34,'2,600');
+  shelfLabel(-.92,fy+1.24,bz-.55,'ジンベエザメ 2,600');
   giftBox(-.18,fy+1.295,bz-.34,.34,.26,.26,'#7a5a9e','#654a86');
   paperBag(.58,fy+1.295,bz-.34,.28,.40,.19);
   [-1.75,-1.05,-.35,.35,1.05,1.75].forEach((x,k)=>
@@ -2017,6 +2099,8 @@ function drawCorridor(W,H,t){
    const z=37.12+c*.30,y=fy+.88+r*.30;
    poly([[2.325,y,z],[2.325,y,z+.22],[2.325,y+.22,z+.22],[2.325,y+.22,z]],
     ['#bfe3f2','#f6d9a8','#f2c4ce','#cde8d8'][(r+c)%4],'rgba(120,90,50,.45)',1)}
+  shelfLabel(2.30,fy+2.16,37.55,'ポストカード 400');
+  shelfLabel(2.30,fy+1.16,38.45,'トートバッグ 900');
   [38.28,38.62].forEach((z,k)=>{
    poly([[2.48,fy+1.28,z],[2.48,fy+1.28,z+.26],[2.48,fy+1.78,z+.26],[2.48,fy+1.78,z]],
     k?'#e8e2d2':'#315a7a','rgba(90,70,40,.5)',1.2);
@@ -2035,7 +2119,7 @@ function drawCorridor(W,H,t){
   const reg=proj([2.08,fy+1.38,39.02]);
   if(reg&&reg[2]>42){ctx.save();ctx.textAlign='center';ctx.fillStyle='#0d2a3c';
    ctx.font='800 '+Math.max(9,.16*reg[2])+'px sans-serif';
-   ctx.fillText('1,800',reg[0],reg[1]);ctx.restore()}
+   ctx.fillText(shopProduct(shopSel).price.toLocaleString(),reg[0],reg[1]);ctx.restore()}
   paperBag(1.78,fy+1.07,38.72,.30,.42,.22);
   giftBox(2.34,fy+1.07,38.70,.34,.26,.30,'#b84a5e','#9c3c4e');
   // central display island with the hero plushie
@@ -2046,15 +2130,22 @@ function drawCorridor(W,H,t){
   [.30,.56].forEach(hy=>line3([-.88,fy+hy,SHOP_ISLAND.z0-.012],
    [.88,fy+hy,SHOP_ISLAND.z0-.012],'rgba(232,207,150,.38)',1.5));
   plush(0,fy+.89,38.05,.54);
-  giftBox(-.68,fy+.89,38.02,.34,.28,.30,'#315a7a','#274a66');
+  const jc=proj([-.68,fy+1.22,38.02]);
+  if(jc)drawGlow(jc[0],jc[1],.55*jc[2],1.15);
+  productSprite('assets/sprites/coral-20.webp?v=33',
+   -.68,fy+.89,38.02,.40,'1,500');
+  shelfLabel(-.68,fy+.84,37.72,'クラゲランプ 1,500');
   paperBag(.70,fy+.89,38.04,.28,.40,.20);
   const plaque=proj([0,fy+.60,SHOP_ISLAND.z0-.03]);
   if(plaque&&plaque[2]>30){ctx.save();ctx.textAlign='center';
    const pw2=Math.min(210,.92*plaque[2]),ph2=Math.max(24,.24*plaque[2]);
    ctx.fillStyle='rgba(20,36,52,.96)';rr(plaque[0]-pw2/2,plaque[1]-ph2/2,pw2,ph2,8);ctx.fill();
    ctx.strokeStyle='rgba(232,207,150,.85)';ctx.lineWidth=1.4;ctx.stroke();
-   ctx.fillStyle='#fdf6e3';ctx.font='700 '+Math.max(11,.145*plaque[2])+'px sans-serif';
-   ctx.fillText('満腹シャチ 1,800',plaque[0],plaque[1]+.05*plaque[2]);ctx.restore()}
+   const selP=shopProduct(shopSel);
+   const plaqueTxt=selP.name.replace('ぬいぐるみ','')+' '+selP.price.toLocaleString();
+   ctx.fillStyle='#fdf6e3';
+   ctx.font='700 '+Math.max(10,Math.min(.145*plaque[2],pw2/(plaqueTxt.length*.60)))+'px sans-serif';
+   ctx.fillText(plaqueTxt,plaque[0],plaque[1]+.05*plaque[2]);ctx.restore()}
   const buyAge=t-shopBuyAt;
   if(buyAge>=0&&buyAge<1.6){const hc=proj([0,fy+1.28,38.05]);
    if(hc)for(let i=0;i<12;i++){const a=i/12*Math.PI*2,
@@ -2408,8 +2499,8 @@ function drawCorridor(W,H,t){
   const f=clamp((rp-mapRoute[i])/Math.max(.01,mapRoute[i+1]-mapRoute[i]),0,1);
   return[lerp(mapPts[i][0],mapPts[i+1][0],f),lerp(mapPts[i][1],mapPts[i+1][1],f)]};
  ctx.save();ctx.textAlign='center';
- const mx0=W-118,my0=104,ms=15;
- ctx.fillStyle='rgba(5,22,36,.55)';rr(mx0-30,my0-16,108,68,12);ctx.fill();
+ const mx0=W-118,my0=108,ms=15;
+ ctx.fillStyle='rgba(5,22,36,.55)';rr(mx0-34,my0-22,116,80,12);ctx.fill();
  ctx.strokeStyle='rgba(201,163,92,.5)';ctx.lineWidth=1.2;ctx.stroke();
  ctx.strokeStyle='rgba(190,228,250,.75)';ctx.lineWidth=3;ctx.lineJoin='round';ctx.lineCap='round';
  ctx.beginPath();mapPts.forEach((p,i)=>{const x=mx0+p[0]*ms,y=my0+p[1]*ms;
@@ -2421,12 +2512,19 @@ function drawCorridor(W,H,t){
  ctx.fillStyle='#c9a35c';ctx.fillRect(mx0+shopPt[0]*ms-4,my0+shopPt[1]*ms-4,8,8);
  ctx.strokeStyle='#fff2cf';ctx.lineWidth=1;ctx.strokeRect(mx0+shopPt[0]*ms-4,my0+shopPt[1]*ms-4,8,8);
  const me=mapXY(pos);
+ // heading tick: which way you are facing along the route
+ const me2=mapXY(clamp(pos+Math.cos(yaw)*.35,ROUTE_MIN,ROUTE_MAX));
+ ctx.strokeStyle='#ff5a6a';ctx.lineWidth=2.4;ctx.lineCap='round';
+ ctx.beginPath();ctx.moveTo(mx0+me[0]*ms,my0+me[1]*ms);
+ ctx.lineTo(mx0+me2[0]*ms,my0+me2[1]*ms);ctx.stroke();
  ctx.fillStyle='#ff5a6a';ctx.beginPath();ctx.arc(mx0+me[0]*ms,my0+me[1]*ms,5.5,0,7);ctx.fill();
  ctx.strokeStyle='#fff';ctx.lineWidth=1.6;ctx.stroke();
- ctx.fillStyle='rgba(253,246,227,.92)';ctx.font='10px sans-serif';
- 
- 
- 
+ ctx.fillStyle='rgba(253,246,227,.92)';ctx.font='700 9px sans-serif';
+ ctx.fillText('1F',mx0-24,my0+3);ctx.fillText('2F',mx0-24,my0+2*ms+3);
+ ctx.fillStyle='#e8cf96';ctx.fillText('売店',mx0+4.45*ms,my0+3*ms-9);
+ ctx.fillStyle='rgba(253,246,227,.75)';ctx.font='9px sans-serif';
+ ctx.fillText('入口',mx0-1.15*ms,my0-9);
+ ctx.fillText('階段',mx0+2.55*ms,my0+1.55*ms-8);
  ctx.restore();
  const vg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*(.36-speedNorm*.07),W/2,H/2,Math.max(W,H)*.78);
  vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,10,24,'+(.36+speedNorm*.14)+')');
@@ -2622,38 +2720,114 @@ ctx.strokeStyle='rgba(255,255,255,.65)';bubbles.forEach((b,bi)=>{if((window.__pe
 foods=foods.filter(f=>t-f.t<4);foods.forEach((f,i)=>{const sc=(4.5*depthPxPerCm(.8)/22)/tScale;
  ctx.save();ctx.translate(f.x*W-yaw*W*.12+Math.sin(t*2+i)*4,waterY+((t-f.t)*.08+f.y)*(H-waterY));
  ctx.scale(sc,sc*yComp);drawFoodReal(0,0,i,t);ctx.restore()});
-// entities sorted by depth
-const _calm=calmMotion();entities.forEach(e=>{const sp=e.sp;e.timer-=dt;
+// entities sorted by depth (re-sorted occasionally: depth now drifts)
+const _calm=calmMotion();
+if(!draw._sortT||t-draw._sortT>2){draw._sortT=t;entities.sort((a,b)=>a.depth-b.depth)}
+entities.forEach(e=>{const sp=e.sp;e.timer-=dt;
 const depthForScale=sp.land&&e.mode==='land'?.82:e.depth;
 const len=realLengthPx(sp.size,depthPxPerCm(depthForScale)); // screen px, linear
 const [wRatio,hRatio]=creatureDims(sp,e.mode);
 let w=len*wRatio/tScale,h=len*hRatio/tScale;
-const speed=creatureSpeedFrac(sp,e.mode,dim.w)*(.55+e.depth*.45)*(_calm?.65:1);
+const speed=creatureSpeedFrac(sp,e.mode,dim.w)*(.55+e.depth*.45)*(_calm?.65:1)
+ *(e.cruise||1);
 // Fresh food draws nearby fish in (gentle steering, no teleporting).
 const foodPull=foods.length&&!sp.land&&sp.size<160?foods[0].x:null;
+const halfXF=Math.min(.46,sp.size*wRatio/(2*dim.w));
+const xLo=halfXF+.015,xHi=Math.max(xLo,1-halfXF-.015);
+// --- natural swim helpers -------------------------------------------
+// A turn is a manoeuvre, not a flip: decelerate, foreshorten as the
+// body comes around (dir flips mid-turn), then accelerate away.
+// Bigger animals take longer and turn wider.
+const startTurn=to=>{if(e.turn>0||to===e.dir)return;
+ e.turn=.0001;e.turnTo=to;
+ e.turnDur=clamp(.38+sp.size/420,.38,1.5)*(_calm?1.25:1)};
+const stepTurn=()=>{ // returns speed multiplier while turning
+ if(!(e.turn>0)){e.turnF+=(1-e.turnF)*Math.min(1,dt*6);return 1}
+ e.turn+=dt/(e.turnDur||.6);
+ if(e.turn>=.5&&e.dir!==e.turnTo)e.dir=e.turnTo;
+ e.turnF=.16+.84*Math.abs(Math.cos(Math.PI*Math.min(1,e.turn)));
+ if(e.turn>=1){e.turn=0;e.turnF=1;return 1}
+ return .18+.82*Math.abs(Math.cos(Math.PI*e.turn))};
+// Burst-and-glide: tail thrust comes in pulses; between them the fish
+// coasts. Small fish dart, sharks/whales cruise almost steadily,
+// jellyfish pulse, bottom dwellers creep then pause.
+const glideMul=()=>{
+ const ty=sp.type;
+ if(ty==='jelly')return .35+.95*Math.pow(Math.max(0,Math.sin(t*1.25+e.ph)),1.5);
+ if(['crab','shrimp','lobster','octopus','star','urchin','isopod',
+     'cucumber','sponge','tunicate'].includes(ty))
+  return Math.pow(.5+.5*Math.sin(t*.32+e.glidePh),2)*1.5;
+ if(ty==='shark'||ty==='whale'||ty==='orca'||ty==='dolphin')
+  return .88+.20*Math.sin(t*.55+e.glidePh);
+ if(ty==='ray'||ty==='turtle')return .55+.70*Math.pow(.5+.5*Math.sin(t*.8+e.glidePh),1.4);
+ const f=sp.size<25?1.15:sp.size>150?.5:.8;
+ return .42+.95*Math.pow(.5+.5*Math.sin(t*f+e.glidePh),1.6)};
 if(sp.land){if(e.timer<0){e.mode=e.mode==='land'?'water':'land';e.timer=6+Math.random()*8}
  // landF eases 0..1 so animals climb in/out instead of popping between poses
  e.landF+=(((e.mode==='land')?1:0)-e.landF)*Math.min(1,dt*1.6);
- const halfXF=Math.min(.46,sp.size*wRatio/(2*dim.w));
- e.x+=e.dir*speed*(e.mode==='land'?.5:1)*dt;
- if(e.x<halfXF+.015){e.x=halfXF+.015;e.dir=1}
- if(e.x>1-halfXF-.015){e.x=1-halfXF-.015;e.dir=-1}
+ const turnMul=stepTurn();
+ const want=e.dir*speed*(e.mode==='land'?.5:1)*turnMul
+  *(e.mode==='land'?.8+.35*Math.sin(t*2.2+e.glidePh):glideMul());
+ e.vx+=(want-e.vx)*Math.min(1,dt*2.4);
+ e.x+=e.vx*dt;
+ if(e.x<=xLo){e.x=xLo;startTurn(1)}
+ if(e.x>=xHi){e.x=xHi;startTurn(-1)}
+ e.pitch+=(0-e.pitch)*Math.min(1,dt*3);
  e.y=waterY/H} // centre computed below from the shore/waterline, not e.y
-else if(sp.type==='garden_eel'){e.y=.96;e.dir=1;
- // retracts a little when you press close to the glass
- e.retract=(e.retract||0)+(((ap>.72)?1:0)-(e.retract||0))*Math.min(1,dt*3)}
-else{let spMul=1;
- if(foodPull!=null){const dx=foodPull-e.x;if(Math.abs(dx)>.03){e.dir=dx>0?1:-1;spMul=1.5}}
- const halfXF=Math.min(.46,sp.size*wRatio/(2*dim.w));
- e.x+=e.dir*speed*spMul*dt;
- if(e.x<halfXF+.015){e.x=halfXF+.015;e.dir=1}
- if(e.x>1-halfXF-.015){e.x=1-halfXF-.015;e.dir=-1}
+else if(sp.type==='garden_eel'){e.y=.96;e.dir=1;e.turnF=1;
+ // mostly up and swaying; now and then one ducks into the sand,
+ // and all of them retract when you press close to the glass
+ if(e.timer<0){e.retractTo=Math.random()<.35?.55+Math.random()*.45:0;
+  e.timer=4+Math.random()*7}
+ const wantR=ap>.72?1:(e.retractTo||0);
+ e.retract=(e.retract||0)+(wantR-(e.retract||0))*Math.min(1,dt*3)}
+else{
  const halfYF=Math.min(.46,sp.size*hRatio/(2*dim.h));
  const minY=waterY/H+halfYF+.015,maxY=Math.max(minY,1-halfYF-.015);
- const targetY=clamp(foodPull!=null?e.homeY-.12:e.homeY,minY,maxY);
- e.y+=(targetY-e.y)*Math.min(1,dt*.5)+Math.sin(t*.4+e.ph)*.0003;
- if(sp.type==='jelly')e.y+=Math.sin(t*1.25+e.ph)*.0009; // pulse drift
- e.y=clamp(e.y,minY,maxY)}
+ // steering: food first, then school cohesion for small fish
+ let spMul=1;
+ if(foodPull!=null){const dx=foodPull-e.x;
+  if(Math.abs(dx)>.03){startTurn(dx>0?1:-1);spMul=1.55}}
+ else if(sp.size<25){const leader=entities.find(o=>o!==e&&o.sp===sp);
+  if(leader&&leader.dir!==e.dir&&Math.random()<dt*.6)startTurn(leader.dir)}
+ // anticipate the glass: begin the turn before touching it
+ const lookAhead=xLo+Math.abs(e.vx)*.9+sp.size/dim.w*.35;
+ if(e.dir<0&&e.x<lookAhead)startTurn(1);
+ if(e.dir>0&&e.x>1-lookAhead)startTurn(-1);
+ const turnMul=stepTurn();
+ const want=e.dir*speed*spMul*glideMul()*turnMul;
+ // acceleration: small fish dart, giants build speed slowly
+ const accel=sp.size<25?3.6:sp.size>250?.75:1.7;
+ e.vx+=(want-e.vx)*Math.min(1,dt*accel);
+ e.x+=e.vx*dt;
+ if(e.x<xLo){e.x=xLo;e.vx=Math.max(0,e.vx);startTurn(1)}
+ if(e.x>xHi){e.x=xHi;e.vx=Math.min(0,e.vx);startTurn(-1)}
+ // vertical wander inside the species' own layer
+ e.wanderT-=dt;
+ const bottom=['crab','shrimp','lobster','octopus','star','urchin',
+  'isopod','cucumber','sponge','tunicate'].includes(sp.type);
+ if(e.wanderT<0){e.wanderT=4+Math.random()*6;
+  const band=bottom?0:sp.type==='jelly'?.16:sp.type==='ray'?.035:.11;
+  e.targetY=clamp(e.homeY+(Math.random()*2-1)*band,minY,maxY)}
+ let targetY=foodPull!=null?clamp(e.homeY-.12,minY,maxY):e.targetY;
+ if(sp.size<25){const leader=entities.find(o=>o!==e&&o.sp===sp);
+  if(leader)targetY=clamp(leader.y+(e.ph%1-.5)*.05,minY,maxY)}
+ const wantVy=clamp((targetY-e.y)*.30,-.035,.035);
+ e.vy+=(wantVy-e.vy)*Math.min(1,dt*1.1);
+ e.y+=e.vy*dt+Math.sin(t*.4+e.ph)*.00022;
+ if(sp.type==='jelly')e.y+=Math.sin(t*1.25+e.ph)*.00085; // pulse drift
+ e.y=clamp(e.y,minY,maxY);
+ // nose pitches with the climb/sink, eases back to level
+ const wantPitch=clamp(-e.vy*5.2,-.30,.30);
+ e.pitch+=(wantPitch-e.pitch)*Math.min(1,dt*2.6);
+ // slow depth drift around the home depth (parallax + size breathe)
+ const depthWant=clamp(e.depthHome+Math.sin(t*.07+e.glidePh)*.055
+  +Math.sin(t*.023+e.ph)*.035,.08,1);
+ e.depth+=(depthWant-e.depth)*Math.min(1,dt*.35)}
+// tail beat follows actual speed: fast surge = fast wag, glide = slow
+const speedRatio=clamp(Math.abs(e.vx)/Math.max(.0001,speed),0,1.7);
+e.wagPh=(e.wagPh||e.ph)+dt*wagFreq(sp,e.mode)*(.30+.85*speedRatio)
+ *(_calm?.8:1);
 const x=e.x*W-yaw*W*(.02+e.depth*.16);
 // Land animals are grounded by their feet: sprite bottom rests on the
 // shore at the waterline (waterY, where the fresh backdrop's own waterline
@@ -2672,6 +2846,7 @@ if(x<-w||x>W+w||y<-h||y>H+h)return; // off-glass cull
 ctx.save();ctx.fillStyle=`rgba(2,16,30,${sp.land?.30:.08+e.depth*.20})`;
 ctx.beginPath();ctx.ellipse(x+w*.05,sp.land?waterY+5/yScale:H*.968,w*.46,Math.max(1.2/tScale,w*.05),0,0,7);ctx.fill();ctx.restore();
 ctx.save();ctx.translate(x,y);ctx.scale(1,yComp);ctx.globalAlpha=1; // never translucent
+ctx.rotate(-e.dir*(e.pitch||0));ctx.scale(e.turnF==null?1:e.turnF,1);
 fishShape(e,w,h,t);ctx.restore()});
 if(!entities.length){ctx.save();ctx.textAlign='center';
  ctx.fillStyle='rgba(5,22,36,.82)';rr(W/2-104,H*.52,208,46,12);ctx.fill();
@@ -4286,7 +4461,6 @@ function buyDecor(id){const d=DECOR.find(x=>x.id===id);if(!d)return blockedToast
 function decorOp(i,op){const d=S.decor[i];if(!d)return blockedToast('その飾りはもう配置されていないよ。飾り画面を開き直してね');const m=DECOR.find(x=>x.id===d.id);if(!m)return blockedToast('その飾りのデータが見つからなかったよ。飾り画面を開き直してね');
  if(op==='area'){const ok=AREAS.filter(a=>decorFits(m?m.name:'',a.id));
   const nx=ok[(ok.findIndex(a=>a.id===d.area)+1)%ok.length];d.area=nx.id;save();toast(nx.name+'へ移した');decorUI();return}if(op==='big')d.scale=Math.min(2,(d.scale||1)*1.2);if(op==='small')d.scale=Math.max(.4,(d.scale||1)*.85);if(op==='rot')d.rot=(d.rot||0)+.3;if(op==='del')S.decor.splice(i,1);save();decorUI()}
-const MANPUKU_PLUSH_PRICE=1800;
 // ===== 売店: walk-in gift shop after the final (Antarctic) tank =====
 // Drawn in drawCorridor as a real shop interior; purchase bar shows
 // only while the player is inside, joystick stays available.
@@ -4294,25 +4468,43 @@ let _manpukuImg=null;
 function manpukuImg(){if(!_manpukuImg){_manpukuImg=new Image();
  _manpukuImg.decoding='async';_manpukuImg.src='assets/sprites/manpuku-orca.webp?v=28'}
  return _manpukuImg}
-let _shopBarSig='';
+let _shopBarSig='',_shopChipSig='';
+function selectShopProduct(key){if(!SHOP_PRODUCTS.some(p=>p.key===key))return;
+ shopSel=key;_shopBarSig='';syncShopBar();sfx(760,.08)}
 function syncShopBar(){const bar=$('#shopBar');if(!bar)return;
  // Purchase bar appears only once you have walked into the shop; the
  // joystick stays visible so you can keep walking around the shelves.
  const show=mode==='walk'&&pos>=SHOP_ENTER_POS;
- const sig=[show,Math.floor(S.coins),S.shop.manpukuPlush||0].join('|');
+ const counts=SHOP_PRODUCTS.map(p=>S.shop[p.key]||0).join(',');
+ const sig=[show,shopSel,Math.floor(S.coins),counts].join('|');
  if(sig===_shopBarSig)return;_shopBarSig=sig;
  bar.hidden=!show;
  if(!show)return;
- const owned=S.shop.manpukuPlush||0;
- $('#shopMeta').textContent='ぬいぐるみ 1,800｜所持 '+owned+'個｜幸福+2';
+ // product chips rebuild only when selection/counts change, so coin
+ // income ticking up never interrupts a sideways swipe or a tap
+ const chipSig=shopSel+'|'+counts;
+ if(chipSig!==_shopChipSig){_shopChipSig=chipSig;
+  $('#shopProducts').innerHTML=SHOP_PRODUCTS.map(p=>{
+   const owned=S.shop[p.key]||0;
+   const short=p.name.replace('ぬいぐるみ','').replace('セット','');
+   return '<button type="button" role="option" aria-selected="'+(p.key===shopSel)+'"'
+    +' class="shopItem'+(p.key===shopSel?' sel':'')+'"'
+    +' onclick="selectShopProduct(\''+p.key+'\')">'
+    +'<img loading="lazy" decoding="async" src="'+p.img+'" alt="">'
+    +'<b>'+escHtml(short)+'</b><span>'+p.price.toLocaleString()
+    +(owned?'｜所持'+owned:'')+'</span></button>'}).join('')}
+ const p=shopProduct(shopSel),owned=S.shop[p.key]||0;
+ $('#shopName').textContent=p.name;
+ $('#shopMeta').textContent=p.note+'｜'+p.price.toLocaleString()
+  +'｜所持 '+owned+'個｜幸福+'+p.happy;
  const btn=$('#shopBuyBtn');
  btn.disabled=false;
- if(S.coins<MANPUKU_PLUSH_PRICE){
-  const reason=coinShortageReason(MANPUKU_PLUSH_PRICE,'満腹シャチ ぬいぐるみ');
+ if(S.coins<p.price){
+  const reason=coinShortageReason(p.price,p.name);
   btn.setAttribute('aria-disabled','true');btn.dataset.blockedReason=reason;btn.title=reason;
-  btn.textContent='不足 あと'+Math.ceil(MANPUKU_PLUSH_PRICE-S.coins).toLocaleString()}
+  btn.textContent='不足 あと'+Math.ceil(p.price-S.coins).toLocaleString()}
  else{btn.removeAttribute('aria-disabled');delete btn.dataset.blockedReason;
-  btn.removeAttribute('title');btn.textContent='買う 1,800'}}
+  btn.removeAttribute('title');btn.textContent='買う '+p.price.toLocaleString()}}
 function enterShop(){
  closeModal();
  if(sitting)standUp();
@@ -4330,12 +4522,14 @@ function enterShop(){
 function exitShop(){ // legacy callers: walk back out toward the Antarctic tank
  if(mode==='walk'&&pos>=SHOP_ENTER_POS){autoZ=7.55;yawTarget=Math.PI;syncShopBar()}}
 function shopUI(){enterShop()}
-function buyManpukuPlush(){if(mode!=='walk'||pos<SHOP_ENTER_POS)return blockedToast('売店は南極水槽の先にあるよ。中に入ってから買ってね');
- if(S.coins<MANPUKU_PLUSH_PRICE){blockedToast(coinShortageReason(MANPUKU_PLUSH_PRICE,'満腹シャチ ぬいぐるみ'));syncShopBar();return}
- S.coins-=MANPUKU_PLUSH_PRICE;S.shop.manpukuPlush=(S.shop.manpukuPlush||0)+1;
- S.happy=Math.min(100,S.happy+2);save();cheer();shopBuyAt=performance.now()/1000;
- toast('満腹シャチぬいぐるみを買った（'+S.shop.manpukuPlush+'個目）');
- syncShopBar()}
+function buyShopProduct(){const p=shopProduct(shopSel);
+ if(mode!=='walk'||pos<SHOP_ENTER_POS)return blockedToast('売店は南極水槽の先にあるよ。中に入ってから買ってね');
+ if(S.coins<p.price){blockedToast(coinShortageReason(p.price,p.name));syncShopBar();return}
+ S.coins-=p.price;S.shop[p.key]=(S.shop[p.key]||0)+1;
+ S.happy=Math.min(100,S.happy+p.happy);save();cheer();shopBuyAt=performance.now()/1000;
+ toast(p.name+'を買った（'+S.shop[p.key]+'個目）');
+ _shopBarSig='';syncShopBar()}
+function buyManpukuPlush(){shopSel='manpukuPlush';buyShopProduct()}
 const MISSIONS=[
  {name:'図鑑30種',cur:()=>S.discovered.length,target:30,unit:'種',reward:1000},
  {name:'図鑑80種',cur:()=>S.discovered.length,target:80,unit:'種',reward:3000},
@@ -4350,7 +4544,7 @@ openModal(`<h2>経営</h2><p>来館者 ${S.visitors}｜幸福 ${Math.round(S.hap
 <button type="button" class="btn"${blockedAttrs(S.coins<3000?coinShortageReason(3000,'スタッフを増やす'):'')} onclick="hire()">スタッフを増やす（3,000コイン）現在${S.staff}人・容量+10${S.coins<3000?'（あと'+Math.ceil(3000-S.coins).toLocaleString()+'不足）':''}</button>
 <button type="button" class="btn alt"${blockedAttrs(S.coins<200?coinShortageReason(200,'掃除・水質回復'):'')} onclick="clean()">掃除・水質回復（200コイン）${S.coins<200?'（あと'+Math.ceil(200-S.coins).toLocaleString()+'不足）':''}</button>
 <h3>ミッション</h3>${MISSIONS.map((m,i)=>{const done=m.cur()>=m.target,reason=missionReason(m,i);return `<div class="card">${m.name}：${done?'達成':'未達成'}（${m.cur().toLocaleString()}/${m.target.toLocaleString()}${m.unit}） <button type="button" class="btn"${blockedAttrs(reason)} onclick="claim(${i})">${S.claimed.includes(i)?'受取済':'報酬 '+m.reward.toLocaleString()}</button></div>`}).join('')}
-<h3>自分の記録</h3><p>${escHtml(S.name)}｜図鑑 ${S.discovered.length}/143｜${totalCount()}匹｜${Math.floor(S.coins).toLocaleString()}コイン｜${score.toLocaleString()}点｜満腹シャチぬいぐるみ ${S.shop.manpukuPlush||0}個</p>`)}
+<h3>自分の記録</h3><p>${escHtml(S.name)}｜図鑑 ${S.discovered.length}/143｜${totalCount()}匹｜${Math.floor(S.coins).toLocaleString()}コイン｜${score.toLocaleString()}点｜売店グッズ ${SHOP_PRODUCTS.filter(p=>S.shop[p.key]).map(p=>p.name.replace('ぬいぐるみ','')+'×'+S.shop[p.key]).join('・')||'なし'}</p>`)}
 function setAdmission(){const v=+$('#adm').value;if(!isFinite(v))return blockedToast('入館料が数字になっていないよ。0〜5,000円の数字を入れてね');
  S.admission=Math.max(0,Math.min(5000,v));save();toast('入館料 '+S.admission+'円')}
 function hire(){if(S.coins<3000)return blockedToast(coinShortageReason(3000,'スタッフを増やす'));S.coins-=3000;S.staff++;save();manageUI()}

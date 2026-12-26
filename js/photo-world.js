@@ -111,8 +111,9 @@ window.drawPhotoSprite=function(e,w,h,t){
  ctx.save();ctx.scale(e.dir,1);
  // Undulation matched to the animal: giants sway slowly, small fish flick.
  const wf=e.sp.size>300?1.1:e.sp.size>80?1.7:e.sp.size>25?2.4:3.2;
- ctx.rotate(Math.sin(t*wf*.7+e.ph)*(e.manpuku?0.014:0.035));
- const wag=Math.sin(t*wf+e.ph);
+ const wp=e.wagPh!=null?e.wagPh:t*wf+e.ph; // tail beat follows swim speed
+ ctx.rotate(Math.sin(wp*.7)*(e.manpuku?0.014:0.035));
+ const wag=Math.sin(wp);
  ctx.transform(1,0,wag*(e.manpuku?.006:e.sp.size>150?.018:.032),1,0,0);
  const depth=e.depth||0.75;
  // Water attenuation quantized to 4 depth buckets and baked into a cached
