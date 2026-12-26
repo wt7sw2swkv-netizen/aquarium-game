@@ -2767,7 +2767,14 @@ cv.addEventListener('wheel',e=>{e.preventDefault();
 const rarityName=r=>starIcons(r);document.querySelectorAll('[data-icon]').forEach(e=>e.innerHTML=realIcon(e.dataset.icon));$('#close').innerHTML=realIcon('close');
 function pick(pool,premium){let r=Math.random(),rar;if(premium){rar=r<.12?4:r<.45?3:2}else{rar=r<.03?4:r<.15?3:r<.45?2:1}
 let c=pool.filter(s=>s.rarity===rar);if(!c.length)c=pool;return c[Math.floor(Math.random()*c.length)]}
-function doGacha(kind,count){const cost=kind==='premium'?(count===10?9000:750):(count===10?2250:250);
+// Premium 10-pull one-week discount campaign: 9,000 -> 2,500 coins until
+// 2027-01-02 23:59 JST. Guarantees (unowned + rarity 3+) are unchanged,
+// and the price returns to 9,000 automatically after the campaign ends.
+const PREMIUM10_BASE_PRICE=9000,PREMIUM10_CAMPAIGN_PRICE=2500;
+const PREMIUM10_CAMPAIGN_END=Date.parse('2027-01-02T23:59:59+09:00');
+const premium10CampaignActive=()=>Date.now()<=PREMIUM10_CAMPAIGN_END;
+const premium10Price=()=>premium10CampaignActive()?PREMIUM10_CAMPAIGN_PRICE:PREMIUM10_BASE_PRICE;
+function doGacha(kind,count){const cost=kind==='premium'?(count===10?premium10Price():750):(count===10?2250:250);
 if(S.coins<cost)return toast('コインが足りない（あと'+(cost-S.coins)+'）');
 if(totalCount()+count>capacity()+20)return toast('水槽がいっぱい。経営でスタッフを増やして容量アップ');
 S.coins-=cost;let pool=kind==='area'?SPECIES.filter(s=>s.area===cur):SPECIES;let results=[];
@@ -2788,11 +2795,12 @@ results.forEach(sp=>{if(!S.discovered.includes(sp.id))S.discovered.push(sp.id);
  else S.owned[sp.id]=(S.owned[sp.id]||0)+1});
 S.coins+=refund;S.happy=Math.min(100,S.happy+3);spawn();save();cheer();
 openModal(`<h2>ガチャ結果</h2><div class="result">${results.map(s=>`<div class="rare${s.rarity} resultRow"><span class="speciesMini">${speciesArt(s,true)}</span><span>${before.has(s.id)?'':'<b class="newBadge">NEW</b> '}${rarityName(s.rarity)} ${s.name} <span class="small">${areaById(s.area).name}</span></span></div>`).join('')}</div>${refund?`<p>重複変換 +${refund}コイン</p>`:''}<button type="button" class="btn" data-close-modal>水槽を見る</button>`)}
-function gachaUI(){openModal(`<h2>ガチャ</h2><p>コイン ${Math.floor(S.coins).toLocaleString()}｜図鑑 ${S.discovered.length}/143</p>
+function gachaUI(){const campaign=premium10CampaignActive(),p10=premium10Price();
+openModal(`<h2>ガチャ</h2><p>コイン ${Math.floor(S.coins).toLocaleString()}｜図鑑 ${S.discovered.length}/143</p>
 <button class="btn" onclick="doGacha('normal',1)">通常 1回 250</button><button class="btn" onclick="doGacha('normal',10)">通常 10連 2,250（星2以上1体確定）</button>
 <button class="btn alt" onclick="doGacha('area',1)">${areaById(cur).name}エリア指定 1回 250</button><button class="btn alt" onclick="doGacha('area',10)">${areaById(cur).name}エリア指定 10連 2,250</button>
-<h3>プレミアムガチャ</h3><p class="small">星2 55% / 星3 33% / 星4 12%。10連は未所持1体＋星3以上1体確定。星4は15回以内に確定（あと${15-S.pity}回）。</p>
-<button class="btn" onclick="doGacha('premium',1)">プレミアム 1回 750</button><button class="btn" onclick="doGacha('premium',10)">プレミアム 10連 9,000（未所持確定）</button>`)}
+<h3>プレミアムガチャ</h3>${campaign?`<div class="campaignBox"><b>1週間限定 値下げキャンペーン中！</b><span>プレミアム10連 <s>9,000</s> → <strong>2,500コイン</strong>（6,500コインOFF）</span><span>2027年1月2日 23:59まで｜未所持1体＋星3以上1体確定はそのまま</span></div>`:''}<p class="small">星2 55% / 星3 33% / 星4 12%。10連は未所持1体＋星3以上1体確定。星4は15回以内に確定（あと${15-S.pity}回）。</p>
+<button class="btn" onclick="doGacha('premium',1)">プレミアム 1回 750</button><button class="btn${campaign?' campaignBtn':''}" onclick="doGacha('premium',10)">プレミアム 10連 ${campaign?'<s>9,000</s> ':''}${p10.toLocaleString()}（未所持確定）${campaign?'｜キャンペーン中':''}</button>`)}
 function feedUI(){const list=ownedList().filter(s=>s.area===cur);openModal(`<h2>${areaById(cur).name}の餌やり</h2>${list.length?list.map(s=>`<div class="card"><div class="decorThumb">${speciesArt(s,true)}</div><b>${s.name}</b><span class="small">餌: ${s.food}｜満腹 ${Math.round(S.full[s.id]||50)}%</span><button class="btn" onclick="feedOne('${s.id}')">餌をあげる</button></div>`).join(''):'<p>このエリアに生き物がいないよ。</p>'}
 <button class="btn alt" onclick="feedAll()">このエリア全員に餌（100コイン）</button>`)}
 function feedOne(id){if((S.full[id]||50)>=95)return toast('もう満腹だよ');S.full[id]=100;S.happy=Math.min(100,S.happy+2);const sp=byId(id);for(let i=0;i<14;i++)foods.push({x:.2+Math.random()*.6,y:Math.random()*.25,t:performance.now()/1000});save();sfx(880);toast(sp.name+'に'+sp.food);closeModal()}
