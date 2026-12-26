@@ -1491,7 +1491,13 @@ function drawCorridor(W,H,t){
    const area=areaById(pr.areaId),picks=plaqueSpeciesList(pr.areaId);
    const total=SPECIES.filter(sp=>sp.area===pr.areaId).length;
    const y0=fy+1.30,y1=fy+2.42,hw=.52;
-   const quad3=[[pr.x,y1,pr.z-hw],[pr.x,y1,pr.z+hw],[pr.x,y0,pr.z+hw],[pr.x,y0,pr.z-hw]];
+   // Text must run toward the viewer's right on EITHER wall. In this
+   // camera (x right, z forward) facing the right wall puts +z on the
+   // viewer's LEFT, so the run direction is -side; using +z on both
+   // walls mirrored every right-wall plaque (reversed text/photos).
+   const dir=-(pr.side||1);
+   const quad3=[[pr.x,y1,pr.z-dir*hw],[pr.x,y1,pr.z+dir*hw],
+    [pr.x,y0,pr.z+dir*hw],[pr.x,y0,pr.z-dir*hw]];
    const qs=clipCam(quad3).map(projC);
    if(qs.length>=3){
     // mount shadow + brass frame plate on the wall
@@ -1501,11 +1507,14 @@ function drawCorridor(W,H,t){
     plaqueQuads.push({areaId:pr.areaId,pts:qs.map(q=>[q[0],q[1]])});
     // Map plaque-local coords (0..104 x 0..112) onto the projected quad
     // with an affine basis, so photo/text sit in the wall plane.
-    const tl=qs[0],tr=qs[1],bl=qs[3];
-    const ux=(tr[0]-tl[0])/104,uy=(tr[1]-tl[1])/104;
-    const vx2=(bl[0]-tl[0])/112,vy2=(bl[1]-tl[1])/112;
-    const scalePx=Math.hypot(ux,uy);
-    if(scalePx>.55){ctx.save();
+    // Use the true projected corners, not the clipped polygon (clipping
+    // reorders points and could flip the affine basis near the screen
+    // edge). det<=0 means we see the plaque's back: never draw text then.
+    const tl=proj(quad3[0]),tr=proj(quad3[1]),bl=proj(quad3[3]);
+    const ux=tl&&tr?(tr[0]-tl[0])/104:0,uy=tl&&tr?(tr[1]-tl[1])/104:0;
+    const vx2=tl&&bl?(bl[0]-tl[0])/112:0,vy2=tl&&bl?(bl[1]-tl[1])/112:0;
+    const scalePx=Math.hypot(ux,uy),det=ux*vy2-uy*vx2;
+    if(tl&&tr&&bl&&scalePx>.55&&det>0){ctx.save();
      ctx.beginPath();ctx.moveTo(qs[0][0],qs[0][1]);
      qs.slice(1).forEach(q=>ctx.lineTo(q[0],q[1]));ctx.closePath();ctx.clip();
      ctx.transform(ux,uy,vx2,vy2,tl[0],tl[1]);
@@ -2108,22 +2117,47 @@ function syncShowBtns(){
  const hype=$('#hypeBtn'),joyEl=$('#joy');
  if(!showAnim)clearCrowdTimers(); // no stray cheers after leaving the show
  const inShow=!!showAnim;
- if(hype)hype.hidden=!inShow;
+ if(hype){hype.hidden=!inShow;
+  const sub=hype.querySelector('.hypeSub');
+  if(sub&&inShow)sub.textContent='押すと観客が盛り上がる'}
  if(joyEl)joyEl.style.display=inShow?'none':''; // no stick in ANY show
 }
 function hypeShow(){if(!showAnim)return;
- try{audio();if(AC&&AC.state==='suspended')AC.resume()}catch(e){}
  const now=performance.now();
  // pressing in rhythm builds the stand up: each quick press cheers louder
- showAnim.hypeCombo=(now-(showAnim.hypeAt||0)<1600)?
-  Math.min(4,(showAnim.hypeCombo||0)+1):0;
+ showAnim.hypeCombo=(now-(showAnim.hypeAt||0)<2000)?
+  Math.min(5,(showAnim.hypeCombo||0)+1):1;
  showAnim.hypeAt=now;
- showAnim.hype=Math.min(1.1,(showAnim.hype||0)+(showAnim.omakase?.45:.6));
- if(showAnim.omakase){ // omakase hype = warm applause, hands reach further
-  crowdCheer(.55+showAnim.hypeCombo*.12,
-   showAnim.hypeCombo>=2?'cheer':'applause');return}
- const k=(showAnim.big?1.12:.95)+showAnim.hypeCombo*.16;
- crowdCheer(k,showAnim.hypeCombo>=2?'big':'cheer')}
+ // Visual reaction FIRST and unconditionally (even if muted / audio is
+ // still waking up): the stand jumps, confetti bursts, a cheer caption
+ // pops. One press must be obvious; mashing builds to a roar.
+ showAnim.hype=Math.min(1.5,(showAnim.hype||0)+.9);
+ showAnim.hypeBurstAt=now/1000;
+ showAnim.hypeText=showAnim.omakase
+  ?(showAnim.hypeCombo>=3?'みんな大喜び！':'拍手！')
+  :(showAnim.hypeCombo>=4?'大歓声！！':showAnim.hypeCombo>=2?'わあー！':'拍手・歓声！');
+ const conf=showAnim.confetti=showAnim.confetti||[];
+ for(let i=0;i<70;i++)conf.push({x:Math.random(),y:.14+Math.random()*.16,
+  vx:(Math.random()-.5)*.22,vy:.10+Math.random()*.22,
+  rot:Math.random()*6.3,vr:(Math.random()-.5)*9,
+  c:['#ffb020','#ff6b8a','#57c8e8','#8fe3b0','#fdf6e3'][i%5],
+  born:now/1000,life:2.2+Math.random()*1.2});
+ if(conf.length>260)conf.splice(0,conf.length-260);
+ const hb=$('#hypeBtn');
+ if(hb){hb.classList.remove('pop');void hb.offsetWidth;hb.classList.add('pop');
+  const sub=hb.querySelector('.hypeSub');
+  if(sub)sub.textContent=showAnim.hypeCombo>=4?'観客が大歓声！'
+   :showAnim.hypeCombo>=2?'観客が盛り上がってる！':'押すと観客が盛り上がる'}
+ // Sound: wake the context inside this very tap, then cheer + clap.
+ const cheerNow=()=>{if(showAnim.omakase){ // warm applause, hands reach
+   crowdCheer(.7+showAnim.hypeCombo*.14,
+    showAnim.hypeCombo>=2?'cheer':'applause');return}
+  const k=(showAnim.big?1.25:1.05)+showAnim.hypeCombo*.18;
+  crowdCheer(k,showAnim.hypeCombo>=2?'big':'cheer');
+  crowdCheer(.75,'applause')};
+ try{audio();
+  if(AC&&AC.state==='suspended')AC.resume().then(cheerNow).catch(cheerNow);
+  else cheerNow()}catch(e){}}
 // A real first-person hand: sleeve + cuff, tapered forearm with an elbow
 // bend, palm with thenar mound and creases, four jointed fingers with
 // nails, and a thumb. (x,y) is the palm centre, len the hand length in
@@ -2244,7 +2278,8 @@ function drawShow(W,H,t){
  const DUR=15,p=(t-showAnim.t)/DUR;
  if(p>1){showAnim=null;syncShowBtns();return}
  const sp=showAnim.sp,big=showAnim.big,omakase=!!showAnim.omakase;
- showAnim.hype=(showAnim.hype||0)*.986; // audience excitement cools down
+ const _dt=Math.min(.1,Math.max(0,t-(showAnim._lastT??t)));showAnim._lastT=t;
+ showAnim.hype=(showAnim.hype||0)*Math.exp(-_dt/2.4); // cools over seconds
  const acts=omakase?['greet','feeding','stroll','touch','photo','bye']
   :sp.type==='orca'?['signal','skyrocket','tailburst','tailsplash','highjump','ride']
   :['signal','syncjump','spin','ball','hurdle','ride'];
@@ -2270,7 +2305,7 @@ function drawShow(W,H,t){
   skyrocket:'スカイロケット',tailsplash:'前列ずぶ濡れテールスプラッシュ！',highjump:'ハイジャンプ',
   greet:'お散歩で登場',feeding:'餌やりタイム',stroll:'のんびりお散歩',
   touch:'観客とふれあい',photo:'記念撮影タイム',bye:'おやつでお別れ'}[act];
- const excite=Math.min(1.6,(omakase?.35:act==='signal'?.25:.55+Math.sin(Math.min(1,ap)*Math.PI)*.45)+(showAnim.hype||0));
+ const excite=Math.min(2.1,(omakase?.35:act==='signal'?.25:.55+Math.sin(Math.min(1,ap)*Math.PI)*.45)+(showAnim.hype||0)*1.25);
  // --- stadium: sky, stands, pool ---
  const sky=ctx.createLinearGradient(0,0,0,H*.5);
  sky.addColorStop(0,S.night?'#0a1e38':'#7ec8ee');sky.addColorStop(1,S.night?'#16365a':'#d8f2fd');
@@ -2574,13 +2609,33 @@ function drawShow(W,H,t){
   fishShape(e,showLen,showLen*.36,t);ctx.restore();
   drawTrainer(x+showLen*.06,y-showLen*.10,trainerH,'ride',t);
  }
- if((showAnim.hype||0)>.18){ // hype: audience on its feet, confetti
-  for(let i=0;i<44;i++){const seed=(i*47)%101/101,seed2=(i*31)%89/89;
+ if((showAnim.hype||0)>.08){ // hype: audience on its feet, confetti rain
+  for(let i=0;i<56;i++){const seed=(i*47)%101/101,seed2=(i*31)%89/89;
    const cx=seed*W,cy=H*.16+((t*(46+seed2*60)+i*37)%(H*.42));
    ctx.save();ctx.translate(cx,cy);ctx.rotate(t*3+i);
    ctx.globalAlpha=Math.min(.95,(showAnim.hype||0))* (1-(cy-H*.16)/(H*.42));
    ctx.fillStyle=['#ffb020','#ff6b8a','#57c8e8','#8fe3b0'][i%4];
    ctx.fillRect(-4,-2,8,4);ctx.restore()}}
+ // confetti burst spawned by each hype press (falls from the stands)
+ if(showAnim.confetti&&showAnim.confetti.length){
+  showAnim.confetti=showAnim.confetti.filter(c=>t-c.born<c.life);
+  showAnim.confetti.forEach(c=>{const age=t-c.born;
+   const cx=(c.x+c.vx*age)*W,cy=(c.y+c.vy*age+.055*age*age)*H;
+   ctx.save();ctx.translate(cx,cy);ctx.rotate(c.rot+c.vr*age);
+   ctx.globalAlpha=Math.max(0,Math.min(1,(c.life-age)/.6));
+   ctx.fillStyle=c.c;ctx.fillRect(-5,-2.5,10,5);ctx.restore()})}
+ // cheer caption popping over the stands right after a press
+ if(showAnim.hypeBurstAt&&t-showAnim.hypeBurstAt<1.6){
+  const age=t-showAnim.hypeBurstAt,pop=age<.18?age/.18:1;
+  const fs=(30+Math.min(3,showAnim.hypeCombo||1)*5)*(.6+.4*pop);
+  ctx.save();ctx.textAlign='center';
+  ctx.globalAlpha=age>1.1?Math.max(0,1-(age-1.1)/.5):1;
+  ctx.font='900 '+fs+'px "Hiragino Sans","Noto Sans JP",sans-serif';
+  ctx.lineWidth=6;ctx.strokeStyle='rgba(120,40,10,.85)';
+  const cy=H*.30-age*H*.045;
+  ctx.strokeText(showAnim.hypeText||'拍手・歓声！',W*.5,cy);
+  ctx.fillStyle='#ffe9a8';
+  ctx.fillText(showAnim.hypeText||'拍手・歓声！',W*.5,cy);ctx.restore()}
  // title plate + act name + progress dots
  ctx.save();ctx.textAlign='center';
  const plateW=Math.min(W*.88,320);
@@ -2691,7 +2746,12 @@ cv.addEventListener('wheel',e=>{e.preventDefault();
 // --- back to corridor + bench + keyboard (WASD/arrows, walking only) ---
 (function(){
  const bb=$('#backBtn');if(bb)bb.addEventListener('click',()=>{if(mode==='fureai')exitFureai();else exitView()});
- const hb=$('#hypeBtn');if(hb)hb.addEventListener('click',hypeShow);
+ const hb=$('#hypeBtn');
+ if(hb){let lastHypePress=0;
+  hb.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();
+   lastHypePress=performance.now();hypeShow()});
+  hb.addEventListener('click',e=>{e.stopPropagation();
+   if(performance.now()-lastHypePress>450)hypeShow()})}
  const sb=$('#sitBtn');if(sb)sb.addEventListener('click',()=>{try{audio()}catch(e){}
   if(sitting)standUp();else sitDown(nearestBench())});
  addEventListener('keydown',e=>{const k=e.key.toLowerCase();
