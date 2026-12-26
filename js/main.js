@@ -203,9 +203,9 @@ const ZONES=[
  {id:'O',name:'館外・エントランスプラザ',floor:1,floorY:0,from:ROUTE_MIN,to:-.92,areas:[],turn:0,next:'入口・館内へ'},
  {id:'A',name:'入口・1F 日本の川／淡水',floor:1,floorY:0,from:-.92,to:1.62,areas:[0,1],turn:1,next:'サンゴ礁・太平洋へ'},
  {id:'B',name:'1F サンゴ礁／太平洋・ショープール',floor:1,floorY:0,from:1.62,to:3.82,areas:[2,3],turn:0,next:'階段で2Fへ'},
- {id:'S',name:'階段・2Fへ',floor:1,floorY:0,from:3.82,to:4.48,areas:[],stairs:true,next:'深海・南極へ'},
- {id:'C',name:'2F 深海／南極',floor:2,floorY:3.2,from:4.48,to:6.48,areas:[4,5],turn:-1,next:'北極ホールへ'},
- {id:'D',name:'2F 北極ホール・売店',floor:2,floorY:3.2,from:6.48,to:ROUTE_MAX,areas:[6],turn:0,next:'売店・出口'}];
+ {id:'S',name:'階段・2Fへ',floor:1,floorY:0,from:3.82,to:4.48,areas:[],stairs:true,next:'深海・北極へ'},
+ {id:'C',name:'2F 深海／北極',floor:2,floorY:3.2,from:4.48,to:6.48,areas:[4,5],turn:-1,next:'南極ホールへ'},
+ {id:'D',name:'2F 南極ホール・売店',floor:2,floorY:3.2,from:6.48,to:ROUTE_MAX,areas:[6],turn:0,next:'売店・出口'}];
 const zoneAt=s=>ZONES.find(z=>s>=z.from&&s<z.to)||ZONES[ZONES.length-1];
 const stairFrac=s=>Math.max(0,Math.min(1,(s-3.82)/.66));
 // The stair run is physically longer than a tank slot: 9 treads (26cm) +
@@ -260,7 +260,7 @@ function latLimitAt(p){
  if(p<-.92)return lerp(7.60,.82,smooth01((p+1.70)/.78)); // funnel to the doors
  if(p<-.30)return lerp(.82,WALK_LAT_MAX,smooth01((p+.92)/.62)); // lobby opens up
  return WALK_LAT_MAX}                 // corridors, stairs, shop alike
-// Rest cafe opposite the Arctic tank. The Antarctic tank occupies
+// Orca-view restaurant opposite the Antarctic tank. The Antarctic tank occupies
 // the LEFT wall (slotSide(6)=-1, glass x=-1.82..-2.65, interior behind
 // it), so the restaurant must be an alcove through the RIGHT wall (opening
 // z 31.3..34.1, room x 2.65..5.35, z 30.7..34.7); putting it on the
@@ -303,7 +303,7 @@ function walkInputVector(fwd,strafe,yawA){
 const WALK_OBSTACLES=[
  ...BENCHES.filter(b=>b.area!==6).map(b=>{const sd=b.x<0?-1:1;
   return [Math.min(sd*1.52,sd*2.22),Math.max(sd*1.52,sd*2.22),b.z-.88,b.z+.88]}),
- // orca-view restaurant (right wall, opposite the Arctic tank): counter, two
+ // orca-view restaurant (right wall, opposite the Antarctic tank): counter, two
  // tables, side walls, and the solid right-wall segments either side
  // of the restaurant opening (slide round the corners)
  [4.85,5.35,31.05,34.35],[3.37,4.13,31.57,32.33],[3.37,4.13,33.17,33.93],
@@ -2206,9 +2206,9 @@ function drawCorridor(W,H,t){
   ctx.lineTo(signC[0]+sw*.16,signC[1]-sh/2);ctx.lineTo(signC[0]-sw*.18,signC[1]+sh/2);
   ctx.closePath();ctx.fill();ctx.restore();
   const signHere={A:'1F 日本の川・淡水',B:'1F サンゴ礁・太平洋',S:'階段',
-   C:'2F 深海・南極',D:'2F 北極'}[zone.id]||'';
-  const signNext={A:'サンゴ礁・太平洋 →',B:'階段で2Fへ ↑',S:'深海・南極 2F',
-   C:'北極ホール →',D:'売店・出口 →'}[zone.id]||'';
+   C:'2F 深海・北極',D:'2F 南極'}[zone.id]||'';
+  const signNext={A:'サンゴ礁・太平洋 →',B:'階段で2Fへ ↑',S:'深海・北極 2F',
+   C:'南極ホール →',D:'売店・出口 →'}[zone.id]||'';
   ctx.fillStyle='#c9a35c';ctx.font='600 '+Math.max(9,Math.min(13,sh*.24))+'px sans-serif';
   ctx.fillText(signHere,signC[0],signC[1]-sh*.13);
   ctx.fillStyle='#fdf6e3';ctx.font='600 '+Math.max(13,Math.min(22,sh*.38))+'px "Hiragino Mincho ProN","Yu Mincho",serif';
@@ -2306,8 +2306,8 @@ function drawCorridor(W,H,t){
    ctx.fillStyle='#fdf6e3';ctx.font='600 '+Math.max(9,Math.min(14,.20*dc[2]))+'px sans-serif';
    ctx.fillText('1F 日本の川・淡水',dc[0],dc[1]-.02*dc[2]);
    ctx.fillText('1F サンゴ礁・太平洋',dc[0],dc[1]+.26*dc[2]);
-   ctx.fillText('2F 深海・南極',dc[0],dc[1]+.54*dc[2]);
-   ctx.fillText('2F 北極・売店 →',dc[0],dc[1]+.82*dc[2]);
+   ctx.fillText('2F 深海・北極',dc[0],dc[1]+.54*dc[2]);
+   ctx.fillText('2F 南極・売店 →',dc[0],dc[1]+.82*dc[2]);
    ['#7fd4a8','#4ab8e8','#f2b83a','#b48ce8'].forEach((c2,k)=>{
     ctx.fillStyle=c2;ctx.beginPath();
     ctx.arc(dc[0]-.78*dc[2],dc[1]+(-.08+k*.28)*dc[2],Math.max(2.2,.05*dc[2]),0,7);ctx.fill()});
@@ -3222,7 +3222,7 @@ function drawCorridor(W,H,t){
    const os=clipCam(opening).map(projC);
    if(os.length>=3)shopQuads.push({pts:os.map(q=>[q[0],q[1]])})}
 
-  // ===== シャチが見えるレストラン: orca-view restaurant opposite the Arctic tank =====
+  // ===== シャチが見えるレストラン: orca-view restaurant opposite the Antarctic tank =====
   // Alcove through the RIGHT wall (tank is on the left): warm wood
   // floor, counter with cake
   // display and menu board, two round tables with chairs (the near
@@ -3488,7 +3488,7 @@ function drawCorridor(W,H,t){
    arr.push({kind:'plant',x:side*2.25,z:routeZ(AREA_POS[i])-2.55});
    arr.push({kind:'bin',x:-side*2.25,z:routeZ(AREA_POS[i])-2.45});
    arr.push({kind:'plaque',areaId:AREAS[i].id,x:-side*(wallX-.06),
-    z:i===6?30.72:routeZ(AREA_POS[i])-.4,side:-side})}); // Arctic plaque beside restaurant opening
+    z:i===6?30.72:routeZ(AREA_POS[i])-.4,side:-side})}); // Antarctic plaque beside restaurant opening
   if(zone.id==='A')arr.push({kind:'bench',x:-1.7,z:-3.3,side:1},{kind:'plant',x:2.35,z:-.9});
   (drawCorridor._props=drawCorridor._props||{})[zone.id]=arr;return arr})();
  [...props].sort((a,b)=>Math.abs(b.z-camZ)-Math.abs(a.z-camZ)).forEach(pr=>{
@@ -5904,18 +5904,18 @@ function enterShop(){
  if(fureai){fureai=null;const fb=$('#fureaiBar');if(fb)fb.hidden=true}
  const bb=$('#backBtn');if(bb)bb.hidden=true;
  // Bottom button / storefront tap: arrive just before the shop, at the
- // end of the route after the Arctic tank, then walk in first-person.
+ // end of the route after the Antarctic tank, then walk in first-person.
  if(mode!=='walk'||pos<7.45){pos=7.68;lat=0}
  mode='walk';lastZoneId='D';
- if(cur!=='arctic')setArea('arctic');
+ if(cur!=='antarctic')setArea('antarctic');
  yawTarget=0;pitchTarget=0;velZ=0;velLat=0;
  autoZ=pos<SHOP_STOP_POS?SHOP_STOP_POS:null;
  resetInputs();syncShopBar();sfx(660)}
-function exitShop(){ // legacy callers: walk back out toward the Arctic tank
+function exitShop(){ // legacy callers: walk back out toward the Antarctic tank
  if(mode==='walk'&&pos>=SHOP_ENTER_POS){autoZ=7.55;yawTarget=Math.PI;syncShopBar()}}
 function shopUI(){enterShop()}
 function buyShopProduct(){const p=shopProduct(shopSel);
- if(mode!=='walk'||pos<SHOP_ENTER_POS)return blockedToast('売店は北極水槽の先にあるよ。中に入ってから買ってね');
+ if(mode!=='walk'||pos<SHOP_ENTER_POS)return blockedToast('売店は南極水槽の先にあるよ。中に入ってから買ってね');
  if(S.coins<p.price){blockedToast(coinShortageReason(p.price,p.name));syncShopBar();return}
  S.coins-=p.price;S.shop[p.key]=(S.shop[p.key]||0)+1;
  S.happy=Math.min(100,S.happy+p.happy);save();cheer();shopBuyAt=performance.now()/1000;
