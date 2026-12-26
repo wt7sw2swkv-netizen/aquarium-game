@@ -3015,15 +3015,17 @@ function drawHand(x,y,len,ang,sleeve,opts){
  return{wristX,wristY,elbowX:ex,elbowY:ey}}
 function drawShow(W,H,t){
  const premium=!!showAnim.premium;
- const DUR=premium?18:15,p=(t-showAnim.t)/DUR;
+ // Every show runs a little longer: one extra act each (7 acts), keeping
+ // the per-act pace (2.5s, premium 3s) so jumps don't turn slow-motion.
+ const DUR=premium?21:17.5,p=(t-showAnim.t)/DUR;
  if(p>1){showAnim=null;syncShowBtns();return}
  const sp=showAnim.sp,big=showAnim.big,omakase=!!showAnim.omakase;
  const _dt=Math.min(.1,Math.max(0,t-(showAnim._lastT??t)));showAnim._lastT=t;
  showAnim.hype=(showAnim.hype||0)*Math.exp(-_dt/2.4); // cools over seconds
- const acts=premium?['mpGreet','mpSnack','mpBelly','mpHeart','mpSplash','mpFinale']
-  :omakase?['greet','feeding','stroll','touch','photo','bye']
-  :sp.type==='orca'?['signal','skyrocket','tailburst','tailsplash','highjump','ride']
-  :['signal','syncjump','spin','ball','hurdle','ride'];
+ const acts=premium?['mpGreet','mpSnack','mpBelly','mpHeart','mpSplash','mpSnack','mpFinale']
+  :omakase?['greet','feeding','stroll','touch','stroll','photo','bye']
+  :sp.type==='orca'?['signal','skyrocket','tailburst','tailsplash','highjump','ball','ride']
+  :['signal','syncjump','spin','ball','hurdle','highjump','ride'];
  const actDur=DUR/acts.length,ai=Math.min(acts.length-1,Math.floor((t-showAnim.t)/actDur));
  const act=acts[ai],ap=((t-showAnim.t)-ai*actDur)/actDur;
  if(showAnim.actIdx!==ai){showAnim.actIdx=ai;
@@ -3041,7 +3043,7 @@ function drawShow(W,H,t){
     mpBelly:2100,mpHeart:2050,mpSplash:1050,mpFinale:2200}[act];
    if(splashAt){const show=showAnim;
     _crowdTimers.push(setTimeout(()=>{if(showAnim===show)splashSound(big)},splashAt))}}}
- const actName={signal:'トレーナーの合図',hurdle:'ハードルジャンプ',spin:'スピンジャンプ',
+ let actName={signal:'トレーナーの合図',hurdle:'ハードルジャンプ',spin:'スピンジャンプ',
   syncjump:'複数頭のシンクロジャンプ',tailburst:'テールバースト！',
   ball:'ワイヤーボール・タッチ',ride:big?'トレーナーを乗せて回遊':'トレーナーを背に乗せて',
   skyrocket:'スカイロケット',tailsplash:'前列ずぶ濡れテールスプラッシュ！',highjump:'ハイジャンプ',
@@ -3050,6 +3052,8 @@ function drawShow(W,H,t){
   mpGreet:'満腹シャチ登場！（あくび）',mpSnack:'おやつキャッチ＆げっぷハート',mpBelly:'丸いお腹ポンポン・ロール',
   mpHeart:'ハート・ハイジャンプ',mpSplash:'しゃっくり・テールスプラッシュ',
   mpFinale:'食後のうたた寝フィナーレ'}[act];
+ if(premium&&act==='mpSnack'&&ai===5)actName='おかわりおやつキャッチ';
+ if(omakase&&act==='stroll'&&ai===4)actName='もうひと回りお散歩';
  const excite=Math.min(2.1,(omakase?.35:act==='signal'?.25:.55+Math.sin(Math.min(1,ap)*Math.PI)*.45)+(showAnim.hype||0)*1.25);
  // --- stadium: sky, stands, pool ---
  const sky=ctx.createLinearGradient(0,0,0,H*.5);
