@@ -218,9 +218,9 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--brass2);outline
 #menu{grid-template-columns:repeat(9,minmax(0,1fr))}
 #menu .ic svg{width:23px;height:23px}
 #menu span{font-size:9.5px;letter-spacing:.04em}
-/* Shop exhibit: a tank-style glass case, with a brass plaque + buy bar
-   floating in front of the glass like the tank name plates. */
-#shopBar{position:absolute;left:14px;right:14px;bottom:calc(178px + env(safe-area-inset-bottom));z-index:40;
+/* Walk-in gift shop: buy bar sits right of the joystick (which stays
+   visible inside the shop) like a counter plaque. */
+#shopBar{position:absolute;left:154px;right:14px;bottom:calc(178px + env(safe-area-inset-bottom));z-index:40;
  display:flex;gap:10px;align-items:stretch;pointer-events:none}
 #shopBar[hidden]{display:none}
 .shopPlaque{flex:1;min-width:0;padding:10px 14px;border-radius:16px;color:#fdf6e3;
@@ -228,7 +228,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--brass2);outline
  border:1px solid rgba(232,207,150,.75);
  box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 14px 34px rgba(0,0,0,.55)}
 .shopPlaque b{display:block;font-family:"Hiragino Mincho ProN","Yu Mincho",serif;
- font-size:17px;letter-spacing:.10em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ font-size:16px;letter-spacing:.10em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .shopPlaque span{display:block;margin-top:2px;font-size:12px;color:#e8cf96;letter-spacing:.04em}
 #shopBuyBtn{flex:0 0 38%;min-height:58px;padding:10px 12px;border-radius:16px;cursor:pointer;
  touch-action:manipulation;pointer-events:auto;
