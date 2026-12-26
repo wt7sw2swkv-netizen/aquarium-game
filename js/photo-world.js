@@ -82,12 +82,14 @@ window.drawPhotoSprite=function(e,w,h,t){
  let dw=w,dh=dw/ar;
  const maxH=Math.max(h*1.3,w*0.34);if(dh>maxH){dh=maxH;dw=dh*ar}
  ctx.save();ctx.scale(e.dir,1);
- ctx.rotate(Math.sin(t*2.2+e.ph)*0.045);
- const wag=Math.sin(t*4.2+e.ph);
- ctx.transform(1,0,wag*0.035,1,0,0); // gentle body undulation
+ // Undulation matched to the animal: giants sway slowly, small fish flick.
+ const wf=e.sp.size>300?1.1:e.sp.size>80?1.7:e.sp.size>25?2.4:3.2;
+ ctx.rotate(Math.sin(t*wf*.7+e.ph)*0.035);
+ const wag=Math.sin(t*wf+e.ph);
+ ctx.transform(1,0,wag*(e.sp.size>150?.018:.032),1,0,0);
  const depth=e.depth||0.75;
  let f='';
- if(!exact)f+='hue-rotate('+(hash(e.sp.id)%140-70)+'deg) saturate(1.05) ';
+ if(!exact)f+='hue-rotate('+(hash(e.sp.id)%56-28)+'deg) saturate(1.03) ';
  // continuous water attenuation: farther = bluer, paler, softer
  const att=1-depth;
  f+='saturate('+(1.12-att*.5).toFixed(2)+') brightness('+(1.02+att*.10).toFixed(2)+') contrast('+(1.04-att*.14).toFixed(2)+') ';
@@ -146,7 +148,7 @@ window.decorIcon=function(name){
  return origDecorIcon?origDecorIcon(name):'';
 };
 window.tutorialArt=function(i){
- const src=['assets/bg/coral.jpg','assets/bg/pacific.jpg','assets/bg/antarctic.jpg','assets/bg/river.jpg'][i]||'assets/bg/coral.jpg';
+ const src=['assets/bg/coral.jpg','assets/bg/pacific.jpg','assets/bg/antarctic.jpg','assets/bg/fresh.jpg'][i]||'assets/bg/coral.jpg';
  return '<img decoding="async" src="'+src+'" alt="" style="width:100%;height:190px;object-fit:cover;border-radius:16px;display:block;box-shadow:0 8px 24px #0004">';
 };
 // preload current + neighbour backgrounds/sprites lazily

@@ -10,9 +10,25 @@ let S; try{S=JSON.parse(localStorage.getItem('aquarium-save-v1'))}catch(e){}
 if(!S||S.v!==1){S={v:1,name:'マイ水族館',coins:8000,area:'coral',owned:{},levels:{},discovered:[],decor:[],admission:800,staff:1,full:{},water:100,happy:70,visitors:0,last:Date.now(),night:false,volume:.8,muted:false,tutorial:0,pity:0,claimed:[]};
 ['coral-0','coral-6','pacific-10','antarctic-1','fresh-0'].forEach(id=>{S.owned[id]=1;S.discovered.push(id)});}
 // Normalize older saves so a missing field cannot break a menu screen.
-S=Object.assign({name:'マイ水族館',coins:8000,area:'coral',admission:800,staff:1,water:100,happy:70,visitors:0,night:false,volume:.8,muted:false,tutorial:0,pity:0},S);
+S=Object.assign({name:'マイ水族館',coins:8000,area:'coral',admission:800,staff:1,water:100,happy:70,visitors:0,night:false,volume:.8,muted:false,tutorial:0,pity:0,calm:false,lastShow:0},S);
 ['owned','levels','full'].forEach(k=>{if(!S[k]||typeof S[k]!=='object')S[k]={}});
 ['discovered','decor','claimed'].forEach(k=>{if(!Array.isArray(S[k]))S[k]=[]});
+// Sanitize: a corrupted/edited save must never NaN the economy or break a screen.
+const _num=(v,d,a,b)=>{v=+v;return isFinite(v)?Math.max(a,Math.min(b,v)):d};
+S.name=String(S.name||'マイ水族館').slice(0,24);S.coins=_num(S.coins,8000,0,1e9);
+S.admission=_num(S.admission,800,0,5000);S.staff=Math.round(_num(S.staff,1,0,99));
+S.water=_num(S.water,100,0,100);S.happy=_num(S.happy,70,0,100);
+S.visitors=Math.round(_num(S.visitors,0,0,1e9));S.volume=_num(S.volume,.8,0,1);
+S.pity=Math.round(_num(S.pity,0,0,14));S.lastShow=_num(S.lastShow,0,0,Date.now()+864e5);
+if(!AREAS.some(a=>a.id===S.area))S.area='coral';
+S.discovered=[...new Set(S.discovered.filter(id=>SPECIES.some(x=>x.id===id)))];
+Object.keys(S.owned).forEach(id=>{if(!SPECIES.some(x=>x.id===id)||!(S.owned[id]>0))delete S.owned[id];
+ else S.owned[id]=Math.min(99,Math.round(S.owned[id]))});
+S.decor=S.decor.filter(d=>d&&DECOR.some(x=>x.id===d.id)&&AREAS.some(a=>a.id===d.area))
+ .map(d=>({id:d.id,area:d.area,x:_num(d.x,.5,.03,.97),y:_num(d.y,.78,.05,.97),
+  scale:_num(d.scale,1,.4,2),rot:_num(d.rot,0,-6.3,6.3)}));
+const escHtml=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const calmMotion=()=>!!S.calm||(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
 let cur=S.area, entities=[], foods=[], bubbles=[], showAnim=null, dragDecor=null;
 // First-person state. Two modes:
 //  'walk' = corridor with tanks on BOTH sides; pos = position along the corridor
@@ -140,7 +156,7 @@ const modal=$('#modal'),body=$('#sheetBody');
 // NOTE: never name these open/close. Inline onclick="close()" resolves
 // through the document scope first, so it called document.close() and the
 // tutorial's はじめる/スキップ buttons silently did nothing.
-function openModal(html){resetInputs();body.innerHTML=html;modal.hidden=false}
+function openModal(html){resetInputs();body.innerHTML=html;modal.hidden=false;body.scrollTop=0;const cb=$('#close');if(cb&&document.activeElement&&document.activeElement.tagName==='BODY')cb.focus({preventScroll:true})}
 // Clear every in-flight touch/drag state. A pointerup that lands on the
 // modal, a lost pointer capture, or switching apps mid-drag used to leave
 // a stale pointer in the map, after which every drag was read as a pinch
@@ -176,7 +192,7 @@ function setArea(id,saveIt=true){if(cur===id)return;cur=id;S.area=cur;spawn();
  const idle=window.requestIdleCallback||(f=>setTimeout(f,600));
  idle(()=>{if(nx&&window.preloadArea)preloadArea(nx.id);if(pv&&window.preloadArea)preloadArea(pv.id)},{timeout:2500});
  if(saveIt)save();renderHead()}
-const save=()=>{S.last=Date.now();localStorage.setItem('aquarium-save-v1',JSON.stringify(S));renderHead()};
+const save=()=>{S.last=Date.now();try{localStorage.setItem('aquarium-save-v1',JSON.stringify(S))}catch(e){}renderHead()};
 const ownedList=()=>Object.keys(S.owned).filter(id=>S.owned[id]>0).map(byId).filter(Boolean);
 const capacity=()=>30+S.staff*10+S.decor.length*2, totalCount=()=>Object.values(S.owned).reduce((a,b)=>a+b,0);
 function toast(t){const e=$('#toast');e.textContent=t;e.style.opacity=1;setTimeout(()=>e.style.opacity=0,2200)}
@@ -187,16 +203,30 @@ $('#areas').innerHTML=AREAS.map(a=>`<button data-id="${a.id}">${a.name}</button>
 document.querySelectorAll('#areas button').forEach(b=>b.onclick=()=>{const i=areaIndex(b.dataset.id);sfx(520);if(sitting)standUp();
  if(mode==='view'){setArea(b.dataset.id);walkX=AREA_POS[i];approachTarget=.5;yawTarget=0}
  else{autoZ=AREA_POS[i]-.15;yawTarget=Math.abs(autoZ-pos)>.8?(autoZ>pos?0:Math.PI):slotSide(i)*.55}});
-function resize(){const r=cv.parentElement.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);cv.width=r.width*d;cv.height=r.height*d;ctx.setTransform(d,0,0,d,0,0)}addEventListener('resize',resize);
+let qualityDpr=Math.min(devicePixelRatio||1,2),frameMsAvg=16,qualityCooldown=0;
+function resize(){const r=cv.parentElement.getBoundingClientRect(),d=qualityDpr;
+ cv.width=Math.max(1,Math.round(r.width*d));cv.height=Math.max(1,Math.round(r.height*d));ctx.setTransform(d,0,0,d,0,0)}
+addEventListener('resize',resize);addEventListener('orientationchange',()=>setTimeout(resize,120));
 // idle income
 (function(){const sec=Math.min(8*3600,(Date.now()-(S.last||Date.now()))/1000),gain=Math.floor(sec/60)*(20+S.admission/40)*(1+S.decor.length*.05);if(gain>10){S.coins+=gain;setTimeout(()=>toast('放置収入 +'+gain+'コイン'),600)}})();
 function spawn(){entities=[];const list=ownedList().filter(s=>s.area===cur);const a=areaById(cur);
-list.forEach((sp,i)=>{const n=Math.min(S.owned[sp.id],sp.size<20?6:3);for(let k=0;k<n;k++){const depth=.25+Math.random()*.75;entities.push({sp,x:Math.random(),y:.25+Math.random()*.6,depth,dir:Math.random()<.5?-1:1,ph:Math.random()*9,mode:sp.land?'land':'water',timer:Math.random()*8})}});
-if(!entities.length)entities=[];bubbles=Array.from({length:35},()=>({x:Math.random(),y:Math.random(),r:1+Math.random()*3,s:.02+Math.random()*.05}));}
+list.forEach((sp,i)=>{const n=Math.min(S.owned[sp.id],sp.size<20?6:3);
+ // Species-typical layer: bottom dwellers hug the sand, jellyfish drift
+ // mid-water, small fish school at one shared depth/heading per species.
+ const bottom=['crab','shrimp','lobster','octopus','star','urchin','isopod','cucumber','sponge','tunicate'].includes(sp.type);
+ const homeY=bottom?.88+Math.random()*.07:sp.type==='jelly'?.42+Math.random()*.25:.30+Math.random()*.45;
+ const schoolDir=Math.random()<.5?-1:1,schoolDepth=.45+Math.random()*.45,schoolX=.25+Math.random()*.5;
+ for(let k=0;k<n;k++){const schooling=sp.size<25&&n>1;
+  entities.push({sp,x:schooling?schoolX+(k-(n-1)/2)*.035:Math.random(),
+   y:homeY+(schooling?(k%2?.018:-.018):0),homeY,
+   depth:schooling?schoolDepth+(k%3)*.04:.25+Math.random()*.75,
+   dir:schooling?schoolDir:(Math.random()<.5?-1:1),ph:Math.random()*9,
+   mode:sp.land?'land':'water',landF:sp.land?1:0,timer:4+Math.random()*8})}});
+bubbles=Array.from({length:cur==='deep'?12:30},()=>({x:Math.random(),y:Math.random(),r:.8+Math.random()*2.6,s:.015+Math.random()*.04}));}
 spawn();if(window.preloadArea)preloadArea(cur);
 // audio: synth BGM + soft murmur noise + sfx, first tap enables
 let AC,master;function audio(){if(AC)return;try{AC=new(window.AudioContext||window.webkitAudioContext)();master=AC.createGain();master.gain.value=S.muted?0:S.volume;const comp=AC.createDynamicsCompressor();comp.threshold.value=-20;comp.ratio.value=5;master.connect(comp).connect(AC.destination);
-const notes=[261.6,329.6,392,493.9,392,329.6];let i=0;setInterval(()=>{if(!AC||S.muted)return;const o=AC.createOscillator(),g=AC.createGain();o.type='sine';o.frequency.value=notes[i++%notes.length];g.gain.setValueAtTime(.024,AC.currentTime);g.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+2.4);o.connect(g).connect(master);o.start();o.stop(AC.currentTime+2.5)},2400);
+const notes=[261.6,329.6,392,493.9,392,329.6];let i=0;setInterval(()=>{if(!AC||S.muted||document.hidden)return;const o=AC.createOscillator(),g=AC.createGain();o.type='sine';o.frequency.value=notes[i++%notes.length];g.gain.setValueAtTime(.024,AC.currentTime);g.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+2.4);o.connect(g).connect(master);o.start();o.stop(AC.currentTime+2.5)},2400);
 const len=AC.sampleRate*2,buf=AC.createBuffer(1,len,AC.sampleRate),d=buf.getChannelData(0);for(let j=0;j<len;j++)d[j]=(Math.random()*2-1)*.25;
 const src=AC.createBufferSource();src.buffer=buf;src.loop=true;const f=AC.createBiquadFilter();f.type='bandpass';f.frequency.value=500;const g=AC.createGain();g.gain.value=.007;src.connect(f).connect(g).connect(master);src.start();
 const wsrc=AC.createBufferSource();wsrc.buffer=buf;wsrc.loop=true;wsrc.playbackRate.value=.42;
@@ -468,8 +498,8 @@ function footstep(loud,onStairs,onLanding){
    for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,1.6)}
   const src=AC.createBufferSource();src.buffer=noiseBuf;
   const bp=AC.createBiquadFilter();bp.type='bandpass';bp.Q.value=onStairs?.8:1.15;
-  bp.frequency.value=(onStairs?520:onLanding?760:980)*(stepSide>0?1:.88)*(run?1.12:1);
-  const ng=AC.createGain();ng.gain.setValueAtTime(run?.16:.10,t0);
+  bp.frequency.value=(onStairs?520:onLanding?760:980)*(stepSide>0?1:.88);
+  const ng=AC.createGain();ng.gain.setValueAtTime(.10,t0);
   ng.gain.exponentialRampToValueAtTime(.0001,t0+(onStairs?.16:.10));
   src.connect(bp).connect(ng).connect(master);src.start(t0);src.stop(t0+.18);
   const o=AC.createOscillator(),g=AC.createGain();o.type='sine';
@@ -1189,7 +1219,7 @@ function drawCorridor(W,H,t){
   const f=clamp((rp-mapRoute[i])/Math.max(.01,mapRoute[i+1]-mapRoute[i]),0,1);
   return[lerp(mapPts[i][0],mapPts[i+1][0],f),lerp(mapPts[i][1],mapPts[i+1][1],f)]};
  ctx.save();ctx.textAlign='center';
- const mx0=W-118,my0=34,ms=15;
+ const mx0=W-118,my0=104,ms=15;
  ctx.fillStyle='rgba(5,22,36,.55)';rr(mx0-30,my0-16,108,68,12);ctx.fill();
  ctx.strokeStyle='rgba(201,163,92,.5)';ctx.lineWidth=1.2;ctx.stroke();
  ctx.strokeStyle='rgba(190,228,250,.75)';ctx.lineWidth=3;ctx.lineJoin='round';ctx.lineCap='round';
@@ -1248,15 +1278,29 @@ function drawHall(W,H,t,top,bot,tankX,tankW,ap){
  for(let i=0;i<5;i++){const f=((i+scroll)/5),y=lerp(H,bot,Math.pow(f,1.7));
   ctx.strokeStyle=`rgba(200,230,250,${.05+.20*f})`;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
 }
-function draw(ts){requestAnimationFrame(draw);const t=ts/1000,dt=Math.min(.05,t-(lastT||t));lastT=t;const W=cv.clientWidth,H=cv.clientHeight;if(!W)return;if(cv.width!==W*Math.min(devicePixelRatio||1,2))resize();
+let lastDrawTs=0;
+function draw(ts){requestAnimationFrame(draw);
+ // Behind a modal sheet (or hidden tab) the hall only needs a slow refresh:
+ // saves battery and keeps the sheet itself buttery on iPhone.
+ if(document.hidden)return;
+ if(!modal.hidden&&ts-lastDrawTs<90)return;
+ const frameMs=lastDrawTs?ts-lastDrawTs:16;lastDrawTs=ts;
+ // Adaptive resolution: if frames run long, step the pixel ratio down
+ // (2 -> 1.5 -> 1.25) instead of letting walking stutter; recover slowly.
+ frameMsAvg=frameMsAvg*.92+Math.min(80,frameMs)*.08;qualityCooldown-=frameMs;
+ if(qualityCooldown<=0){
+  if(frameMsAvg>26&&qualityDpr>1.25){qualityDpr=qualityDpr>1.5?1.5:1.25;qualityCooldown=4000;resize()}
+  else if(frameMsAvg<15&&qualityDpr<Math.min(devicePixelRatio||1,2)){qualityDpr=Math.min(devicePixelRatio||1,qualityDpr+.25);qualityCooldown=8000;resize()}}
+ const t=ts/1000,dt=Math.min(.05,t-(lastT||t));lastT=t;const W=cv.clientWidth,H=cv.clientHeight;if(!W)return;
+ if(cv.width!==Math.round(W*qualityDpr))resize();
 // first-person: joystick walks/runs the corridor; frontal view steps to the glass
 updateMovement(dt);
 if(mode==='view')approach+=(approachTarget-approach)*Math.min(1,dt*3.4);
 viewTrans=Math.max(0,viewTrans-dt*1.7);
 const moving=speedNorm>.04;
 const bobAmp=3.4;
-const bob=(moving?Math.sin(stepPhase)*bobAmp*(.4+speedNorm):Math.sin(t*1.4)*.8)*(1-sitF*.85); // head bob / breathing, calm when seated
-const roll=moving?Math.sin(stepPhase*.5)*.006:0;
+const bob=(calmMotion()?0:(moving?Math.sin(stepPhase)*bobAmp*(.4+speedNorm):Math.sin(t*1.4)*.8))*(1-sitF*.85); // head bob / breathing, calm when seated
+const roll=(moving&&!calmMotion())?Math.sin(stepPhase*.5)*.006:0;
 if(mode==='walk'){ctx.save();ctx.translate(W/2,H/2+bob);ctx.rotate(roll);ctx.translate(-W/2,-H/2);
  drawCorridor(W,H,t);ctx.restore();return}
 const a=areaById(cur),landH=a.land?H*a.land:0,waterY=landH;
@@ -1320,13 +1364,29 @@ let w=len/tScale,h=len*.5/tScale;
 if(sp.type==='penguin'){if(e.mode==='land'){h=len/tScale;w=h*.58}else{w=len/tScale;h=len*.34/tScale}}
 else if(sp.type==='jelly')h=len*.92/tScale;
 else if(sp.type==='capybara')h=len*.52/tScale;
-const speed=creatureSpeedFrac(sp,e.mode,dim.w)*(.55+e.depth*.45);
-if(sp.land){if(e.timer<0){e.mode=e.mode==='land'?'water':'land';e.timer=5+Math.random()*7;if(e.mode==='land')e.x=.25+Math.random()*.5}
- if(e.mode==='land'){e.x+=e.dir*speed*.55*dt;if(e.x<.08||e.x>.92)e.dir*=-1;e.y=(waterY-8)/H}
- else{e.x+=e.dir*speed*dt;if(e.x<.05||e.x>.95)e.dir*=-1;e.y=Math.min(.92,(waterY+55)/H+Math.sin(t*.55+e.ph)*.014)}}
-else if(sp.type==='garden_eel'){e.x=e.x;e.y=.96;e.dir=1}
-else{e.x+=e.dir*speed*dt;if(e.x<.04||e.x>.96)e.dir*=-1;const minY=(waterY+42)/H;e.y+=Math.sin(t*.4+e.ph)*.00035;e.y=Math.max(minY,Math.min(.9,e.y))}
-const x=e.x*W-yaw*W*(.02+e.depth*.16),y=e.y*H+(sp.land&&e.mode==='land'?-h*.45:Math.sin(t*.9+e.ph)*2/yScale);
+const speed=creatureSpeedFrac(sp,e.mode,dim.w)*(.55+e.depth*.45)*(calmMotion()?.65:1);
+// Fresh food draws nearby fish in (gentle steering, no teleporting).
+const foodPull=foods.length&&!sp.land&&sp.size<160?foods[0].x:null;
+if(sp.land){if(e.timer<0){e.mode=e.mode==='land'?'water':'land';e.timer=6+Math.random()*8}
+ // landF eases 0..1 so animals climb in/out instead of popping between poses
+ e.landF+=(((e.mode==='land')?1:0)-e.landF)*Math.min(1,dt*1.6);
+ e.x+=e.dir*speed*(e.mode==='land'?.5:1)*dt;if(e.x<.08||e.x>.92)e.dir*=-1;
+ const landY=(waterY-8)/H,swimY=Math.min(.92,(waterY+55)/H+Math.sin(t*.55+e.ph)*.012);
+ e.y=swimY+(landY-swimY)*e.landF}
+else if(sp.type==='garden_eel'){e.y=.96;e.dir=1;
+ // retracts a little when you press close to the glass
+ e.retract=(e.retract||0)+(((ap>.72)?1:0)-(e.retract||0))*Math.min(1,dt*3)}
+else{let spMul=1;
+ if(foodPull!=null){const dx=foodPull-e.x;if(Math.abs(dx)>.03){e.dir=dx>0?1:-1;spMul=1.5}}
+ e.x+=e.dir*speed*spMul*dt;if(e.x<.04||e.x>.96)e.dir*=-1;
+ const minY=(waterY+42)/H;
+ const targetY=foodPull!=null?Math.max(minY,Math.min(.8,e.homeY-.12)):e.homeY;
+ e.y+=(targetY-e.y)*Math.min(1,dt*.5)+Math.sin(t*.4+e.ph)*.0003;
+ if(sp.type==='jelly')e.y+=Math.sin(t*1.25+e.ph)*.0009; // pulse drift
+ e.y=Math.max(minY,Math.min(.94,e.y))}
+const x=e.x*W-yaw*W*(.02+e.depth*.16),
+ y=e.y*H+(sp.land?-h*.45*e.landF:Math.sin(t*.9+e.ph)*2/yScale)
+  +(sp.type==='garden_eel'?(e.retract||0)*h*.45:0);
 // cast shadow on the tank floor: grounds the fish in the volume
 ctx.save();ctx.fillStyle=`rgba(2,16,30,${.08+e.depth*.20})`;
 ctx.beginPath();ctx.ellipse(x+w*.05,H*.968,w*.46,Math.max(1.2/tScale,w*.05),0,0,7);ctx.fill();ctx.restore();
@@ -1334,7 +1394,11 @@ ctx.save();ctx.translate(x,y);ctx.scale(1,yComp);ctx.globalAlpha=1; // never tra
 ctx.shadowColor='rgba(0,0,0,.35)';ctx.shadowBlur=10*e.depth/tScale;ctx.shadowOffsetY=8*e.depth/tScale;
 if(e.depth<.45)ctx.filter='blur(1.2px) saturate(.75) brightness(1.05)';else if(e.depth>.85)ctx.filter='saturate(1.15)';
 fishShape(e,w,h,t);ctx.restore()});
-if(!entities.length){ctx.fillStyle='#ffffffdd';ctx.font='bold 17px sans-serif';ctx.textAlign='center';ctx.fillText('空き水槽',W/2,H*.55)}
+if(!entities.length){ctx.save();ctx.textAlign='center';
+ ctx.fillStyle='rgba(5,22,36,.82)';rr(W/2-104,H*.52,208,46,12);ctx.fill();
+ ctx.strokeStyle='rgba(201,163,92,.75)';ctx.lineWidth=1.3;ctx.stroke();
+ ctx.fillStyle='#fdf6e3';ctx.font='600 16px "Hiragino Mincho ProN","Yu Mincho",serif';
+ ctx.fillText('この水槽は準備中',W/2,H*.52+29);ctx.restore()}
 ctx.restore(); // un-clip tank
 // --- tank depth: inner side walls, floor, water surface, glass sheen ---
 ctx.save();rr(tankX,top,tankW,tankH,lerp(20,6,ap));ctx.clip();
@@ -1432,14 +1496,14 @@ if(ap<.82){ctx.save();ctx.globalAlpha=Math.min(1,(.82-ap)/.5)*.97;
 // sign plate above the tank + hall minimap + controls hint
 ctx.save();ctx.textAlign='center';
 if(ap<.86){ctx.globalAlpha=Math.min(1,(.86-ap)/.3);
- ctx.fillStyle='rgba(5,22,36,.9)';rr(W*.5-118,Math.max(4,top-52),236,44,12);ctx.fill();
+ ctx.fillStyle='rgba(5,22,36,.9)';rr(W*.5-118,Math.max(92,top-52),236,44,12);ctx.fill();
  ctx.strokeStyle='rgba(201,163,92,.8)';ctx.lineWidth=1.4;ctx.stroke();
- ctx.strokeStyle='rgba(232,207,150,.35)';ctx.lineWidth=1;rr(W*.5-113,Math.max(4,top-52)+5,226,34,9);ctx.stroke();
+ ctx.strokeStyle='rgba(232,207,150,.35)';ctx.lineWidth=1;rr(W*.5-113,Math.max(92,top-52)+5,226,34,9);ctx.stroke();
  ctx.fillStyle='#fdf6e3';ctx.font='600 19px "Hiragino Mincho ProN","Yu Mincho",serif';
- ctx.fillText(a.name+(cur==='pacific'?' ・ ショープール':''),W*.5,Math.max(4,top-52)+24);
- ctx.font='11px sans-serif';ctx.fillStyle='#c9a35c';ctx.fillText(a.desc,W*.5,Math.max(4,top-52)+38);
+ ctx.fillText(a.name+(cur==='pacific'?' ・ ショープール':''),W*.5,Math.max(92,top-52)+24);
+ ctx.font='11px sans-serif';ctx.fillStyle='#c9a35c';ctx.fillText(a.desc,W*.5,Math.max(92,top-52)+38);
  ctx.globalAlpha=1}
-AREAS.forEach((ar,i)=>{const mx2=W*.5+(i-(AREAS.length-1)/2)*30,my=H-176;
+AREAS.forEach((ar,i)=>{const mx2=W*.5+(i-(AREAS.length-1)/2)*30,my=H-196;
  ctx.fillStyle=i===areaIndex(cur)?'#ffb020':'rgba(255,255,255,.45)';
  ctx.beginPath();ctx.arc(mx2,my,i===areaIndex(cur)?6.5:4.2,0,7);ctx.fill()});
 
@@ -1701,8 +1765,8 @@ function drawShow(W,H,t){
  ctx.fillStyle='rgba(5,22,36,.78)';rr(W*.5-104,12,208,46,13);ctx.fill();
  ctx.strokeStyle='rgba(201,163,92,.85)';ctx.lineWidth=1.4;ctx.stroke();
  ctx.fillStyle='#fdf6e3';ctx.font='600 16px "Hiragino Mincho ProN","Yu Mincho",serif';
- ctx.fillText(showAnim.title,W*.5,33);
- ctx.font='11px sans-serif';ctx.fillStyle='#e8cf96';ctx.fillText(actName,W*.5,50);
+ ctx.fillText(showAnim.title,W*.5,98);
+ ctx.font='11px sans-serif';ctx.fillStyle='#e8cf96';ctx.fillText(actName,W*.5,115);
  acts.forEach((_,i)=>{ctx.fillStyle=i===ai?'#ffb020':'rgba(255,255,255,.5)';
   ctx.beginPath();ctx.arc(W*.5+(i-(acts.length-1)/2)*16,68,i===ai?5:3.4,0,7);ctx.fill()});
  ctx.restore();
@@ -1771,7 +1835,9 @@ cv.addEventListener('lostpointercapture',cancelP);
 addEventListener('pointerup',e=>{if(pointers.has(e.pointerId))cancelP(e)});
 addEventListener('pointercancel',e=>{if(pointers.has(e.pointerId))cancelP(e)});
 addEventListener('blur',resetInputs);
-document.addEventListener('visibilitychange',()=>{if(document.hidden)resetInputs()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){resetInputs();
+  if(AC&&AC.state==='running')AC.suspend().catch(()=>{})}
+ else if(AC&&AC.state==='suspended'&&!S.muted)AC.resume().catch(()=>{})});
 cv.addEventListener('wheel',e=>{e.preventDefault();
  if(mode==='view')approachTarget=clamp01(approachTarget+(e.deltaY<0?.13:-.13));
  else if(!sitting)pos=clamp(pos+(e.deltaY<0?.22:-.22)*Math.cos(yaw),ROUTE_MIN,ROUTE_MAX)},{passive:false});
@@ -1803,7 +1869,7 @@ cv.addEventListener('wheel',e=>{e.preventDefault();
  addEventListener('keydown',e=>{const k=e.key.toLowerCase();
   if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k))e.preventDefault();
   if(k!=='shift')keys.add(k);
-  if(k==='escape'&&mode==='view')exitView();
+  if(k==='escape'){if(!modal.hidden)closeModal();else if(mode==='view')exitView()}
   if(k==='e'&&mode==='walk'){if(sitting)standUp();else sitDown(nearestBench())}});
  addEventListener('keyup',e=>{const k=e.key.toLowerCase();
   keys.delete(k)});
@@ -1817,24 +1883,41 @@ function doGacha(kind,count){const cost=kind==='premium'?(count===10?9000:750):(
 if(S.coins<cost)return toast('コインが足りない（あと'+(cost-S.coins)+'）');
 if(totalCount()+count>capacity()+20)return toast('水槽がいっぱい。経営でスタッフを増やして容量アップ');
 S.coins-=cost;let pool=kind==='area'?SPECIES.filter(s=>s.area===cur):SPECIES;let results=[];
-for(let i=0;i<count;i++){let sp=pick(pool,kind==='premium');results.push(sp)}
-if(kind==='premium'&&count===10){const un=SPECIES.filter(s=>!S.owned[s.id]);if(un.length)results[0]=un[Math.floor(Math.random()*un.length)];
-if(!results.some(s=>s.rarity>=3))results[1]=pick(SPECIES.filter(s=>s.rarity>=3),true)}
+for(let i=0;i<count;i++){let sp=pick(pool,kind==='premium');
+ // Premium pity: a rarity-4 is guaranteed by the 15th premium pull.
+ if(kind==='premium'){S.pity++;if(S.pity>=15&&sp.rarity<4)sp=pick(SPECIES.filter(x=>x.rarity===4),true);
+  if(sp.rarity===4)S.pity=0}
+ results.push(sp)}
+if(kind==='premium'&&count===10){const un=SPECIES.filter(s=>!S.owned[s.id]);
+ if(un.length){const g=un[Math.floor(Math.random()*un.length)];results[0]=g;
+  // the guaranteed unowned species must not also appear as a duplicate slot
+  for(let i=1;i<results.length;i++)if(results[i].id===g.id)results[i]=pick(pool.filter(x=>x.id!==g.id),true)}
+ if(!results.some(s=>s.rarity>=3))results[1]=pick(SPECIES.filter(s=>s.rarity>=3),true)}
 if(count===10&&kind!=='premium'&&!results.some(s=>s.rarity>=2))results[0]=pick(pool.filter(s=>s.rarity>=2),false);
-let refund=0;results.forEach(sp=>{if(S.owned[sp.id]&&Math.random()<0){} if(!S.discovered.includes(sp.id))S.discovered.push(sp.id);
-if(S.owned[sp.id]>=3){const v=Math.min(900,Math.floor(200+sp.rarity*80));refund+=v}else S.owned[sp.id]=(S.owned[sp.id]||0)+1});
+const before=new Set(S.discovered);let refund=0;
+results.forEach(sp=>{if(!S.discovered.includes(sp.id))S.discovered.push(sp.id);
+ if(S.owned[sp.id]>=3){const v=Math.min(900,Math.floor(200+sp.rarity*80));refund+=v}
+ else S.owned[sp.id]=(S.owned[sp.id]||0)+1});
 S.coins+=refund;S.happy=Math.min(100,S.happy+3);spawn();save();cheer();
-openModal(`<h2>ガチャ結果</h2><div class="result">${results.map(s=>`<div class="rare${s.rarity} resultRow"><span class="speciesMini">${speciesArt(s,true)}</span><span>${rarityName(s.rarity)} ${s.name} <span class="small">${areaById(s.area).name}</span></span></div>`).join('')}</div>${refund?`<p>重複変換 +${refund}コイン</p>`:''}<button type="button" class="btn" data-close-modal>水槽を見る</button>`)}
+openModal(`<h2>ガチャ結果</h2><div class="result">${results.map(s=>`<div class="rare${s.rarity} resultRow"><span class="speciesMini">${speciesArt(s,true)}</span><span>${before.has(s.id)?'':'<b class="newBadge">NEW</b> '}${rarityName(s.rarity)} ${s.name} <span class="small">${areaById(s.area).name}</span></span></div>`).join('')}</div>${refund?`<p>重複変換 +${refund}コイン</p>`:''}<button type="button" class="btn" data-close-modal>水槽を見る</button>`)}
 function gachaUI(){openModal(`<h2>ガチャ</h2><p>コイン ${Math.floor(S.coins).toLocaleString()}｜図鑑 ${S.discovered.length}/143</p>
 <button class="btn" onclick="doGacha('normal',1)">通常 1回 250</button><button class="btn" onclick="doGacha('normal',10)">通常 10連 2,250（星2以上1体確定）</button>
 <button class="btn alt" onclick="doGacha('area',1)">${areaById(cur).name}エリア指定 1回 250</button><button class="btn alt" onclick="doGacha('area',10)">${areaById(cur).name}エリア指定 10連 2,250</button>
-<h3>プレミアムガチャ</h3><p class="small">星2 55% / 星3 33% / 星4 12%。10連は未所持1体＋星3以上1体確定。</p>
+<h3>プレミアムガチャ</h3><p class="small">星2 55% / 星3 33% / 星4 12%。10連は未所持1体＋星3以上1体確定。星4は15回以内に確定（あと${15-S.pity}回）。</p>
 <button class="btn" onclick="doGacha('premium',1)">プレミアム 1回 750</button><button class="btn" onclick="doGacha('premium',10)">プレミアム 10連 9,000（未所持確定）</button>`)}
 function feedUI(){const list=ownedList().filter(s=>s.area===cur);openModal(`<h2>${areaById(cur).name}の餌やり</h2>${list.length?list.map(s=>`<div class="card"><div class="decorThumb">${speciesArt(s,true)}</div><b>${s.name}</b><span class="small">餌: ${s.food}｜満腹 ${Math.round(S.full[s.id]||50)}%</span><button class="btn" onclick="feedOne('${s.id}')">餌をあげる</button></div>`).join(''):'<p>このエリアに生き物がいないよ。</p>'}
 <button class="btn alt" onclick="feedAll()">このエリア全員に餌（100コイン）</button>`)}
-function feedOne(id){S.full[id]=100;S.happy=Math.min(100,S.happy+2);const sp=byId(id);for(let i=0;i<14;i++)foods.push({x:.2+Math.random()*.6,y:Math.random()*.25,t:performance.now()/1000});save();sfx(880);toast(sp.name+'に'+sp.food);closeModal()}
-function feedAll(){if(S.coins<100)return toast('コイン不足');S.coins-=100;ownedList().filter(s=>s.area===cur).forEach(s=>S.full[s.id]=100);for(let i=0;i<40;i++)foods.push({x:Math.random(),y:Math.random()*.3,t:performance.now()/1000});save();sfx(880);closeModal();toast('餌やり完了')}
-function dexUI(){openModal(`<h2>図鑑 ${S.discovered.length}/143</h2><div class="grid">${SPECIES.map(s=>{const got=S.discovered.includes(s.id);return `<div class="card"><div class="decorThumb">${speciesArt(s,got)}</div><b>${got?s.name:'？？？'}</b><span class="small">${areaById(s.area).name}｜${rarityName(s.rarity)}<br>${got?s.desc+'<br>大きさ約'+s.size+'cm｜餌 '+s.food:'未発見。エリア指定ガチャで狙える'}</span>${got&&S.owned[s.id]>=2?`<button class="btn" onclick="breed('${s.id}')">繁殖</button>`:''}${got?`<button class="btn alt" onclick="grow('${s.id}')">育てる Lv${S.levels[s.id]||1}</button>`:''}</div>`}).join('')}</div>`)}
+function feedOne(id){if((S.full[id]||50)>=95)return toast('もう満腹だよ');S.full[id]=100;S.happy=Math.min(100,S.happy+2);const sp=byId(id);for(let i=0;i<14;i++)foods.push({x:.2+Math.random()*.6,y:Math.random()*.25,t:performance.now()/1000});save();sfx(880);toast(sp.name+'に'+sp.food);closeModal()}
+function feedAll(){const hungry=ownedList().filter(s=>s.area===cur&&(S.full[s.id]||50)<95);if(!hungry.length)return toast('みんな満腹だよ');if(S.coins<100)return toast('コイン不足');S.coins-=100;ownedList().filter(s=>s.area===cur).forEach(s=>S.full[s.id]=100);for(let i=0;i<40;i++)foods.push({x:Math.random(),y:Math.random()*.3,t:performance.now()/1000});save();sfx(880);closeModal();toast('餌やり完了')}
+let dexFilter='all',dexQuery='';
+function dexUI(){const list=SPECIES.filter(sp=>(dexFilter==='all'||sp.area===dexFilter)&&
+ (!dexQuery||sp.name.includes(dexQuery)));
+ const chips=[['all','全部'],...AREAS.map(a=>[a.id,a.name])].map(([id,n])=>
+  `<button type="button" class="chip${dexFilter===id?' on':''}" onclick="dexFilter='${id}';dexUI()">${n}</button>`).join('');
+ openModal(`<h2>図鑑 ${S.discovered.length}/143</h2>
+ <div class="chips">${chips}</div>
+ <input id="dexQ" type="search" placeholder="名前で探す" value="${escHtml(dexQuery)}" oninput="dexQuery=this.value.trim();dexUI();const q=document.querySelector('#dexQ');q.focus();q.setSelectionRange(q.value.length,q.value.length)">
+ <div class="grid">${list.map(sp=>{const got=S.discovered.includes(sp.id);return `<div class="card"><div class="decorThumb">${speciesArt(sp,got)}</div><b>${got?sp.name:'？？？'}</b><span class="small">${areaById(sp.area).name}｜${rarityName(sp.rarity)}<br>${got?sp.desc+'<br>大きさ約'+sp.size+'cm｜餌 '+sp.food:'未発見。エリア指定ガチャで狙える'}</span>${got&&S.owned[sp.id]>=2?`<button class="btn" onclick="breed('${sp.id}')">繁殖</button>`:''}${got?`<button class="btn alt" onclick="grow('${sp.id}')">育てる Lv${S.levels[sp.id]||1}</button>`:''}</div>`}).join('')||'<p>見つからなかったよ。</p>'}</div>`)}
 function breed(id){if(totalCount()>=capacity())return toast('水槽がいっぱい（'+totalCount()+'/'+capacity()+'）。経営で容量を増やして');S.owned[id]++;save();spawn();toast(byId(id).name+'の赤ちゃん誕生');dexUI()}
 function grow(id){const cost=200*((S.levels[id]||1));if(S.coins<cost)return toast('コイン不足');S.coins-=cost;S.levels[id]=(S.levels[id]||1)+1;S.happy=Math.min(100,S.happy+2);save();toast(byId(id).name+' Lv'+S.levels[id]+(S.levels[id]%5===0?' 進化！':''));dexUI()}
 function showUI(){if(window.preloadTrainers)preloadTrainers();const dolphin=SPECIES.find(s=>s.name==='バンドウイルカ'),orca=SPECIES.find(s=>s.name==='シャチ');
@@ -1844,33 +1927,67 @@ openModal(`<h2>ショー</h2>
 <button class="btn" ${S.owned[orca.id]?'':'disabled'} onclick="startShow('${orca.id}','シャチショー',true)">シャチショー ${S.owned[orca.id]?'':'（シャチが必要）'}</button>
 <button class="btn alt" ${cap.length?'':'disabled'} onclick="startShow('${cap.length?cap[Math.floor(Math.random()*cap.length)].id:''}','おまかせパフォーマンスショー',false)">おまかせパフォーマンス ${cap.length?'':'（ショーできる生き物が必要）'}</button>
 `)}
-function startShow(id,title,big){if(!id)return;closeModal();enterView('pacific');approach=.3;approachTarget=.3;showAnim={sp:byId(id),t:performance.now()/1000,title,big,actIdx:-1};S.coins+=big?1200:700;S.visitors+=big?300:180;S.happy=Math.min(100,S.happy+5);save();cheer();toast(title+'！ +'+(big?1200:700)+'コイン')}
-function decorUI(){openModal(`<h2>飾り（22種）</h2><div class="grid">${DECOR.map(d=>`<div class="card"><div class="decorThumb">${decorIcon(d.name)}</div><b>${d.name}</b><span class="small">${d.price}コイン</span><button class="btn" onclick="buyDecor('${d.id}')">${areaById(cur).name}に置く</button></div>`).join('')}</div>
-<h3>配置済み</h3>${S.decor.map((d,i)=>{const m=DECOR.find(x=>x.id===d.id);return `<div class="card"><span class="decorMini">${decorIcon(m.name)}</span> ${m.name}（${areaById(d.area).name}）<div class="row"><button class="btn" onclick="decorOp(${i},'big')">大きく</button><button class="btn" onclick="decorOp(${i},'small')">小さく</button><button class="btn" onclick="decorOp(${i},'rot')">回転</button><button class="btn" onclick="decorOp(${i},'del')">しまう</button></div></div>`}).join('')||'<p>まだないよ</p>'}`)}
-function buyDecor(id){const d=DECOR.find(x=>x.id===id);if(S.coins<d.price)return toast('コイン不足');S.coins-=d.price;S.decor.push({id,area:cur,x:.5,y:.78,scale:1,rot:0});S.happy=Math.min(100,S.happy+2);save();toast(d.name+'を置いた');decorUI()}
-function decorOp(i,op){const d=S.decor[i];if(op==='big')d.scale=Math.min(2,(d.scale||1)*1.2);if(op==='small')d.scale=Math.max(.4,(d.scale||1)*.85);if(op==='rot')d.rot=(d.rot||0)+.3;if(op==='del')S.decor.splice(i,1);save();decorUI()}
+function startShow(id,title,big){if(!id)return;closeModal();enterView('pacific');approach=.3;approachTarget=.3;
+ showAnim={sp:byId(id),t:performance.now()/1000,title,big,actIdx:-1};
+ const now=Date.now(),rewarded=now-(S.lastShow||0)>180000;
+ if(rewarded){S.lastShow=now;S.coins+=big?1200:700;S.visitors+=big?300:180;S.happy=Math.min(100,S.happy+5)}
+ save();cheer();toast(rewarded?title+'！ +'+(big?1200:700)+'コイン':title+'！')}
+const DECOR_AREAS={'氷山':['arctic','antarctic'],'雪だるま':['arctic','antarctic'],
+ 'サンゴ':['coral','pacific'],'イソギンチャク':['coral','pacific'],'貝殻':['coral','pacific','river','fresh'],
+ '流木':['river','fresh'],'滝':['river','fresh'],'橋':['river','fresh'],
+ '水草':['river','fresh','coral'],'海藻':['coral','pacific','arctic'],
+ '洞窟':['deep','pacific','coral'],'気泡柱':['coral','pacific','deep','fresh'],
+ '光の柱':['deep','coral','pacific']};
+const decorFits=(name,area)=>!DECOR_AREAS[name]||DECOR_AREAS[name].includes(area);
+function decorUI(){openModal(`<h2>飾り（22種）</h2><div class="grid">${DECOR.map(d=>{const fit=decorFits(d.name,cur);
+ return `<div class="card"><div class="decorThumb">${decorIcon(d.name)}</div><b>${d.name}</b><span class="small">${d.price}コイン${fit?'':'｜このエリアには合わない'}</span><button class="btn" ${fit?'':'disabled'} onclick="buyDecor('${d.id}')">${areaById(cur).name}に置く</button></div>`}).join('')}</div>
+<h3>配置済み</h3>${S.decor.map((d,i)=>{const m=DECOR.find(x=>x.id===d.id);return `<div class="card"><span class="decorMini">${decorIcon(m.name)}</span> ${m.name}（${areaById(d.area).name}）<div class="row"><button class="btn" onclick="decorOp(${i},'area')">エリア移動</button><button class="btn" onclick="decorOp(${i},'big')">大きく</button><button class="btn" onclick="decorOp(${i},'small')">小さく</button><button class="btn" onclick="decorOp(${i},'rot')">回転</button><button class="btn" onclick="decorOp(${i},'del')">しまう</button></div></div>`}).join('')||'<p>まだないよ</p>'}`)}
+function buyDecor(id){const d=DECOR.find(x=>x.id===id);if(!decorFits(d.name,cur))return toast('このエリアには合わないよ');if(S.coins<d.price)return toast('コイン不足');S.coins-=d.price;S.decor.push({id,area:cur,x:.5,y:.78,scale:1,rot:0});S.happy=Math.min(100,S.happy+2);save();toast(d.name+'を置いた');decorUI()}
+function decorOp(i,op){const d=S.decor[i];const m=DECOR.find(x=>x.id===d.id);
+ if(op==='area'){const ok=AREAS.filter(a=>decorFits(m?m.name:'',a.id));
+  const nx=ok[(ok.findIndex(a=>a.id===d.area)+1)%ok.length];d.area=nx.id;save();toast(nx.name+'へ移した');decorUI();return}if(op==='big')d.scale=Math.min(2,(d.scale||1)*1.2);if(op==='small')d.scale=Math.max(.4,(d.scale||1)*.85);if(op==='rot')d.rot=(d.rot||0)+.3;if(op==='del')S.decor.splice(i,1);save();decorUI()}
 function manageUI(){const score=S.discovered.length*100+totalCount()*10+Math.floor(S.coins/100);
 openModal(`<h2>経営</h2><p>来館者 ${S.visitors}｜幸福 ${Math.round(S.happy)}%｜水質 ${Math.round(S.water)}%<br>容量 ${totalCount()}/${capacity()}匹｜スコア ${score.toLocaleString()}</p>
 <label>入館料（円）<input id="adm" type="number" value="${S.admission}" min="0" max="5000" step="100"></label><button class="btn" onclick="setAdmission()">入館料を設定</button>
 <button class="btn" onclick="hire()">スタッフを増やす（3,000コイン）現在${S.staff}人・容量+10</button>
 <button class="btn alt" onclick="clean()">掃除・水質回復（200コイン）</button>
 <h3>ミッション</h3>${[['図鑑30種',S.discovered.length>=30,1000],['図鑑80種',S.discovered.length>=80,3000],['図鑑143種',S.discovered.length>=143,10000],['飾り5個',S.decor.length>=5,1000],['来館1000人',S.visitors>=1000,2000]].map((m,i)=>`<div class="card">${m[0]}：${m[1]?'達成':'未達成'} <button class="btn" ${m[1]&&!S.claimed.includes(i)?'':'disabled'} onclick="claim(${i},${m[2]})">${S.claimed.includes(i)?'受取済':'報酬 '+m[2]}</button></div>`).join('')}
-<h3>自分の記録</h3><p>${S.name}｜図鑑 ${S.discovered.length}/143｜${totalCount()}匹｜${Math.floor(S.coins).toLocaleString()}コイン｜${score.toLocaleString()}点</p>`)}
+<h3>自分の記録</h3><p>${escHtml(S.name)}｜図鑑 ${S.discovered.length}/143｜${totalCount()}匹｜${Math.floor(S.coins).toLocaleString()}コイン｜${score.toLocaleString()}点</p>`)}
 function setAdmission(){S.admission=Math.max(0,Math.min(5000,+$('#adm').value||0));save();toast('入館料 '+S.admission+'円')}
 function hire(){if(S.coins<3000)return toast('コイン不足');S.coins-=3000;S.staff++;save();manageUI()}
 function clean(){if(S.coins<200)return toast('コイン不足');S.coins-=200;S.water=100;S.happy=Math.min(100,S.happy+3);save();manageUI()}
 function claim(i,v){S.claimed.push(i);S.coins+=v;save();manageUI()}
 function photoUI(){openModal(`<h2>写真モード</h2><button class="btn" onclick="takePhoto()">写真を撮る</button>`)}
-async function takePhoto(){closeModal();await new Promise(r=>setTimeout(r,80));cv.toBlob(async b=>{const f=new File([b],'aquarium.png',{type:'image/png'});if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:S.name});return}catch(e){}}
-const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='aquarium.png';a.click()},'image/png')}
-function settingsUI(){openModal(`<h2>設定</h2><label>水族館名<input id="aqname" value="${S.name}"></label><button class="btn" onclick="setName()">名前を変更</button>
-<label>音量<input id="vol" type="range" min="0" max="100" value="${S.volume*100}"></label><button class="btn" onclick="setVol()">音量を設定</button>
+async function takePhoto(){closeModal();await new Promise(r=>setTimeout(r,140));
+ sfx(1320,.06);setTimeout(()=>sfx(880,.08),70);
+ const flash=document.createElement('div');flash.className='photoFlash';document.body.appendChild(flash);
+ requestAnimationFrame(()=>{flash.style.opacity='0'});setTimeout(()=>flash.remove(),420);
+ const out=document.createElement('canvas');out.width=cv.width;out.height=cv.height;
+ const octx=out.getContext('2d');octx.drawImage(cv,0,0);
+ const d=qualityDpr,plateH=54*d;
+ octx.fillStyle='rgba(5,22,36,.88)';octx.fillRect(0,out.height-plateH,out.width,plateH);
+ octx.fillStyle='#c9a35c';octx.fillRect(0,out.height-plateH,out.width,2*d);
+ octx.fillStyle='#fdf6e3';octx.textAlign='left';
+ octx.font=`600 ${19*d}px "Hiragino Mincho ProN","Yu Mincho",serif`;
+ octx.fillText(S.name,18*d,out.height-20*d);
+ octx.textAlign='right';octx.font=`${13*d}px sans-serif`;octx.fillStyle='#c9a35c';
+ octx.fillText(areaById(cur).name+'　'+new Date().toLocaleDateString('ja-JP'),out.width-18*d,out.height-20*d);
+ out.toBlob(async b=>{if(!b)return toast('写真を撮れなかった');
+  const name='aquarium-'+new Date().toISOString().slice(0,10)+'.png';
+  const f=new File([b],name,{type:'image/png'});
+  if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:S.name});return}catch(e){if(e&&e.name==='AbortError')return}}
+  const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000)},'image/png')}
+function settingsUI(){openModal(`<h2>設定</h2><label>水族館名<input id="aqname" maxlength="24" value="${escHtml(S.name)}"></label><button class="btn" onclick="setName()">名前を変更</button>
+<label>音量<input id="vol" type="range" min="0" max="100" value="${Math.round(S.volume*100)}" oninput="setVol()"></label>
 <button class="btn alt" onclick="toggleMute()">${S.muted?'音を出す':'ミュート'}</button>
+<button class="btn alt" onclick="toggleCalm()">${S.calm?'動きを通常に戻す':'動きを穏やかにする'}</button>
 
 <button class="btn" onclick="tutorial(0)">チュートリアルを見る</button>
 <button class="btn" style="background:#c0392b" onclick="resetGame()">セーブをリセット</button>`)}
-function setName(){S.name=$('#aqname').value.trim()||S.name;save();toast('名前を変更した')}
+function setName(){S.name=($('#aqname').value.trim()||S.name).slice(0,24);save();toast('名前を変更した')}
 function setVol(){S.volume=$('#vol').value/100;if(master)master.gain.value=S.muted?0:S.volume;save()}
+function toggleCalm(){S.calm=!S.calm;save();settingsUI();toast(S.calm?'動きを穏やかにした':'動きを通常に戻した')}
 function toggleMute(){S.muted=!S.muted;if(master)master.gain.value=S.muted?0:S.volume;save();settingsUI()}
 function resetGame(){if(confirm('本当にリセットしますか？')){localStorage.removeItem('aquarium-save-v1');location.reload()}}
 const tut=[['ようこそ','館内を歩いて、水槽を眺めよう。'],['ガチャで集める','通常・エリア指定・プレミアムガチャで143種を集めよう。'],['来館者とコイン','来館者が増えるとコインが貯まります。飾りとショーで人気アップ。'],['餌とお世話','エリアごとに餌をあげて、水質と幸福を保とう。']];
@@ -1880,7 +1997,14 @@ $('#nameBtn').onclick=settingsUI;$('#dayBtn').onclick=()=>{S.night=!S.night;save
 $('#soundBtn').onclick=()=>{audio();toggleMute();closeModal()};
 // visitors / economy tick + speech
 const speeches=['ペンギンかわいい！','ジンベエザメ大きい！','チンアナゴいた！','また来たいね','ショー楽しみ！'];
-setInterval(()=>{const gain=Math.round((S.admission/100)*(1+S.decor.length*.08)*(S.happy/70));S.coins+=gain;S.visitors+=Math.max(1,Math.round(gain/3));S.water=Math.max(35,S.water-.4);S.happy=Math.max(30,Math.min(100,S.happy+(S.water>70?.2:-.4)));const bb=$('#bubble');if(Math.random()<.55){bb.textContent=speeches[Math.floor(Math.random()*speeches.length)];
-bb.style.opacity=1;setTimeout(()=>bb.style.opacity=0,4200)}save()},15000);
+setInterval(()=>{if(document.hidden)return;
+ const gain=Math.round((S.admission/100)*(1+S.decor.length*.08)*(S.happy/70));
+ S.coins+=gain;S.visitors+=Math.max(1,Math.round(gain/3));
+ S.water=Math.max(35,S.water-.4);
+ Object.keys(S.full).forEach(id=>{S.full[id]=Math.max(0,(S.full[id]||50)-1.2)});
+ const avgFull=ownedList().length?ownedList().reduce((a,sp)=>a+(S.full[sp.id]||50),0)/ownedList().length:70;
+ S.happy=Math.max(30,Math.min(100,S.happy+(S.water>70?.2:-.4)+(avgFull>60?.15:avgFull<35?-.3:0)));
+ const bb=$('#bubble');if(Math.random()<.4){bb.textContent=speeches[Math.floor(Math.random()*speeches.length)];
+  bb.style.opacity=1;setTimeout(()=>bb.style.opacity=0,4200)}save()},15000);
 resize();renderHead();if(!S.tutorial)setTimeout(()=>tutorial(0),500);
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
