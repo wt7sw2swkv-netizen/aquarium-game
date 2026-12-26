@@ -34,6 +34,44 @@ const keys=new Set();
 // 115/170 of a 170cm visitor, and a 700cm orca is 700/170 of that visitor.
 // Apparent size changes only through true perspective (distance / depth).
 function realLengthPx(sizeCm,pxPerCm){return Math.max(0,sizeCm)*pxPerCm}
+// Natural, unhurried movement: body-lengths per second by kind of animal.
+function creaturePace(sp,mode){
+ const ty=sp.type||'fish';
+ if(ty==='garden_eel'||ty==='star'||ty==='urchin')return .012;
+ if(ty==='jelly')return .07;
+ if(ty==='turtle')return .16;
+ if(ty==='octopus'||ty==='squid')return .14;
+ if(ty==='crab'||ty==='shrimp'||ty==='lobster')return .11;
+ if(ty==='capybara')return mode==='land'?.20:.26;
+ if(ty==='penguin')return mode==='land'?.30:.52;
+ if(ty==='otter')return mode==='land'?.30:.42;
+ if(ty==='seal'||ty==='sealion'||ty==='walrus')return mode==='land'?.16:.40;
+ if(ty==='bear'||ty==='fox')return .24;
+ if(ty==='whale')return .20;
+ if(ty==='orca')return .34;
+ if(ty==='dolphin')return .46;
+ if(ty==='shark')return .30;
+ if(ty==='ray')return .26;
+ if(sp.size>300)return .24;
+ if(sp.size>80)return .36;
+ if(sp.size>25)return .48;
+ return .58}
+function creatureSpeedFrac(sp,mode,tankWidthCm){
+ // fraction of tank width per second, capped so giants glide, not race
+ const raw=sp.size*creaturePace(sp,mode)/Math.max(200,tankWidthCm);
+ const cap=sp.size>500?.020:sp.size>150?.026:sp.size>50?.032:.040;
+ return Math.max(.004,Math.min(cap,raw))}
+function wagFreq(sp,mode){
+ const ty=sp.type||'fish';
+ if(ty==='jelly')return 1.25;
+ if(ty==='garden_eel')return .85;
+ if(ty==='ray')return 1.15;
+ if(ty==='penguin')return mode==='land'?3.0:1.9;
+ if(ty==='turtle')return 1.1;
+ if(sp.size>300)return 1.15;
+ if(sp.size>80)return 1.65;
+ if(sp.size>25)return 2.15;
+ return 2.7}
 // Physical tank dimensions (cm): window width / height / water depth.
 const TANK_DIM={river:{w:520,h:210,d:185},fresh:{w:760,h:240,d:225},
  coral:{w:820,h:260,d:245},pacific:{w:2600,h:400,d:540},deep:{w:900,h:300,d:285},
@@ -50,7 +88,25 @@ const ZONES=[
  {id:'D',name:'2F 南極ホール',floor:2,floorY:3.2,from:6.48,to:ROUTE_MAX,areas:[6],turn:0,next:'出口・展望'}];
 const zoneAt=s=>ZONES.find(z=>s>=z.from&&s<z.to)||ZONES[ZONES.length-1];
 const stairFrac=s=>Math.max(0,Math.min(1,(s-3.82)/.66));
-const camHeightM=s=>{const f=stairFrac(s);return f*f*(3-2*f)*3.2}; // smooth climb
+// The stair run is physically longer than a tank slot: 9 treads (26cm) +
+// a 99cm landing + 9 treads, 20 risers of 16cm = 3.20m floor-to-floor.
+// routeZ expands that segment in world metres and shifts 2F accordingly.
+const STAIR_RUN=5.67, STAIR_EXTRA=STAIR_RUN-.66*4.2;
+const routeZ=s=>s*4.2+(s<=3.82?0:s>=4.48?STAIR_EXTRA:stairFrac(s)*STAIR_EXTRA);
+const smooth01=f=>{f=Math.max(0,Math.min(1,f));return f*f*(3-2*f)};
+// Foot height on the stairs: flat on each tread/landing, rising only as
+// you step over the nosing, so eye height clearly steps up/down.
+function stairFootHeight(s){
+ const d=stairFrac(s)*STAIR_RUN, tread=.26, rise=.16;
+ if(d<9*tread){const i=Math.floor(d/tread),f=(d-i*tread)/tread;
+  return i*rise+rise*smooth01((f-.68)/.32)}
+ if(d<9*tread+.99)return 10*rise; // landing plateau
+ const d2=d-(9*tread+.99);
+ if(d2<9*tread){const i=Math.floor(d2/tread),f=(d2-i*tread)/tread;
+  return (10+i)*rise+rise*smooth01((f-.68)/.32)}
+ return 3.2}
+const camHeightM=s=>s<=3.82?0:s>=4.48?3.2:stairFootHeight(s);
+const wrapYaw=a=>Math.atan2(Math.sin(a),Math.cos(a));
 let lastZoneId=zoneAt(pos).id, turnYaw=0, zoneToastAt=0;
 let walkX=AREA_POS[Math.max(0,AREAS.findIndex(a=>a.id===cur))], walking=0;
 pos=Math.max(ROUTE_MIN,Math.min(ROUTE_MAX,walkX-.45)); lat=slotSide(Math.max(0,AREAS.findIndex(a=>a.id===cur)))*.30;
@@ -76,7 +132,7 @@ document.querySelectorAll('#areas button').forEach(b=>b.classList.toggle('on',b.
 $('#areas').innerHTML=AREAS.map(a=>`<button data-id="${a.id}">${a.name}</button>`).join('');
 document.querySelectorAll('#areas button').forEach(b=>b.onclick=()=>{const i=areaIndex(b.dataset.id);sfx(520);
  if(mode==='view'){setArea(b.dataset.id);walkX=AREA_POS[i];approachTarget=.5;yawTarget=0}
- else{autoZ=AREA_POS[i]-.15;yawTarget=slotSide(i)*.55;toast(areaById(b.dataset.id).name+'へ館内を歩くよ')}});
+ else{autoZ=AREA_POS[i]-.15;yawTarget=Math.abs(autoZ-pos)>.8?(autoZ>pos?0:Math.PI):slotSide(i)*.55}});
 function resize(){const r=cv.parentElement.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);cv.width=r.width*d;cv.height=r.height*d;ctx.setTransform(d,0,0,d,0,0)}addEventListener('resize',resize);
 // idle income
 (function(){const sec=Math.min(8*3600,(Date.now()-(S.last||Date.now()))/1000),gain=Math.floor(sec/60)*(20+S.admission/40)*(1+S.decor.length*.05);if(gain>10){S.coins+=gain;setTimeout(()=>toast('放置収入 +'+gain+'コイン'),600)}})();
@@ -85,17 +141,20 @@ list.forEach((sp,i)=>{const n=Math.min(S.owned[sp.id],sp.size<20?6:3);for(let k=
 if(!entities.length)entities=[];bubbles=Array.from({length:35},()=>({x:Math.random(),y:Math.random(),r:1+Math.random()*3,s:.02+Math.random()*.05}));}
 spawn();if(window.preloadArea)preloadArea(cur);
 // audio: synth BGM + soft murmur noise + sfx, first tap enables
-let AC,master;function audio(){if(AC)return;try{AC=new(window.AudioContext||window.webkitAudioContext)();master=AC.createGain();master.gain.value=S.muted?0:S.volume;master.connect(AC.destination);
-const notes=[261.6,329.6,392,493.9,392,329.6];let i=0;setInterval(()=>{if(!AC||S.muted)return;const o=AC.createOscillator(),g=AC.createGain();o.type='sine';o.frequency.value=notes[i++%notes.length];g.gain.setValueAtTime(.035,AC.currentTime);g.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+2.4);o.connect(g).connect(master);o.start();o.stop(AC.currentTime+2.5)},2400);
+let AC,master;function audio(){if(AC)return;try{AC=new(window.AudioContext||window.webkitAudioContext)();master=AC.createGain();master.gain.value=S.muted?0:S.volume;const comp=AC.createDynamicsCompressor();comp.threshold.value=-20;comp.ratio.value=5;master.connect(comp).connect(AC.destination);
+const notes=[261.6,329.6,392,493.9,392,329.6];let i=0;setInterval(()=>{if(!AC||S.muted)return;const o=AC.createOscillator(),g=AC.createGain();o.type='sine';o.frequency.value=notes[i++%notes.length];g.gain.setValueAtTime(.024,AC.currentTime);g.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+2.4);o.connect(g).connect(master);o.start();o.stop(AC.currentTime+2.5)},2400);
 const len=AC.sampleRate*2,buf=AC.createBuffer(1,len,AC.sampleRate),d=buf.getChannelData(0);for(let j=0;j<len;j++)d[j]=(Math.random()*2-1)*.25;
-const src=AC.createBufferSource();src.buffer=buf;src.loop=true;const f=AC.createBiquadFilter();f.type='bandpass';f.frequency.value=500;const g=AC.createGain();g.gain.value=.012;src.connect(f).connect(g).connect(master);src.start();}catch(e){AC=null}}
+const src=AC.createBufferSource();src.buffer=buf;src.loop=true;const f=AC.createBiquadFilter();f.type='bandpass';f.frequency.value=500;const g=AC.createGain();g.gain.value=.007;src.connect(f).connect(g).connect(master);src.start();
+const wsrc=AC.createBufferSource();wsrc.buffer=buf;wsrc.loop=true;wsrc.playbackRate.value=.42;
+const wf2=AC.createBiquadFilter();wf2.type='lowpass';wf2.frequency.value=420;
+const wg3=AC.createGain();wg3.gain.value=.010;wsrc.connect(wf2).connect(wg3).connect(master);wsrc.start();}catch(e){AC=null}}
 addEventListener('pointerdown',()=>{try{audio();if(AC&&AC.state==='suspended')AC.resume()}catch(e){}},{once:false});
-function sfx(fr=660,dur=.15){if(!AC||S.muted)return;const o=AC.createOscillator(),g=AC.createGain();o.frequency.value=fr;g.gain.setValueAtTime(.08,AC.currentTime);g.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+dur);o.connect(g).connect(master);o.start();o.stop(AC.currentTime+dur)}
+function sfx(fr=660,dur=.15){if(!AC||S.muted)return;const o=AC.createOscillator(),g=AC.createGain();o.frequency.value=fr;g.gain.setValueAtTime(.055,AC.currentTime);g.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+dur);o.connect(g).connect(master);o.start();o.stop(AC.currentTime+dur)}
 function cheer(){[523,659,784,1046].forEach((f,i)=>setTimeout(()=>sfx(f,.35),i*130))}
 // drawing helpers
 function rr(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r)}
 function fishShape(e,w,h,t){if(window.drawPhotoSprite&&drawPhotoSprite(e,w,h,t))return;const sp=e.sp,p=palette(sp),depth=e.depth||.75;
-ctx.save();ctx.scale(e.dir,1);const wag=Math.sin(t*4.2+e.ph),wag2=Math.sin(t*4.2+e.ph-1.1);
+ctx.save();ctx.scale(e.dir,1);const wf=wagFreq(sp,e.mode),wag=Math.sin(t*wf+e.ph),wag2=Math.sin(t*wf+e.ph-1.1);
 const grad=bodyGrad(p,h,depth);
 function bodyPath(hh,pointed=0){ctx.beginPath();
  ctx.moveTo(w*.58,0);
@@ -115,7 +174,7 @@ function shadeBody(hh){ // top light, belly shade, rim light -> thickness
  ctx.strokeStyle='rgba(255,255,255,.55)';ctx.lineWidth=Math.max(1,h*.035);
  ctx.beginPath();ctx.moveTo(w*.50,-hh*.16);ctx.bezierCurveTo(w*.30,-hh*.50,-w*.05,-hh*.58,-w*.34,-hh*.40);ctx.stroke();
  ctx.restore()}
-if(sp.type==='penguin'){const swim=e.mode==='water';ctx.rotate(swim?-.12:Math.sin(t*6+e.ph)*.045);
+if(sp.type==='penguin'){const swim=e.mode==='water';ctx.rotate(swim?-.12:Math.sin(t*3.0+e.ph)*.04);
  // flipper behind
  finShape(-w*.08,-h*.05,w*.62,h*.30,swim?.55:1.15,depthTint(p.top,depth),.95);
  ctx.fillStyle=grad;ctx.beginPath();ctx.ellipse(0,0,swim?w*.62:w*.36,swim?h*.30:h*.60,swim?-.08:0,0,7);ctx.fill();
@@ -158,7 +217,7 @@ else if(['seal','otter','capybara','bear','fox'].includes(sp.type)){
  eye(hx+h*.10,hy-h*.10,Math.max(2,h*.05));
  ctx.strokeStyle='rgba(40,30,25,.55)';ctx.lineWidth=1;
  for(let i=-1;i<=1;i++){ctx.beginPath();ctx.moveTo(hx+h*.30,hy+h*.14+i*2);ctx.lineTo(hx+h*.58,hy+h*.10+i*h*.07);ctx.stroke()}}
-else if(sp.type==='jelly'){const pulse=1+Math.sin(t*2.6+e.ph)*.07;ctx.scale(pulse,2-pulse>0?1/Math.sqrt(pulse):1);
+else if(sp.type==='jelly'){const pulse=1+Math.sin(t*1.25+e.ph)*.06;ctx.scale(pulse,2-pulse>0?1/Math.sqrt(pulse):1);
  const g=ctx.createRadialGradient(-w*.12,-h*.28,3,0,0,w*.52);
  g.addColorStop(0,'rgba(255,255,255,.92)');g.addColorStop(.35,depthTint(p.mid,depth));g.addColorStop(1,depthTint(p.top,depth));
  ctx.globalAlpha=.88;ctx.fillStyle=g;ctx.beginPath();ctx.arc(0,0,w*.44,Math.PI,0);
@@ -197,13 +256,13 @@ else if(sp.type==='octopus'||sp.type==='squid'){
  let lg=ctx.createLinearGradient(0,-h*.65,0,h*.35);lg.addColorStop(0,'rgba(255,255,255,.4)');lg.addColorStop(1,'rgba(0,0,0,.3)');
  ctx.fillStyle=lg;ctx.fillRect(-w,-h,w*2,h*1.4);ctx.restore();
  eye(w*.16,-h*.18,Math.max(2.4,h*.06))}
-else if(sp.type==='garden_eel'){const sway=Math.sin(t*1.8+e.ph)*w*.16;
+else if(sp.type==='garden_eel'){const sway=Math.sin(t*.85+e.ph)*w*.14;
  const g=ctx.createLinearGradient(-w*.1,0,w*.1,0);g.addColorStop(0,depthTint(p.top,depth));g.addColorStop(.5,depthTint(p.belly,depth));g.addColorStop(1,depthTint(p.top,depth));
  ctx.fillStyle=g;ctx.beginPath();ctx.moveTo(-w*.09,0);ctx.quadraticCurveTo(-w*.10+sway*.4,-h*.55,sway-w*.07,-h*.92);
  ctx.quadraticCurveTo(sway,-h*1.0,sway+w*.09,-h*.92);ctx.quadraticCurveTo(w*.10+sway*.4,-h*.5,w*.09,0);ctx.closePath();ctx.fill();
  ctx.fillStyle='rgba(120,84,40,.75)';[-.68,-.42,-.18].forEach(fy=>ctx.fillRect(-w*.085+sway*Math.abs(fy),h*fy,w*.17,h*.055));
  eye(sway+w*.025,-h*.86,Math.max(1.8,h*.035))}
-else if(sp.type==='ray'){const flap=Math.sin(t*2.4+e.ph)*h*.30;
+else if(sp.type==='ray'){const flap=Math.sin(t*1.15+e.ph)*h*.28;
  const g=ctx.createRadialGradient(0,-h*.2,4,0,0,w*.72);
  g.addColorStop(0,depthTint(p.mid,depth));g.addColorStop(.65,depthTint(p.top,depth));g.addColorStop(1,depthTint(p.top,depth));
  ctx.fillStyle=g;ctx.beginPath();ctx.moveTo(w*.58,0);
@@ -235,7 +294,7 @@ else if(sp.type==='seahorse'||sp.type==='puffer'||sp.type==='angler'||sp.type===
   ctx.save();bodyPath(h*1.05);ctx.clip();scales(w,h,p,depth);patternDraw(w,h,p,sp);ctx.restore();
   finShape(-w*.48,0,w*.40,h*.52,3.05+wag*.25,depthTint(p.fin,depth),.65);
   ctx.strokeStyle=depthTint(p.top,depth);ctx.lineWidth=2.4;ctx.beginPath();ctx.moveTo(w*.28,-h*.48);
-  ctx.quadraticCurveTo(w*.48,-h*.86,w*.72,-h*.72+Math.sin(t*3+e.ph)*3);ctx.stroke();
+  ctx.quadraticCurveTo(w*.48,-h*.86,w*.72,-h*.72+Math.sin(t*1.5+e.ph)*2.4);ctx.stroke();
   const glow=ctx.createRadialGradient(w*.74,-h*.70,1,w*.74,-h*.70,20);
   glow.addColorStop(0,'rgba(255,255,210,.98)');glow.addColorStop(.35,'rgba(160,230,255,.75)');glow.addColorStop(1,'rgba(120,200,255,0)');
   ctx.fillStyle=glow;ctx.beginPath();ctx.arc(w*.74,-h*.70,20,0,7);ctx.fill();
@@ -335,7 +394,7 @@ else{ // fish / shark / whale / dolphin / orca / eel / discus
  eye(w*.38,-hh*.14,Math.max(2.2,h*.062));
  ctx.restore();
  // pectoral fin in front, translucent, flapping
- finShape(w*.16,hh*.18,w*.42,hh*.34,.72+Math.sin(t*5+e.ph)*.28,depthTint(p.fin,depth),.58);
+ finShape(w*.16,hh*.18,w*.42,hh*.34,.72+Math.sin(t*2.2+e.ph)*.24,depthTint(p.fin,depth),.58);
  if(sp.type==='whale'||sp.type==='dolphin'||sp.type==='orca')
   finShape(-w*.42,hh*.30,w*.40,hh*.30,2.65+wag*.18,depthTint(p.top,depth),.92);
 }
@@ -344,13 +403,28 @@ ctx.restore()}
 let lastT=0;
 const lerp=(x,y,f)=>x+(y-x)*f, clamp01=v=>Math.max(0,Math.min(1,v));
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-// soft footstep on the hall floor; quicker + firmer when running
-function footstep(run){if(!AC||S.muted)return;try{const o=AC.createOscillator(),g=AC.createGain();
- o.type='sine';o.frequency.setValueAtTime(run?96:82,AC.currentTime);
- o.frequency.exponentialRampToValueAtTime(48,AC.currentTime+.09);
- g.gain.setValueAtTime(run?.055:.034,AC.currentTime);
- g.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+.11);
- o.connect(g).connect(master);o.start();o.stop(AC.currentTime+.12)}catch(e){}}
+// Footsteps: heel thump + shoe noise. Stairs sound hollower and alternate
+// pitch left/right; the landing and polished hall floor differ again.
+let stepSide=1, noiseBuf=null;
+function footstep(run,onStairs,onLanding){
+ if(!AC||S.muted)return;stepSide*=-1;
+ try{const t0=AC.currentTime;
+  if(!noiseBuf){noiseBuf=AC.createBuffer(1,AC.sampleRate*.14,AC.sampleRate);
+   const d=noiseBuf.getChannelData(0);
+   for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,1.6)}
+  const src=AC.createBufferSource();src.buffer=noiseBuf;
+  const bp=AC.createBiquadFilter();bp.type='bandpass';bp.Q.value=onStairs?.8:1.15;
+  bp.frequency.value=(onStairs?520:onLanding?760:980)*(stepSide>0?1:.88)*(run?1.12:1);
+  const ng=AC.createGain();ng.gain.setValueAtTime(run?.16:.10,t0);
+  ng.gain.exponentialRampToValueAtTime(.0001,t0+(onStairs?.16:.10));
+  src.connect(bp).connect(ng).connect(master);src.start(t0);src.stop(t0+.18);
+  const o=AC.createOscillator(),g=AC.createGain();o.type='sine';
+  o.frequency.setValueAtTime((onStairs?118:92)*(stepSide>0?1:.94),t0);
+  o.frequency.exponentialRampToValueAtTime(46,t0+.10);
+  g.gain.setValueAtTime(run?.075:.048,t0);
+  g.gain.exponentialRampToValueAtTime(.0001,t0+.12);
+  o.connect(g).connect(master);o.start(t0);o.stop(t0+.13);
+ }catch(e){}}
 // Walk / run movement. Joystick up = forward along the corridor, left/right =
 // step toward the tank on that side. Push the stick fully (or toggle 走る, or
 // hold Shift) to run. In frontal view the stick moves you to/from the glass.
@@ -366,14 +440,22 @@ function updateMovement(dt){
  const accel=Math.min(1,dt*(isRunning?4.2:6));
  if(mode==='walk'){
   const onStairs=zoneAt(pos).stairs;
-  // stairs: slower climbing up, careful coming down; no running flat-out
-  const stairMul=onStairs?(velZ>=0?.58:.72):1;
-  let dz=-iy*(isRunning?1.45:.58)*Math.max(mag,.0)*stairMul, dl=ix*(isRunning?1.7:.95)*Math.max(mag,.0)*(onStairs?.45:1);
+  // Joystick is heading-relative: push up to walk where you are looking,
+  // including back the way you came after a 360-degree look-around.
+  const head=Math.cos(yaw), sideH=Math.sin(yaw);
+  const fwd=-iy, strafe=ix;
+  let routeIn=fwd*head+strafe*sideH, latIn=strafe*head-fwd*sideH;
+  // stairs: slower climbing up, careful coming down; running is capped
+  const stairMul=onStairs?(routeIn>=0?.52:.66):1;
+  const runCap=onStairs?1.02:1.45;
+  let dz=routeIn*(isRunning?runCap:.58)*mag*stairMul,
+      dl=latIn*(isRunning?1.7:.95)*mag*(onStairs?.38:1);
   if(autoZ!=null){const d=autoZ-pos;
-   if(Math.abs(d)<.04){autoZ=null;dz=0}else dz=clamp(d*1.6,-1,1)*(isRunning?1.45:.58)*stairMul}
+   if(Math.abs(d)<.04){autoZ=null;dz=0}else dz=clamp(d*1.6,-1,1)*(isRunning?(onStairs?1.02:1.45):.58)*stairMul}
   velZ+=(dz-velZ)*accel; velLat+=(dl-velLat)*accel;
   pos=clamp(pos+velZ*dt,ROUTE_MIN,ROUTE_MAX);
-  lat=clamp(lat+velLat*dt,onStairs?-.42:-.84,onStairs?.42:.84);
+  lat=clamp(lat+velLat*dt,onStairs?-.46:-.84,onStairs?.46:.84);
+  if(onStairs&&mag>0)lat+=(0-lat)*Math.min(1,dt*.55); // drift to stair centre
   if(pos<=ROUTE_MIN||pos>=ROUTE_MAX)velZ=0;
   walkX=pos;
   speedNorm=clamp(Math.hypot(velZ/1.45,velLat/1.7),0,1);
@@ -385,28 +467,29 @@ function updateMovement(dt){
   if(z.id!==lastZoneId){const prev=ZONES.find(x=>x.id===lastZoneId);
    turnYaw=(z.id==='S'||prev&&prev.id==='S')?0:(prev&&prev.turn?prev.turn*.9:-.9);
    lastZoneId=z.id;
-   if(performance.now()-zoneToastAt>1200){zoneToastAt=performance.now();
-    toast(z.stairs?(velZ>=0?'階段を登って2Fへ':'階段を降りて1Fへ'):z.name)}}
+   zoneToastAt=performance.now()}
  }else{
   const da=-iy*(isRunning?.85:.42)*mag;
   velA+=(da-velA)*accel;
   if(mag>0){approach=clamp01(approach+velA*dt);approachTarget=approach}
-  if(ix)yawTarget=clamp(yawTarget+ix*dt*1.6,-1.15,1.15);
+  if(ix)yawTarget=wrapYaw(yawTarget+ix*dt*1.9);
   speedNorm=clamp(Math.abs(velA)/.85,0,1);
  }
  walking=speedNorm;
- if(speedNorm>.04){stepPhase+=dt*(isRunning?11.5:7.6)*(.45+speedNorm);
+ if(speedNorm>.04){const onSt=mode==='walk'&&zoneAt(pos).stairs;
+  stepPhase+=dt*(onSt?6.4:isRunning?11.5:7.6)*(.45+speedNorm);
   const step=Math.floor(stepPhase/Math.PI);
-  if(step!==lastStep){lastStep=step;footstep(isRunning)}}
- yaw+=(yawTarget-yaw)*Math.min(1,dt*8);
+  if(step!==lastStep){lastStep=step;
+   const sd=stairFrac(pos)*STAIR_RUN;
+   footstep(isRunning,onSt,onSt&&sd>2.34&&sd<3.33)}}
+ yaw=wrapYaw(yaw+wrapYaw(yawTarget-yaw)*Math.min(1,dt*9));
  pitch+=(pitchTarget-pitch)*Math.min(1,dt*8);
  turnYaw*=Math.pow(.22,dt); // corner turn settles into the new corridor
- if(mode==='walk'&&!joy.active&&Math.abs(yawTarget)>.02)yawTarget*=Math.pow(.82,dt);
 }
 function enterView(areaId){mode='view';setArea(areaId);walkX=AREA_POS[areaIndex(areaId)];
  approach=.06;approachTarget=.5;yawTarget=0;pitchTarget=0;autoZ=null;viewTrans=1;pendingTank=null;
  const bb=$('#backBtn');if(bb)bb.hidden=false;
- toast(areaById(areaId).name+'の水槽');sfx(660)}
+ sfx(660)}
 function exitView(){mode='walk';const i=areaIndex(cur);
  pos=clamp(AREA_POS[i]-.55,ROUTE_MIN,ROUTE_MAX);lat=slotSide(i)*.34;
  yawTarget=slotSide(i)*.4;pitchTarget=0;lastZoneId=zoneAt(pos).id;
@@ -420,9 +503,9 @@ function exitView(){mode='walk';const i=areaIndex(cur);
 // creature's own distance: no compression, no minimum size.
 function drawCorridor(W,H,t){
  tankQuads=[];
- const zone=zoneAt(pos), SLOT=4.2;
- const camZ=pos*SLOT, camX=lat*1.55, eyeY=1.62+camHeightM(pos);
- const yawE=yaw+turnYaw, pitchE=pitch+(zone.stairs?(velZ>=0?.055:-.035):0);
+ const zone=zoneAt(pos);
+ const camZ=routeZ(pos), camX=lat*1.55, eyeY=1.62+camHeightM(pos);
+ const yawE=yaw+turnYaw, pitchE=pitch+(zone.stairs?(velZ>=0?.10:-.14)*Math.min(1,Math.abs(velZ)*2.2):0);
  const F=Math.min(W*.74,H*.60), vx=W/2, vy=H*.47;
  const cy=Math.cos(yawE),sy=Math.sin(yawE),cp=Math.cos(pitchE),sp2=Math.sin(pitchE);
  const cam=P=>{const dx=P[0]-camX,dy=P[1]-eyeY,dz=P[2]-camZ;
@@ -451,66 +534,165 @@ function drawCorridor(W,H,t){
   const A=projC(ca),B=projC(cb);ctx.strokeStyle=style;ctx.lineWidth=lw||1.4;ctx.lineCap='round';
   ctx.beginPath();ctx.moveTo(A[0],A[1]);ctx.lineTo(B[0],B[1]);ctx.stroke()}
  const lerp3=(A,B,f)=>[A[0]+(B[0]-A[0])*f,A[1]+(B[1]-A[1])*f,A[2]+(B[2]-A[2])*f];
- // hall shell
+ // ===== hall shell: real planes/materials, both directions (360 view) =====
  let g=ctx.createLinearGradient(0,0,0,H);
  g.addColorStop(0,S.night?'#040c16':'#0a2236');g.addColorStop(.55,S.night?'#071627':'#10334e');g.addColorStop(1,'#050f1a');
  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
- const z0=zone.from*SLOT-.6, z1=zone.to*SLOT+.35, fy=zone.floorY, ceilY=fy+4.7;
+ const z0=routeZ(zone.from)-.6, z1=routeZ(zone.to)+.35, fy=zone.floorY, ceilY=fy+4.7;
  const wallX=zone.id==='A'?3.05:2.65;
- // ceiling, floor, side walls (real planes, not a backdrop)
- poly([[-wallX,ceilY,z0],[wallX,ceilY,z0],[wallX,ceilY,z1],[-wallX,ceilY,z1]],'rgba(4,16,28,.96)');
- poly([[-wallX,fy,z1],[wallX,fy,z1],[wallX,fy,z0],[-wallX,fy,z0]],null);
- const fg=ctx.createLinearGradient(0,vy,0,H);fg.addColorStop(0,'#1a425f');fg.addColorStop(1,'#040d18');
- poly([[-wallX,fy,z0],[wallX,fy,z0],[wallX,fy,z1],[-wallX,fy,z1]],fg);
- [-1,1].forEach(side=>{
-  const wg=ctx.createLinearGradient(side<0?0:W,0,vx,0);
-  wg.addColorStop(0,'#071a2c');wg.addColorStop(1,'#16405f');
-  poly([[side*wallX,fy,z0],[side*wallX,ceilY,z0],[side*wallX,ceilY,z1],[side*wallX,fy,z1]],wg);
-  // wainscot + brass rail line along each wall
-  poly([[side*(wallX-.02),fy,z0],[side*(wallX-.02),fy+.92,z0],[side*(wallX-.02),fy+.92,z1],[side*(wallX-.02),fy,z1]],'rgba(8,34,54,.9)');
-  line3([side*(wallX-.03),fy+.94,z0],[side*(wallX-.03),fy+.94,z1],'rgba(201,163,92,.65)',2.2);
-  line3([side*(wallX-.03),fy+3.55,z0],[side*(wallX-.03),fy+3.55,z1],'rgba(170,215,245,.20)',1.6)});
- // floor tiles + tank-light spill, scrolling under your feet
- for(let z=Math.ceil((camZ-2)/1.05)*1.05;z<z1;z+=1.05){
-  if(z<z0)continue;
-  line3([-wallX,fy+.01,z],[wallX,fy+.01,z],'rgba(200,230,250,.20)',1.3)}
- [-1.8,-.9,0,.9,1.8].forEach(x=>line3([x,fy+.01,z0],[x,fy+.01,z1],'rgba(200,230,250,.13)',1.1));
- // ceiling beams + warm light strips
- for(let z=Math.ceil((camZ-2)/2.1)*2.1;z<z1;z+=2.1){
-  if(z<z0)continue;
-  poly([[-wallX,ceilY-.16,z-.14],[wallX,ceilY-.16,z-.14],[wallX,ceilY-.16,z+.14],[-wallX,ceilY-.16,z+.14]],'rgba(3,13,24,.92)');
-  [-1.25,1.25].forEach(x=>{line3([x,ceilY-.20,z-.75],[x,ceilY-.20,z+.75],'rgba(255,228,175,.85)',3.2);
-   const c=proj([x,ceilY-.25,z]);if(c){const halo=ctx.createRadialGradient(c[0],c[1],2,c[0],c[1],W*.30*c[2]/220);
-    halo.addColorStop(0,'rgba(255,220,160,.15)');halo.addColorStop(1,'rgba(255,220,160,0)');
-    ctx.fillStyle=halo;ctx.fillRect(c[0]-W*.3,c[1]-H*.16,W*.6,H*.32)}})}
- // end wall with a real opening: corner doorway / stair mouth / exit
+ const sz0=routeZ(3.82), sz1=routeZ(4.48);
+ // stair tread layout shared by geometry below
+ const stairSegs=[];
+ for(let i=0;i<9;i++)stairSegs.push({z:sz0+i*.26,d:.26,h:(i+1)*.16,flight:1});
+ stairSegs.push({z:sz0+2.34,d:.99,h:1.6,landing:true});
+ for(let i=0;i<9;i++)stairSegs.push({z:sz0+3.33+i*.26,d:.26,h:(11+i)*.16,flight:2});
+ const stairProfileY=z=>{ // foot height of the stair surface at world z
+  if(z<=sz0)return 0;if(z>=sz1)return 3.2;
+  const seg=stairSegs.find(q=>z>=q.z&&z<q.z+q.d);return seg?seg.h:3.2};
+ function wallPanel(side,za,zb,ya,yb,fill){
+  poly([[side*wallX,ya,za],[side*wallX,yb,za],[side*wallX,yb,zb],[side*wallX,ya,zb]],fill)}
+ function floorSlab(za,zb,y,fill){
+  poly([[-wallX,y,za],[wallX,y,za],[wallX,y,zb],[-wallX,y,zb]],fill)}
+ function tactile(za,zb,y){ // yellow tactile paving dots before/after stairs
+  for(let z=za;z<zb;z+=.16)for(let x=-1.2;x<=1.21;x+=.24){
+   const c=proj([x,y+.012,z]);if(!c||c[2]<20)continue;
+   ctx.fillStyle='rgba(242,197,66,.92)';ctx.beginPath();
+   ctx.ellipse(c[0],c[1],Math.max(1,.035*c[2]),Math.max(.7,.016*c[2]),0,0,7);ctx.fill()}}
+ if(zone.stairs){
+  // sloped stair hall: walls/ceiling follow the flight, not a flat box
+  const prof=[[z0,0],[sz0,0],[sz0+2.34,1.6],[sz0+3.33,1.6],[sz1,3.2],[z1,3.2]];
+  [-1,1].forEach(side=>{
+   for(let i=0;i<prof.length-1;i++){
+    const [za,ya]=prof[i],[zb,yb]=prof[i+1];
+    const wg=ctx.createLinearGradient(side<0?0:W,0,vx,0);
+    wg.addColorStop(0,'#071a2c');wg.addColorStop(1,'#1a4668');
+    poly([[side*wallX,ya,za],[side*wallX,ya+3.15,za],
+          [side*wallX,yb+3.15,zb],[side*wallX,yb,zb]],wg);
+    // wainscot + skirting following the slope
+    poly([[side*(wallX-.02),ya,za],[side*(wallX-.02),ya+.92,za],
+          [side*(wallX-.02),yb+.92,zb],[side*(wallX-.02),yb,zb]],'rgba(8,34,54,.92)');
+    line3([side*(wallX-.03),ya+.94,za],[side*(wallX-.03),yb+.94,zb],'rgba(201,163,92,.7)',2.2);
+    // sloped ceiling soffit segment
+    poly([[-wallX,ya+3.15,za],[wallX,ya+3.15,za],[wallX,yb+3.15,zb],[-wallX,yb+3.15,zb]],
+     'rgba(5,20,34,.97)');
+   }
+   // wall handrail with brackets, continuous over landing
+   const railPts=prof.map(([z,y])=>[side*(wallX-.34),y+.92,z]);
+   for(let i=0;i<railPts.length-1;i++)
+    line3(railPts[i],railPts[i+1],'rgba(232,207,150,.96)',4.2);
+   for(let z=sz0+.3;z<sz1;z+=.78){
+    const y=stairProfileY(z);
+    line3([side*wallX,y+1.02,z],[side*(wallX-.34),y+.92,z],'rgba(170,200,220,.8)',2.2)}
+   // wall lights washing the treads
+   for(let z=sz0+.65;z<sz1;z+=1.3){
+    const y=stairProfileY(z),c=proj([side*(wallX-.06),y+2.05,z]);
+    if(c){const halo=ctx.createRadialGradient(c[0],c[1],1,c[0],c[1],.62*c[2]);
+     halo.addColorStop(0,'rgba(255,218,155,.40)');halo.addColorStop(1,'rgba(255,218,155,0)');
+     ctx.fillStyle=halo;ctx.beginPath();ctx.arc(c[0],c[1],.62*c[2],0,7);ctx.fill();
+     ctx.fillStyle='rgba(255,232,180,.98)';ctx.beginPath();
+     ctx.arc(c[0],c[1],Math.max(1.4,.038*c[2]),0,7);ctx.fill()}}
+  });
+  floorSlab(z0,sz0,0,'#173d5c');           // approach floor (1F)
+  floorSlab(sz1,z1,3.2,'#173d5c');         // top landing floor (2F)
+  tactile(sz0-.52,sz0-.08,.0);tactile(sz1+.06,sz1+.5,3.2);
+  // recessed downlights in the sloped soffit + pools on the treads
+  for(let z=sz0+.4;z<sz1;z+=1.05){const y=stairProfileY(z);
+   [-1.05,1.05].forEach(x=>{const c=proj([x,y+3.08,z]);
+    if(c){ctx.fillStyle='rgba(255,236,195,.95)';ctx.beginPath();
+     ctx.ellipse(c[0],c[1],Math.max(2,.11*c[2]),Math.max(1,.035*c[2]),0,0,7);ctx.fill()}});
+   const pool=proj([0,y+.015,z]);
+   if(pool){const pg=ctx.createRadialGradient(pool[0],pool[1],2,pool[0],pool[1],1.15*pool[2]);
+    pg.addColorStop(0,'rgba(255,226,170,.17)');pg.addColorStop(1,'rgba(255,226,170,0)');
+    ctx.fillStyle=pg;ctx.beginPath();
+    ctx.ellipse(pool[0],pool[1],1.15*pool[2],.30*pool[2],0,0,7);ctx.fill()}}
+ }else{
+  // ceiling coffers, polished stone floor, panelled walls
+  poly([[-wallX,ceilY,z0],[wallX,ceilY,z0],[wallX,ceilY,z1],[-wallX,ceilY,z1]],'rgba(4,16,28,.96)');
+  const fg=ctx.createLinearGradient(0,vy,0,H);fg.addColorStop(0,'#1d4a6a');fg.addColorStop(1,'#040d18');
+  floorSlab(z0,z1,fy,fg);
+  // checker stone tiles (subtle) + grout, scrolling under your feet
+  for(let z=Math.floor(z0/1.05)*1.05,row=0;z<z1;z+=1.05,row++){
+   for(let col=0;col<6;col++){if((row+col)%2)continue;
+    const x0=-wallX+col*(wallX*2/6),x1=x0+wallX*2/6;
+    poly([[x0,fy+.006,Math.max(z,z0)],[x1,fy+.006,Math.max(z,z0)],
+          [x1,fy+.006,Math.min(z+1.05,z1)],[x0,fy+.006,Math.min(z+1.05,z1)]],
+     'rgba(190,225,250,.055)')}}
+  for(let z=Math.ceil(z0/1.05)*1.05;z<z1;z+=1.05)
+   line3([-wallX,fy+.012,z],[wallX,fy+.012,z],'rgba(205,235,252,.20)',1.3);
+  [-1.8,-.9,0,.9,1.8].forEach(x=>line3([x,fy+.012,z0],[x,fy+.012,z1],'rgba(205,235,252,.13)',1.1));
+  // tank-light reflections streaking across the polished floor
+  zone.areas.forEach(i=>{const side=slotSide(i),zc=routeZ(AREA_POS[i]);
+   poly([[side*2.45,fy+.014,zc-1.7],[side*.35,fy+.014,zc-1.15],
+         [side*.35,fy+.014,zc+1.15],[side*2.45,fy+.014,zc+1.7]],
+    'rgba(110,205,250,.13)')});
+  [-1,1].forEach(side=>{
+   const wg=ctx.createLinearGradient(side<0?0:W,0,vx,0);
+   wg.addColorStop(0,'#071a2c');wg.addColorStop(1,'#184263');
+   wallPanel(side,z0,z1,fy,ceilY,wg);
+   wallPanel(side,z0,z1,fy,fy+.92,'rgba(8,34,54,.92)');
+   line3([side*(wallX-.03),fy+.94,z0],[side*(wallX-.03),fy+.94,z1],'rgba(201,163,92,.65)',2.2);
+   line3([side*(wallX-.03),fy+.07,z0],[side*(wallX-.03),fy+.07,z1],'rgba(3,14,24,.9)',3);
+   line3([side*(wallX-.03),fy+3.55,z0],[side*(wallX-.03),fy+3.55,z1],'rgba(170,215,245,.20)',1.6);
+   // wall panel seams
+   for(let z=Math.ceil(z0/2.1)*2.1;z<z1;z+=2.1)
+    line3([side*(wallX-.02),fy+.94,z],[side*(wallX-.02),fy+3.55,z],'rgba(160,205,235,.14)',1.2)});
+  // ceiling beams, coffers, warm light strips with floor pools
+  for(let z=Math.ceil(z0/2.1)*2.1;z<z1;z+=2.1){
+   poly([[-wallX,ceilY-.16,z-.14],[wallX,ceilY-.16,z-.14],[wallX,ceilY-.16,z+.14],[-wallX,ceilY-.16,z+.14]],'rgba(3,13,24,.92)');
+   [-1.25,1.25].forEach(x=>{
+    poly([[x-.55,ceilY-.05,z-.85],[x+.55,ceilY-.05,z-.85],[x+.55,ceilY-.05,z+.85],[x-.55,ceilY-.05,z+.85]],
+     'rgba(10,36,56,.9)','rgba(201,163,92,.28)',1.1);
+    line3([x,ceilY-.20,z-.75],[x,ceilY-.20,z+.75],'rgba(255,232,180,.9)',3.4);
+    const c=proj([x,ceilY-.25,z]);
+    if(c){const halo=ctx.createRadialGradient(c[0],c[1],2,c[0],c[1],W*.30*c[2]/220);
+     halo.addColorStop(0,'rgba(255,220,160,.15)');halo.addColorStop(1,'rgba(255,220,160,0)');
+     ctx.fillStyle=halo;ctx.fillRect(c[0]-W*.3,c[1]-H*.16,W*.6,H*.32)}
+    const pool=proj([x,fy+.015,z]);
+    if(pool){const pg=ctx.createRadialGradient(pool[0],pool[1],2,pool[0],pool[1],1.05*pool[2]);
+     pg.addColorStop(0,'rgba(255,226,170,.13)');pg.addColorStop(1,'rgba(255,226,170,0)');
+     ctx.fillStyle=pg;ctx.beginPath();
+     ctx.ellipse(pool[0],pool[1],1.05*pool[2],.28*pool[2],0,0,7);ctx.fill()}})}
+ }
+ // end walls BOTH ways (looking back shows the doorway you came through)
+ function endWall(zz,baseY,openC,openW,openH){
+  const topY2=baseY+4.7;
+  poly([[-wallX,baseY,zz],[openC-openW,baseY,zz],[openC-openW,topY2,zz],[-wallX,topY2,zz]],'#0d2f4b');
+  poly([[openC+openW,baseY,zz],[wallX,baseY,zz],[wallX,topY2,zz],[openC+openW,topY2,zz]],'#0d2f4b');
+  poly([[openC-openW,baseY+openH,zz],[openC+openW,baseY+openH,zz],[openC+openW,topY2,zz],[openC-openW,topY2,zz]],'#0d2f4b');
+  // lit space beyond the opening (not a flat glow screen: floor + far wall)
+  const dir=zz>camZ?1:-1, bz=zz+dir*3.4;
+  poly([[openC-openW,baseY,zz],[openC+openW,baseY,zz],[openC+openW,baseY,bz],[openC-openW,baseY,bz]],'#1a4a6e');
+  poly([[openC-openW,baseY,bz],[openC+openW,baseY,bz],[openC+openW,baseY+openH,bz],[openC-openW,baseY+openH,bz]],'#123c5e');
+  poly([[openC-openW,baseY+openH,zz],[openC+openW,baseY+openH,zz],[openC+openW,baseY+openH,bz],[openC-openW,baseY+openH,bz]],'rgba(6,26,44,.95)');
+  line3([openC-openW,baseY+openH,zz],[openC+openW,baseY+openH,zz],'rgba(232,207,150,.9)',3);
+  line3([openC-openW,baseY,zz],[openC-openW,baseY+openH,zz],'rgba(201,163,92,.85)',2.6);
+  line3([openC+openW,baseY,zz],[openC+openW,baseY+openH,zz],'rgba(201,163,92,.85)',2.6);
+  // green exit sign over the opening
+  const ec=proj([openC,baseY+openH+.28,zz-dir*.06]);
+  if(ec&&ec[2]>30){const ew=Math.min(W*.4,.72*ec[2]),eh=Math.max(14,.24*ec[2]);
+   ctx.save();ctx.fillStyle='rgba(8,90,52,.96)';rr(ec[0]-ew/2,ec[1]-eh/2,ew,eh,5);ctx.fill();
+   ctx.strokeStyle='rgba(190,255,215,.8)';ctx.lineWidth=1.2;ctx.stroke();
+   ctx.fillStyle='#eafff2';ctx.textAlign='center';
+   ctx.font='700 '+Math.max(10,eh*.62)+'px sans-serif';
+   ctx.fillText('EXIT',ec[0],ec[1]+eh*.24);ctx.restore()}}
  const openSide=zone.stairs?0:(zone.turn||0);
- const ow=zone.stairs?1.75:1.55, oc=openSide*1.05;
- poly([[-wallX,fy,z1],[oc-ow,fy,z1],[oc-ow,ceilY,z1],[-wallX,ceilY,z1]],'#0d2f4b');
- poly([[oc+ow,fy,z1],[wallX,fy,z1],[wallX,ceilY,z1],[oc+ow,ceilY,z1]],'#0d2f4b');
- poly([[oc-ow,fy+3.35,z1],[oc+ow,fy+3.35,z1],[oc+ow,ceilY,z1],[oc-ow,ceilY,z1]],'#0d2f4b');
- const glow=ctx.createRadialGradient(vx,vy,4,vx,vy,W*.55);
- glow.addColorStop(0,'rgba(140,215,250,.42)');glow.addColorStop(1,'rgba(140,215,250,0)');
- const openPts=poly([[oc-ow,fy,z1+.02],[oc+ow,fy,z1+.02],[oc+ow,fy+3.35,z1+.02],[oc-ow,fy+3.35,z1+.02]],glow);
- if(openPts){ctx.save();ctx.strokeStyle='rgba(201,163,92,.9)';ctx.lineWidth=3;ctx.lineJoin='round';
-  ctx.beginPath();ctx.moveTo(openPts[0][0],openPts[0][1]);
-  openPts.slice(1).forEach(p=>ctx.lineTo(p[0],p[1]));ctx.closePath();ctx.stroke();ctx.restore()}
- // hanging directory sign before the corner / stairs
- const signZ=z1-1.15, signC=proj([oc,fy+3.72,signZ]);
- if(signC&&signC[2]>28){const sw=Math.min(W*.82,3.1*signC[2]),sh=Math.max(30,.52*signC[2]);
+ if(zone.stairs){endWall(z0,0,0,1.75,3.1);endWall(z1,3.2,0,1.75,3.1)}
+ else{endWall(z1,fy,openSide*1.05,1.55,3.35);
+      endWall(z0,fy,zone.id==='A'?0:-openSide*1.05,1.55,3.35)}
+ // one small hanging sign: arrow + floor only, readable at a glance
+ const signZ=z1-1.15, signBaseY=zone.stairs?3.2:fy, signC=proj([openSide*1.05,signBaseY+3.78,signZ]);
+ if(signC&&signC[2]>28){const sw=Math.min(W*.52,1.7*signC[2]),sh=Math.max(26,.44*signC[2]);
   ctx.save();ctx.textAlign='center';
   ctx.strokeStyle='rgba(201,163,92,.8)';ctx.lineWidth=2;
-  ctx.beginPath();ctx.moveTo(signC[0]-sw*.36,signC[1]-sh/2);ctx.lineTo(signC[0]-sw*.36,signC[1]-sh/2-26);
-  ctx.moveTo(signC[0]+sw*.36,signC[1]-sh/2);ctx.lineTo(signC[0]+sw*.36,signC[1]-sh/2-26);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(signC[0]-sw*.36,signC[1]-sh/2);ctx.lineTo(signC[0]-sw*.36,signC[1]-sh/2-24);
+  ctx.moveTo(signC[0]+sw*.36,signC[1]-sh/2);ctx.lineTo(signC[0]+sw*.36,signC[1]-sh/2-24);ctx.stroke();
   ctx.fillStyle='rgba(5,24,40,.95)';rr(signC[0]-sw/2,signC[1]-sh/2,sw,sh,10);ctx.fill();
   ctx.strokeStyle='rgba(201,163,92,.9)';ctx.lineWidth=1.6;ctx.stroke();
-  ctx.fillStyle='#fdf6e3';ctx.font='600 '+Math.max(12,Math.min(20,sh*.34))+'px "Hiragino Mincho ProN","Yu Mincho",serif';
-  const arrow=zone.stairs?'↑ ':openSide>0?'→ ':openSide<0?'← ':'';
-  ctx.fillText(arrow+zone.next,signC[0],signC[1]+sh*.13);
-  ctx.font=Math.max(9,Math.min(12,sh*.22))+'px sans-serif';ctx.fillStyle='#8fd8a8';
-  ctx.fillText(zone.id==='D'?'出口 EXIT':zone.floor+'F',signC[0],signC[1]-sh*.22);
+  ctx.fillStyle='#fdf6e3';ctx.font='600 '+Math.max(13,Math.min(21,sh*.52))+'px "Hiragino Mincho ProN","Yu Mincho",serif';
+  const signTxt=zone.id==='A'?'→':zone.id==='B'?'2F ↑':zone.stairs?'2F':zone.id==='C'?'南極 →':'出口';
+  ctx.fillText(signTxt,signC[0],signC[1]+sh*.19);
   ctx.restore()}
- // entrance lobby: arch, ticket counter, directory board, bench, plant
+ // entrance lobby: arch, counter, queue rope, turnstile, directory, clock
  if(zone.id==='A'){
   const az=-1.75;
   [-1,1].forEach(side=>{poly([[side*2.25,fy,az],[side*2.62,fy,az],[side*2.62,fy+3.7,az],[side*2.25,fy+3.7,az]],'#123650','rgba(201,163,92,.55)',1.6)});
@@ -519,46 +701,114 @@ function drawCorridor(W,H,t){
   if(ec&&ec[2]>30){ctx.save();ctx.textAlign='center';ctx.fillStyle='#fdf6e3';
    ctx.font='600 '+Math.max(14,Math.min(30,.42*ec[2]))+'px "Hiragino Mincho ProN","Yu Mincho",serif';
    ctx.fillText(S.name,ec[0],ec[1]+8);ctx.restore()}
-  // ticket counter (right) + directory board (left)
+  // ticket counter with glass screen + queue rope + turnstile
   poly([[1.55,fy,-3.1],[2.75,fy,-3.1],[2.75,fy+1.08,-3.1],[1.55,fy+1.08,-3.1]],'#16405f','rgba(201,163,92,.6)',1.5);
   poly([[1.55,fy+1.08,-3.1],[2.75,fy+1.08,-3.1],[2.75,fy+1.08,-2.15],[1.55,fy+1.08,-2.15]],'#e8cf96');
-  const tc=proj([2.15,fy+1.45,-2.6]);
-  if(tc&&tc[2]>34){ctx.save();ctx.textAlign='center';ctx.fillStyle='#fdf6e3';
-   ctx.font='600 '+Math.max(11,Math.min(17,.24*tc[2]))+'px sans-serif';
-   ctx.fillText('受付・チケット',tc[0],tc[1]);ctx.restore()}
+  poly([[1.62,fy+1.12,-2.95],[2.68,fy+1.12,-2.95],[2.68,fy+1.95,-2.95],[1.62,fy+1.95,-2.95]],
+   'rgba(170,225,250,.20)','rgba(200,240,255,.55)',1.4);
+  [[.9,-1.2],[.9,-2.2]].forEach(([x,z])=>{
+   line3([x,fy,z],[x,fy+.92,z],'rgba(201,163,92,.95)',3.4);
+   const c=proj([x,fy+.95,z]);if(c){ctx.fillStyle='#e8cf96';ctx.beginPath();
+    ctx.arc(c[0],c[1],Math.max(2,.05*c[2]),0,7);ctx.fill()}});
+  line3([.9,fy+.88,-1.2],[.9,fy+.72,-1.7],'rgba(140,30,50,.95)',3.6);
+  line3([.9,fy+.72,-1.7],[.9,fy+.88,-2.2],'rgba(140,30,50,.95)',3.6);
+  poly([[-.55,fy,-2.55],[.05,fy,-2.55],[.05,fy+1.02,-2.55],[-.55,fy+1.02,-2.55]],'#2a4a62','rgba(201,163,92,.6)',1.5);
+  line3([-.25,fy+.92,-2.55],[-.25,fy+.92,-1.95],'rgba(220,240,255,.9)',3);
+  const gl=proj([-.25,fy+1.12,-2.55]);
+  if(gl){ctx.fillStyle='#39d98a';ctx.beginPath();ctx.arc(gl[0],gl[1],Math.max(2,.045*gl[2]),0,7);ctx.fill()}
+  // directory board: floor numbers + coloured dots, no paragraphs
   poly([[-2.78,fy+.55,-2.9],[-2.78,fy+2.35,-2.9],[-2.78,fy+2.35,-1.15],[-2.78,fy+.55,-1.15]],'rgba(6,28,46,.96)','rgba(201,163,92,.8)',1.8);
-  const dc=proj([-2.72,fy+1.85,-2.0]);
+  const dc=proj([-2.72,fy+1.95,-2.0]);
   if(dc&&dc[2]>34){ctx.save();ctx.textAlign='center';ctx.fillStyle='#fdf6e3';
-   ctx.font='600 '+Math.max(11,Math.min(17,.25*dc[2]))+'px sans-serif';
-   ctx.fillText('館内案内',dc[0],dc[1]);
-   ctx.font=Math.max(9,Math.min(13,.18*dc[2]))+'px sans-serif';ctx.fillStyle='#cfe8f8';
-   ctx.fillText('1F 川・淡水・サンゴ礁・太平洋',dc[0],dc[1]+20);
-   ctx.fillText('2F 深海・北極・南極',dc[0],dc[1]+40);ctx.restore()}
+   ctx.font='700 '+Math.max(15,Math.min(24,.34*dc[2]))+'px sans-serif';
+   ctx.fillText('1F　2F',dc[0],dc[1]);
+   ['#7fd4a8','#4ab8e8','#f2b83a','#b48ce8','#e87a9a'].forEach((c2,k)=>{
+    ctx.fillStyle=c2;ctx.beginPath();
+    ctx.arc(dc[0]+(k-2)*.22*dc[2],dc[1]+.34*dc[2],Math.max(2.4,.055*dc[2]),0,7);ctx.fill()});
+   ctx.restore()}
+  // wall clock
+  const ck=proj([2.9,fy+3.05,-.4]);
+  if(ck&&ck[2]>34){const r=.30*ck[2];ctx.save();
+   ctx.fillStyle='#f4f8fa';ctx.beginPath();ctx.arc(ck[0],ck[1],r,0,7);ctx.fill();
+   ctx.strokeStyle='#c9a35c';ctx.lineWidth=3;ctx.stroke();
+   ctx.strokeStyle='#123';ctx.lineCap='round';
+   ctx.lineWidth=Math.max(2,r*.09);ctx.beginPath();ctx.moveTo(ck[0],ck[1]);
+   ctx.lineTo(ck[0]+r*.42,ck[1]-r*.30);ctx.stroke();
+   ctx.lineWidth=Math.max(1.4,r*.06);ctx.beginPath();ctx.moveTo(ck[0],ck[1]);
+   ctx.lineTo(ck[0]-r*.18,ck[1]-r*.66);ctx.stroke();ctx.restore()}
  }
- // staircase: real treads, risers, railings, landing light
+ // ===== staircase: treads, risers, nosings, landing, glass balustrade =====
  if(zone.stairs){
-  const sz0=zone.from*SLOT,sz1=zone.to*SLOT,steps=14;
-  for(let i=steps-1;i>=0;i--){const f0=i/steps,f1=(i+1)/steps;
-   const za=lerp(sz0,sz1,f0),zb=lerp(sz0,sz1,f1),ya=f1*3.2;
-   poly([[-1.62,ya,zb],[1.62,ya,zb],[1.62,ya,za],[-1.62,ya,za]],
-    i%2?'#1d4a6a':'#24587c','rgba(210,235,250,.28)',1.2);
-   poly([[-1.62,ya-f0*0-3.2/steps,za],[1.62,ya-3.2/steps,za],[1.62,ya,za],[-1.62,ya,za]],'#0d2f4b');
-   line3([-1.62,ya,za],[1.62,ya,za],'rgba(232,207,150,.55)',2)}
+  // side stringers (closed profile under the flight) + under-stair panel
   [-1,1].forEach(side=>{
-   line3([side*1.72,.95,sz0],[side*1.72,4.15,sz1],'rgba(201,163,92,.95)',4);
-   line3([side*1.72,.55,sz0],[side*1.72,3.75,sz1],'rgba(170,200,220,.65)',2.2);
-   for(let i=0;i<=7;i++){const f=i/7,z=lerp(sz0,sz1,f),y=f*3.2;
-    line3([side*1.72,y,z],[side*1.72,y+.95,z],'rgba(170,200,220,.75)',2.4)}
-   poly([[side*wallX,0,sz0],[side*wallX,4.7,sz0],[side*wallX,7.9,sz1],[side*wallX,3.2,sz1]],'rgba(10,42,68,.55)')});
-  const lc=proj([0,4.55,sz1+.4]);
-  if(lc&&lc[2]>30){ctx.save();ctx.textAlign='center';ctx.fillStyle='#fdf6e3';
-   ctx.font='600 '+Math.max(13,Math.min(22,.34*lc[2]))+'px "Hiragino Mincho ProN","Yu Mincho",serif';
-   ctx.fillText('2F 深海・北極',lc[0],lc[1]);ctx.restore()}
+   const profPts=[[sz0,0]];
+   stairSegs.forEach(q=>{profPts.push([q.z,q.h]);profPts.push([q.z+q.d,q.h])});
+   profPts.push([sz1,0]);
+   poly(profPts.map(([z,y])=>[side*1.78,y,z]),'rgba(9,36,58,.98)','rgba(201,163,92,.4)',1.4);
+   poly(profPts.map(([z,y])=>[side*wallX,Math.max(0,y-.02),z]),'rgba(7,28,46,.65)')});
+  // treads far-to-near so looking up or down both occlude correctly
+  [...stairSegs].sort((a,b)=>Math.abs(b.z-camZ)-Math.abs(a.z-camZ)).forEach(q=>{
+   const za=q.z,zb=q.z+q.d,ya=q.h;
+   // riser (vertical face, shadowed under the nosing)
+   if(!q.landing||true){
+    const prevH=ya-.16;
+    poly([[-1.78,prevH,za],[1.78,prevH,za],[1.78,ya,za],[-1.78,ya,za]],
+     q.landing?'#123c5e':'#0e3352');
+    line3([-1.78,ya-.035,za],[1.78,ya-.035,za],'rgba(0,8,18,.75)',2.6)}
+   // tread top: stone with a lighter worn centre
+   poly([[-1.78,ya,zb],[1.78,ya,zb],[1.78,ya,za],[-1.78,ya,za]],
+    q.landing?'#2a5f86':'#24587c','rgba(215,238,252,.30)',1.2);
+   poly([[-.95,ya+.004,zb-.02],[.95,ya+.004,zb-.02],[.95,ya+.004,za+.05],[-.95,ya+.004,za+.05]],
+    'rgba(220,240,252,.10)');
+   // anti-slip nosing strip
+   line3([-1.78,ya+.006,za+.035],[1.78,ya+.006,za+.035],'rgba(232,207,150,.85)',2.6);
+   line3([-1.78,ya+.006,za+.075],[1.78,ya+.006,za+.075],'rgba(10,30,48,.8)',1.8)});
+  // glass balustrade + timber handrail, segmented by flight/landing
+  const railSegs=[{za:sz0,zb:sz0+2.34,ya:0,yb:1.6},
+                  {za:sz0+2.34,zb:sz0+3.33,ya:1.6,yb:1.6},
+                  {za:sz0+3.33,zb:sz1,ya:1.6,yb:3.2}];
+  [-1,1].forEach(side=>{
+   railSegs.forEach(r=>{
+    poly([[side*1.84,r.ya+.10,r.za],[side*1.84,r.ya+.88,r.za],
+          [side*1.84,r.yb+.88,r.zb],[side*1.84,r.yb+.10,r.zb]],
+     'rgba(150,220,248,.16)','rgba(200,242,255,.5)',1.3);
+    line3([side*1.84,r.ya+.92,r.za],[side*1.84,r.yb+.92,r.zb],'rgba(122,84,50,.98)',5);
+    line3([side*1.84,r.ya+.96,r.za],[side*1.84,r.yb+.96,r.zb],'rgba(232,207,150,.75)',1.8)});
+   [sz0,sz0+2.34,sz0+3.33,sz1].forEach(z=>{
+    const y=stairProfileY(z);
+    line3([side*1.84,y,z],[side*1.84,y+.96,z],'rgba(190,215,232,.95)',3.2)});
+   // newel caps
+   [sz0,sz1].forEach(z=>{const y=stairProfileY(z),c=proj([side*1.84,y+1.0,z]);
+    if(c){ctx.fillStyle='#e8cf96';ctx.beginPath();
+     ctx.arc(c[0],c[1],Math.max(2.4,.06*c[2]),0,7);ctx.fill()}})});
+  // landing: frosted window (left) + big floor sign (right)
+  poly([[-wallX+.03,1.95,sz0+2.45],[-wallX+.03,4.05,sz0+2.45],
+        [-wallX+.03,4.05,sz0+3.22],[-wallX+.03,1.95,sz0+3.22]],
+   'rgba(190,232,252,.34)','rgba(220,245,255,.7)',1.8);
+  [.25,.5,.75].forEach(f=>line3([-wallX+.05,1.95,sz0+2.45+.77*f],
+   [-wallX+.05,4.05,sz0+2.45+.77*f],'rgba(220,245,255,.55)',1.6));
+  line3([-wallX+.05,3.0,sz0+2.45],[-wallX+.05,3.0,sz0+3.22],'rgba(220,245,255,.55)',1.6);
+  const fs=proj([wallX-.06,3.05,sz0+2.84]);
+  if(fs&&fs[2]>30){ctx.save();ctx.textAlign='center';
+   ctx.fillStyle='rgba(5,24,40,.92)';rr(fs[0]-.62*fs[2],fs[1]-.42*fs[2],1.24*fs[2],.84*fs[2],10);ctx.fill();
+   ctx.strokeStyle='rgba(201,163,92,.9)';ctx.lineWidth=1.6;ctx.stroke();
+   ctx.fillStyle='#fdf6e3';ctx.font='700 '+Math.max(18,.52*fs[2])+'px sans-serif';
+   ctx.fillText('2F',fs[0],fs[1]+.19*fs[2]);ctx.restore()}
+  // plant on the top landing corner
+  const pl=proj([-2.15,3.2,sz1+.1]);
+  if(pl&&pl[2]>26){const s2=pl[2];ctx.save();
+   ctx.fillStyle='#3a4a56';ctx.beginPath();ctx.ellipse(pl[0],pl[1]-.2*s2,.24*s2,.22*s2,0,0,7);ctx.fill();
+   ctx.strokeStyle='#2e7d4f';ctx.lineCap='round';
+   for(let j=0;j<7;j++){ctx.lineWidth=Math.max(1.6,.032*s2);const a2=j/7*Math.PI*2;
+    ctx.beginPath();ctx.moveTo(pl[0],pl[1]-.4*s2);
+    ctx.quadraticCurveTo(pl[0]+Math.cos(a2)*.32*s2,pl[1]-.9*s2,
+     pl[0]+Math.cos(a2)*.46*s2,pl[1]-(1.0+((j*37)%40)/100)*s2);ctx.stroke()}
+   ctx.restore()}
  }
  // ===== tanks recessed into both walls (bay glass, deep interior) =====
  const tankOrder=[...zone.areas].sort((a,b)=>Math.abs(AREA_POS[b]-pos)-Math.abs(AREA_POS[a]-pos));
  tankOrder.forEach(i=>{const a=AREAS[i],side=slotSide(i),dim=tankDim(a.id);
-  const zc=AREA_POS[i]*SLOT, baseY=fy+.55, topY=baseY+dim.h/100;
+  const zc=routeZ(AREA_POS[i]), baseY=fy+.55, topY=baseY+dim.h/100;
   // glass bay: near edge protrudes into the hall, far edge meets the wall
   const gN=[side*1.82,0,zc-2.0],gF=[side*wallX,0,zc+2.0];
   const glassPt=(u,v)=>{const x=lerp(gN[0],gF[0],u),z=lerp(gN[2],gF[2],u);
@@ -639,15 +889,16 @@ function drawCorridor(W,H,t){
    if(depth>.60&&!hazed){hazed=true;
     ctx.fillStyle=a.id==='deep'?'rgba(6,30,66,.15)':'rgba(30,110,175,.12)';
     ctx.fillRect(0,0,W,H)}
-   const swim=Math.sin(t*(.25+depth*.22)+k*2.1+i)*.16;
+   const pace=creaturePace(sp,sp.land&&k%2===0?'land':'water');
+   const swim=Math.sin(t*(.10+pace*.16)+k*2.1+i)*(.05+pace*.10);
    const u=clamp(.32+((k*29)%40)/100+swim,.07,.93);
    const landMode=sp.land&&k%2===0;
    const v=landMode?surfF-.015:clamp(surfF+.18+((k*41)%44)/100,.14,.88);
-   const P=planePt(u,v,depth);P[1]+=Math.sin(t*1.6+k*1.7)*.03;
+   const P=planePt(u,v,depth);P[1]+=Math.sin(t*.75+k*1.7)*.018;
    const c=cam(P);if(c[2]<.30)return;
    const s=projC(c),pxPerCm=s[2]/100;
    const len=realLengthPx(sp.size,pxPerCm); // strict linear real size
-   const dir=Math.cos(t*(.25+depth*.22)+k*2.1+i)>=0?1:-1;
+   const dir=Math.cos(t*(.10+pace*.16)+k*2.1+i)>=0?1:-1;
    // projected body length along the tank axis (automatic foreshortening)
    const half=sp.size/200;
    const eA=proj([P[0]-axisU[0]*half*dir,P[1],P[2]-axisU[2]*half*dir]);
@@ -715,7 +966,7 @@ function drawCorridor(W,H,t){
    ctx.font='600 '+Math.max(11,Math.min(20,.20*plate[2]))+'px "Hiragino Mincho ProN","Yu Mincho",serif';
    ctx.fillText(a.name+(a.id==='pacific'?' ・ ショープール':''),plate[0],plate[1]+2);
    ctx.font=Math.max(9,Math.min(12,.12*plate[2]))+'px sans-serif';ctx.fillStyle='#e8cf96';
-   ctx.fillText(Math.abs(pos-AREA_POS[i])<1.2?'タップで水槽を見る':a.desc,plate[0],plate[1]+ph*.32);
+   ctx.fillText(a.desc,plate[0],plate[1]+ph*.32);
    ctx.restore()}
   if(Math.abs(pos-AREA_POS[i])<1.15||pendingTank===a.id){
    const pulse=.55+.45*Math.sin(t*4.2);
@@ -728,7 +979,7 @@ function drawCorridor(W,H,t){
  });
  // columns with sconces between bays (occlusion as you pass)
  for(let z=Math.ceil((camZ-2)/2.1)*2.1;z<z1;z+=2.1){
-  if(z<z0)continue;
+  if(z<z0||zone.stairs)continue;
   [-1,1].forEach(side=>{
    poly([[side*(wallX-.30),fy,z-.16],[side*wallX,fy,z-.16],[side*wallX,ceilY,z-.16],[side*(wallX-.30),ceilY,z-.16]],
     'rgba(10,40,64,.96)','rgba(201,163,92,.35)',1.2);
@@ -741,64 +992,129 @@ function drawCorridor(W,H,t){
  // benches, plants, bins, info stands along the corridor
  const props=[];
  zone.areas.forEach(i=>{const side=slotSide(i);
-  props.push({kind:'bench',x:-side*1.85,z:AREA_POS[i]*SLOT+2.75});
-  props.push({kind:'plant',x:side*2.25,z:AREA_POS[i]*SLOT-2.55});
-  props.push({kind:'info',x:side*1.95,z:AREA_POS[i]*SLOT+2.55})});
+  props.push({kind:'bench',x:-side*1.85,z:routeZ(AREA_POS[i])+2.75});
+  props.push({kind:'plant',x:side*2.25,z:routeZ(AREA_POS[i])-2.55});
+  props.push({kind:'info',x:side*1.95,z:routeZ(AREA_POS[i])+2.55});
+  props.push({kind:'bin',x:-side*2.25,z:routeZ(AREA_POS[i])-2.45});
+  props.push({kind:'poster',x:-side*(wallX-.06),z:routeZ(AREA_POS[i])-.4,side:-side})});
  if(zone.id==='A')props.push({kind:'bench',x:-1.7,z:-3.3},{kind:'plant',x:2.35,z:-.9});
  props.sort((a,b)=>Math.abs(b.z-camZ)-Math.abs(a.z-camZ)).forEach(pr=>{
   const base=proj([pr.x,fy,pr.z]);if(!base||base[2]<24)return;const s=base[2];
   ctx.save();
   if(pr.kind==='bench'){
-   poly([[pr.x-.85,fy+.46,pr.z-.24],[pr.x+.85,fy+.46,pr.z-.24],[pr.x+.85,fy+.46,pr.z+.24],[pr.x-.85,fy+.46,pr.z+.24]],
-    '#7a5c3e','rgba(232,207,150,.5)',1.4);
-   poly([[pr.x-.85,fy+.46,pr.z+.24],[pr.x+.85,fy+.46,pr.z+.24],[pr.x+.85,fy+.86,pr.z+.34],[pr.x-.85,fy+.86,pr.z+.34]],'#5f4630');
-   [-.7,.7].forEach(dx=>line3([pr.x+dx,fy,pr.z],[pr.x+dx,fy+.46,pr.z],'#26313c',Math.max(2,.05*s)));
+   ctx.fillStyle='rgba(0,0,0,.4)';ctx.beginPath();ctx.ellipse(base[0],base[1],.95*s,.10*s,0,0,7);ctx.fill();
+   [-.16,0,.16].forEach(dz=>poly([[pr.x-.85,fy+.46,pr.z+dz-.06],[pr.x+.85,fy+.46,pr.z+dz-.06],
+    [pr.x+.85,fy+.46,pr.z+dz+.06],[pr.x-.85,fy+.46,pr.z+dz+.06]],'#8a6844','rgba(40,24,12,.6)',1.1));
+   [.58,.74,.90].forEach(hy=>poly([[pr.x-.85,fy+hy,pr.z+.28+(hy-.58)*.18],[pr.x+.85,fy+hy,pr.z+.28+(hy-.58)*.18],
+    [pr.x+.85,fy+hy+.09,pr.z+.30+(hy-.58)*.18],[pr.x-.85,fy+hy+.09,pr.z+.30+(hy-.58)*.18]],'#75552f'));
+   [-.72,.72].forEach(dx=>{line3([pr.x+dx,fy,pr.z-.18],[pr.x+dx,fy+.46,pr.z-.18],'#26313c',Math.max(2,.05*s));
+    line3([pr.x+dx,fy,pr.z+.30],[pr.x+dx,fy+.94,pr.z+.38],'#26313c',Math.max(2,.05*s))});
   }else if(pr.kind==='plant'){
-   ctx.fillStyle='#3a4a56';ctx.beginPath();
-   ctx.ellipse(base[0],base[1]-.22*s,.26*s,.24*s,0,0,7);ctx.fill();
+   ctx.fillStyle='rgba(0,0,0,.4)';ctx.beginPath();ctx.ellipse(base[0],base[1],.34*s,.07*s,0,0,7);ctx.fill();
+   const potG=ctx.createLinearGradient(base[0]-.28*s,0,base[0]+.28*s,0);
+   potG.addColorStop(0,'#2c3a44');potG.addColorStop(.5,'#546a78');potG.addColorStop(1,'#24313a');
+   ctx.fillStyle=potG;ctx.beginPath();
+   ctx.moveTo(base[0]-.28*s,base[1]-.46*s);ctx.lineTo(base[0]+.28*s,base[1]-.46*s);
+   ctx.lineTo(base[0]+.20*s,base[1]);ctx.lineTo(base[0]-.20*s,base[1]);ctx.closePath();ctx.fill();
+   ctx.fillStyle='#1d2a20';ctx.beginPath();ctx.ellipse(base[0],base[1]-.46*s,.28*s,.06*s,0,0,7);ctx.fill();
    ctx.strokeStyle='#2e7d4f';ctx.lineCap='round';
    for(let j=0;j<7;j++){ctx.lineWidth=Math.max(1.6,.035*s);
     const a2=(j/7)*Math.PI*2;
     ctx.beginPath();ctx.moveTo(base[0],base[1]-.42*s);
     ctx.quadraticCurveTo(base[0]+Math.cos(a2)*.34*s,base[1]-.95*s,
      base[0]+Math.cos(a2)*.48*s,base[1]-(1.05+((j*37)%40)/100)*s);ctx.stroke()}
-  }else{
+  }else if(pr.kind==='info'){
    line3([pr.x,fy,pr.z],[pr.x,fy+.95,pr.z],'#8aa8b8',Math.max(2,.04*s));
    const top=proj([pr.x,fy+1.18,pr.z]);
    if(top){ctx.fillStyle='rgba(6,28,46,.96)';
     rr(top[0]-.34*s,top[1]-.24*s,.68*s,.48*s,6);ctx.fill();
     ctx.strokeStyle='rgba(201,163,92,.85)';ctx.lineWidth=1.4;ctx.stroke();
-    ctx.fillStyle='#cfe8f8';ctx.textAlign='center';
-    ctx.font=Math.max(8,.13*s)+'px sans-serif';ctx.fillText('解説',top[0],top[1]+3)}}
+    // pictogram panel: fish silhouette + caption lines, no paragraph
+    ctx.fillStyle='rgba(110,205,250,.9)';ctx.beginPath();
+    ctx.ellipse(top[0]-.08*s,top[1]-.06*s,.17*s,.075*s,0,0,7);ctx.fill();
+    ctx.beginPath();ctx.moveTo(top[0]-.24*s,top[1]-.06*s);
+    ctx.lineTo(top[0]-.34*s,top[1]-.15*s);ctx.lineTo(top[0]-.34*s,top[1]+.03*s);ctx.closePath();ctx.fill();
+    ctx.strokeStyle='rgba(207,232,248,.75)';ctx.lineWidth=Math.max(1.2,.025*s);ctx.lineCap='round';
+    [.10,.19].forEach(dy=>{ctx.beginPath();ctx.moveTo(top[0]-.24*s,top[1]+dy*s);
+     ctx.lineTo(top[0]+.24*s,top[1]+dy*s);ctx.stroke()})}
+  }else if(pr.kind==='bin'){
+   ctx.fillStyle='rgba(0,0,0,.4)';ctx.beginPath();ctx.ellipse(base[0],base[1],.30*s,.06*s,0,0,7);ctx.fill();
+   const bg2=ctx.createLinearGradient(base[0]-.24*s,0,base[0]+.24*s,0);
+   bg2.addColorStop(0,'#22333f');bg2.addColorStop(.5,'#4a6274');bg2.addColorStop(1,'#1c2a34');
+   ctx.fillStyle=bg2;rr(base[0]-.24*s,base[1]-.72*s,.48*s,.72*s,.06*s);ctx.fill();
+   ctx.fillStyle='#101c26';ctx.beginPath();ctx.ellipse(base[0],base[1]-.72*s,.24*s,.055*s,0,0,7);ctx.fill();
+   ctx.strokeStyle='rgba(201,163,92,.7)';ctx.lineWidth=Math.max(1.2,.025*s);
+   ctx.beginPath();ctx.moveTo(base[0]-.24*s,base[1]-.58*s);ctx.lineTo(base[0]+.24*s,base[1]-.58*s);ctx.stroke();
+  }else if(pr.kind==='poster'){
+   poly([[pr.x,fy+1.55,pr.z-.62],[pr.x,fy+2.85,pr.z-.62],[pr.x,fy+2.85,pr.z+.62],[pr.x,fy+1.55,pr.z+.62]],
+    'rgba(8,44,72,.96)','rgba(201,163,92,.85)',1.8);
+   const pc=proj([pr.x-pr.side*.04,fy+2.2,pr.z]);
+   if(pc&&pc[2]>30){const pw3=.95*pc[2],ph3=1.05*pc[2];
+    const pg2=ctx.createLinearGradient(pc[0],pc[1]-ph3/2,pc[0],pc[1]+ph3/2);
+    pg2.addColorStop(0,'#2a7ab8');pg2.addColorStop(1,'#0a3a62');
+    ctx.fillStyle=pg2;rr(pc[0]-pw3/2,pc[1]-ph3/2,pw3,ph3,6);ctx.fill();
+    ctx.fillStyle='rgba(255,255,255,.92)';ctx.beginPath();
+    ctx.ellipse(pc[0],pc[1]-ph3*.08,pw3*.30,ph3*.13,-.08,0,7);ctx.fill();
+    ctx.beginPath();ctx.moveTo(pc[0]-pw3*.28,pc[1]-ph3*.08);
+    ctx.lineTo(pc[0]-pw3*.44,pc[1]-ph3*.24);ctx.lineTo(pc[0]-pw3*.44,pc[1]+ph3*.08);ctx.closePath();ctx.fill();
+    ctx.fillStyle='#fdf6e3';ctx.textAlign='center';
+    ctx.font='600 '+Math.max(10,ph3*.17)+'px "Hiragino Mincho ProN","Yu Mincho",serif';
+    ctx.fillText('海の生き物',pc[0],pc[1]+ph3*.34)}}
   ctx.restore()});
  // other visitors ahead of you (back view, same linear scale as creatures)
  const visitorSpots=zone.stairs?[[.35,-.55,168,'#315a7a'],[.68,.5,152,'#e85a6a']]
   :zone.areas.flatMap((ai,k)=>[[AREA_POS[ai]+.55,slotSide(ai)*.52,170-k*6,['#315a7a','#e85a6a','#2e7d6b'][k%3]],
      [AREA_POS[ai]-.72,-slotSide(ai)*.48,148+k*8,['#f2b83a','#5a4a7a','#315a8a'][k%3]]]);
  visitorSpots.map(([rp,vx2,cm,top2],k)=>{
-   const z=zone.stairs?lerp(zone.from,zone.to,rp)*SLOT:rp*SLOT;
-   return{z,x:vx2*1.9,cm,top2,k}})
+   const z=zone.stairs?routeZ(lerp(zone.from,zone.to,rp)):routeZ(rp);
+   return{z,x:vx2*1.9,cm,top2,k,rp}})
   .sort((a,b)=>Math.abs(b.z-camZ)-Math.abs(a.z-camZ))
-  .forEach(({z,x,cm,top2,k})=>{
-   const floorHere=zone.stairs?stairFrac(z/SLOT)*3.2:fy;
-   const feet=proj([x+Math.sin(t*.5+k*2)*.06,floorHere,z]);
+  .forEach(({z,x,cm,top2,k,rp})=>{
+   const floorHere=zone.stairs?stairFootHeight(lerp(zone.from,zone.to,rp)):fy;
+   const feet=proj([x+Math.sin(t*.35+k*2)*.04,floorHere,z]);
    if(!feet||feet[2]<26)return;
    const h=realLengthPx(cm,feet[2]/100),px=feet[0],py=feet[1];
    ctx.save();ctx.globalAlpha=.97;
    ctx.fillStyle='rgba(0,0,0,.42)';ctx.beginPath();
    ctx.ellipse(px,py,h*.20,h*.035,0,0,7);ctx.fill();
-   ctx.strokeStyle='#26313c';ctx.lineWidth=h*.105;ctx.lineCap='round';
-   const sway=Math.sin(t*2.2+k*1.9)*h*.03;
-   ctx.beginPath();ctx.moveTo(px-h*.06,py-h*.44);ctx.lineTo(px-h*.08+sway,py-h*.02);
-   ctx.moveTo(px+h*.06,py-h*.44);ctx.lineTo(px+h*.09-sway,py-h*.02);ctx.stroke();
+   ctx.strokeStyle=['#26313c','#3a3f4a','#4a3a30'][k%3];ctx.lineWidth=h*.105;ctx.lineCap='round';
+   const sway=Math.sin(t*1.15+k*1.9)*h*.022;
+   const stepUp=zone.stairs?Math.max(0,Math.sin(t*2.4+k*2.2))*h*.085:0;
+   const stepUp2=zone.stairs?Math.max(0,Math.sin(t*2.4+k*2.2+Math.PI))*h*.085:0;
+   ctx.beginPath();ctx.moveTo(px-h*.06,py-h*.44);
+   ctx.quadraticCurveTo(px-h*.10,py-h*.24-stepUp*.5,px-h*.08+sway,py-h*.02-stepUp);
+   ctx.moveTo(px+h*.06,py-h*.44);
+   ctx.quadraticCurveTo(px+h*.10,py-h*.24-stepUp2*.5,px+h*.09-sway,py-h*.02-stepUp2);ctx.stroke();
+   // shoes
+   ctx.fillStyle=k%2?'#e8e8e8':'#22262c';
+   ctx.beginPath();ctx.ellipse(px-h*.08+sway,py-h*.015-stepUp,h*.075,h*.028,0,0,7);
+   ctx.ellipse(px+h*.09-sway,py-h*.015-stepUp2,h*.075,h*.028,0,0,7);ctx.fill();
    const tg=ctx.createLinearGradient(px-h*.2,0,px+h*.2,0);
    tg.addColorStop(0,'rgba(0,0,0,.35)');tg.addColorStop(.5,top2);tg.addColorStop(1,'rgba(0,0,0,.4)');
    ctx.fillStyle=tg;rr(px-h*.185,py-h*.80,h*.37,h*.40,h*.09);ctx.fill();
    ctx.strokeStyle=top2;ctx.lineWidth=h*.085;
-   ctx.beginPath();ctx.moveTo(px-h*.17,py-h*.74);ctx.lineTo(px-h*.24,py-h*.42+sway);
-   ctx.moveTo(px+h*.17,py-h*.74);ctx.lineTo(px+h*.24,py-h*.42-sway);ctx.stroke();
+   const railHand=zone.stairs?(x<0?-1:1):0;
+   ctx.beginPath();ctx.moveTo(px-h*.17,py-h*.74);
+   ctx.lineTo(px-h*.24-(railHand<0?h*.10:0),py-h*.42+sway-(railHand<0?h*.10:0));
+   ctx.moveTo(px+h*.17,py-h*.74);
+   ctx.lineTo(px+h*.24+(railHand>0?h*.10:0),py-h*.42-sway-(railHand>0?h*.10:0));ctx.stroke();
+   // hands + shoulder bag / phone for some visitors
+   ctx.fillStyle='#f2c49b';
+   ctx.beginPath();ctx.arc(px-h*.24-(railHand<0?h*.10:0),py-h*.42+sway-(railHand<0?h*.10:0),h*.038,0,7);
+   ctx.arc(px+h*.24+(railHand>0?h*.10:0),py-h*.42-sway-(railHand>0?h*.10:0),h*.038,0,7);ctx.fill();
+   if(k%2===0){ctx.strokeStyle='rgba(30,24,18,.85)';ctx.lineWidth=h*.028;
+    ctx.beginPath();ctx.moveTo(px-h*.14,py-h*.78);ctx.lineTo(px+h*.22,py-h*.48);ctx.stroke();
+    ctx.fillStyle=['#7a4a2e','#315a7a','#8a2e3e'][k%3];
+    rr(px+h*.13,py-h*.52,h*.20,h*.17,h*.03);ctx.fill()}
+   else{ctx.fillStyle='#141a20';rr(px+h*.20,py-h*.50,h*.075,h*.13,h*.015);ctx.fill();
+    ctx.fillStyle='rgba(170,225,255,.9)';rr(px+h*.212,py-h*.488,h*.05,h*.105,h*.01);ctx.fill()}
    ctx.fillStyle='#f2c49b';ctx.beginPath();ctx.arc(px,py-h*.885,h*.095,0,7);ctx.fill();
-   ctx.fillStyle='#241a12';ctx.beginPath();ctx.arc(px,py-h*.905,h*.098,Math.PI*.95,Math.PI*2.05);ctx.fill();
+   ctx.fillStyle=['#241a12','#3a2a1a','#14100c','#5a4632'][k%4];
+   ctx.beginPath();ctx.arc(px,py-h*.905,h*.098,Math.PI*.92,Math.PI*2.08);ctx.fill();
+   if(k%3===1){ctx.fillRect(px-h*.098,py-h*.91,h*.045,h*.24);
+    ctx.fillRect(px+h*.053,py-h*.91,h*.045,h*.24)} // long hair
+   if(k%4===2){ctx.fillStyle='#c9a35c';ctx.beginPath();
+    ctx.ellipse(px,py-h*.955,h*.13,h*.035,0,0,7);ctx.fill()} // cap brim
    ctx.restore()});
  // route minimap: bends + stairs, current position interpolated on the path
  const mapPts=[[-1.15,0],[0,0],[1,0],[1,1],[2,1],[2.55,1.55],[2,2],[3,2],[3,3],[3.75,3]];
@@ -807,8 +1123,8 @@ function drawCorridor(W,H,t){
   const f=clamp((rp-mapRoute[i])/Math.max(.01,mapRoute[i+1]-mapRoute[i]),0,1);
   return[lerp(mapPts[i][0],mapPts[i+1][0],f),lerp(mapPts[i][1],mapPts[i+1][1],f)]};
  ctx.save();ctx.textAlign='center';
- const mx0=W/2-34,my0=H-196,ms=21;
- ctx.fillStyle='rgba(5,22,36,.72)';rr(mx0-42,my0-24,150,96,14);ctx.fill();
+ const mx0=W-118,my0=34,ms=15;
+ ctx.fillStyle='rgba(5,22,36,.55)';rr(mx0-30,my0-16,108,68,12);ctx.fill();
  ctx.strokeStyle='rgba(201,163,92,.5)';ctx.lineWidth=1.2;ctx.stroke();
  ctx.strokeStyle='rgba(190,228,250,.75)';ctx.lineWidth=3;ctx.lineJoin='round';ctx.lineCap='round';
  ctx.beginPath();mapPts.forEach((p,i)=>{const x=mx0+p[0]*ms,y=my0+p[1]*ms;
@@ -820,23 +1136,9 @@ function drawCorridor(W,H,t){
  ctx.fillStyle='#ff5a6a';ctx.beginPath();ctx.arc(mx0+me[0]*ms,my0+me[1]*ms,5.5,0,7);ctx.fill();
  ctx.strokeStyle='#fff';ctx.lineWidth=1.6;ctx.stroke();
  ctx.fillStyle='rgba(253,246,227,.92)';ctx.font='10px sans-serif';
- ctx.fillText('入口',mx0-1.15*ms,my0-10);ctx.fillText('1F',mx0+.5*ms,my0-10);
- ctx.fillText('階段',mx0+2.55*ms,my0+1.55*ms-10);ctx.fillText('2F',mx0+2.5*ms,my0+2*ms-10);
- ctx.fillText('南極',mx0+3*ms,my0+3*ms+16);
- // zone plate
- ctx.font='600 12px "Hiragino Mincho ProN","Yu Mincho",serif';
- const zw=Math.min(W-24,ctx.measureText(zone.name).width+34);
- ctx.fillStyle='rgba(5,22,36,.82)';rr(W/2-zw/2,10,zw,26,13);ctx.fill();
- ctx.strokeStyle='rgba(201,163,92,.6)';ctx.lineWidth=1.2;ctx.stroke();
- ctx.fillStyle='#fdf6e3';ctx.fillText(zone.name,W/2,27);
- if(speedNorm<.05){ctx.font='12px sans-serif';
-  const hint='ドラッグで左右・上下を見る ・ スティックで歩く／走る ・ 水槽タップで正面';
-  const hw=Math.min(W-24,(ctx.measureText(hint).width||hint.length*12)+28);
-  ctx.fillStyle='rgba(5,22,36,.82)';rr(W*.5-hw/2,H-168,hw,25,12);ctx.fill();
-  ctx.strokeStyle='rgba(201,163,92,.55)';ctx.lineWidth=1;ctx.stroke();
-  ctx.fillStyle='rgba(253,246,227,.95)';ctx.fillText(hint,W*.5,H-151)}
- if(isRunning&&speedNorm>.25){ctx.font='700 12px sans-serif';ctx.fillStyle='rgba(232,207,150,.95)';
-  ctx.fillText('走っています',W*.5,52)}
+ 
+ 
+ 
  ctx.restore();
  const vg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*(.36-speedNorm*.07),W/2,H/2,Math.max(W,H)*.78);
  vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,10,24,'+(.36+speedNorm*.14)+')');
@@ -952,13 +1254,13 @@ let w=len/tScale,h=len*.5/tScale;
 if(sp.type==='penguin'){if(e.mode==='land'){h=len/tScale;w=h*.58}else{w=len/tScale;h=len*.34/tScale}}
 else if(sp.type==='jelly')h=len*.92/tScale;
 else if(sp.type==='capybara')h=len*.52/tScale;
-const speed=(sp.size>300?.012:sp.size>80?.025:.05)*(.5+e.depth*.7);
+const speed=creatureSpeedFrac(sp,e.mode,dim.w)*(.55+e.depth*.45);
 if(sp.land){if(e.timer<0){e.mode=e.mode==='land'?'water':'land';e.timer=5+Math.random()*7;if(e.mode==='land')e.x=.25+Math.random()*.5}
- if(e.mode==='land'){e.x+=e.dir*speed*.35*dt*10;if(e.x<.08||e.x>.92)e.dir*=-1;e.y=(waterY-8)/H}
- else{e.x+=e.dir*speed*dt*10;if(e.x<.05||e.x>.95)e.dir*=-1;e.y=Math.min(.92,(waterY+55)/H+Math.sin(t+e.ph)*.02)}}
+ if(e.mode==='land'){e.x+=e.dir*speed*.55*dt;if(e.x<.08||e.x>.92)e.dir*=-1;e.y=(waterY-8)/H}
+ else{e.x+=e.dir*speed*dt;if(e.x<.05||e.x>.95)e.dir*=-1;e.y=Math.min(.92,(waterY+55)/H+Math.sin(t*.55+e.ph)*.014)}}
 else if(sp.type==='garden_eel'){e.x=e.x;e.y=.96;e.dir=1}
-else{e.x+=e.dir*speed*dt*10;if(e.x<.04||e.x>.96)e.dir*=-1;const minY=(waterY+42)/H;e.y+=Math.sin(t*.7+e.ph)*.0007;e.y=Math.max(minY,Math.min(.9,e.y))}
-const x=e.x*W-yaw*W*(.02+e.depth*.16),y=e.y*H+(sp.land&&e.mode==='land'?-h*.45:Math.sin(t*2+e.ph)*3/yScale);
+else{e.x+=e.dir*speed*dt;if(e.x<.04||e.x>.96)e.dir*=-1;const minY=(waterY+42)/H;e.y+=Math.sin(t*.4+e.ph)*.00035;e.y=Math.max(minY,Math.min(.9,e.y))}
+const x=e.x*W-yaw*W*(.02+e.depth*.16),y=e.y*H+(sp.land&&e.mode==='land'?-h*.45:Math.sin(t*.9+e.ph)*2/yScale);
 // cast shadow on the tank floor: grounds the fish in the volume
 ctx.save();ctx.fillStyle=`rgba(2,16,30,${.08+e.depth*.20})`;
 ctx.beginPath();ctx.ellipse(x+w*.05,H*.968,w*.46,Math.max(1.2/tScale,w*.05),0,0,7);ctx.fill();ctx.restore();
@@ -966,7 +1268,7 @@ ctx.save();ctx.translate(x,y);ctx.scale(1,yComp);ctx.globalAlpha=1; // never tra
 ctx.shadowColor='rgba(0,0,0,.35)';ctx.shadowBlur=10*e.depth/tScale;ctx.shadowOffsetY=8*e.depth/tScale;
 if(e.depth<.45)ctx.filter='blur(1.2px) saturate(.75) brightness(1.05)';else if(e.depth>.85)ctx.filter='saturate(1.15)';
 fishShape(e,w,h,t);ctx.restore()});
-if(!entities.length){ctx.fillStyle='#ffffffdd';ctx.font='bold 17px sans-serif';ctx.textAlign='center';ctx.fillText('このエリアは空きです。下のガチャで迎えよう',W/2,H*.55)}
+if(!entities.length){ctx.fillStyle='#ffffffdd';ctx.font='bold 17px sans-serif';ctx.textAlign='center';ctx.fillText('空き水槽',W/2,H*.55)}
 ctx.restore(); // un-clip tank
 // --- tank depth: inner side walls, floor, water surface, glass sheen ---
 ctx.save();rr(tankX,top,tankW,tankH,lerp(20,6,ap));ctx.clip();
@@ -1074,10 +1376,7 @@ if(ap<.86){ctx.globalAlpha=Math.min(1,(.86-ap)/.3);
 AREAS.forEach((ar,i)=>{const mx2=W*.5+(i-(AREAS.length-1)/2)*30,my=H-176;
  ctx.fillStyle=i===areaIndex(cur)?'#ffb020':'rgba(255,255,255,.45)';
  ctx.beginPath();ctx.arc(mx2,my,i===areaIndex(cur)?6.5:4.2,0,7);ctx.fill()});
-if(!moving){ctx.font='12px sans-serif';const hint='スティック上／ピンチで近づく ・ 下で離れる ・ ドラッグで左右上下を見る';
- const hw=Math.min(W-24,((ctx.measureText&&ctx.measureText(hint)&&ctx.measureText(hint).width)||hint.length*12)+28);ctx.fillStyle='rgba(5,22,36,.78)';
- rr(W*.5-hw/2,H-168,hw,24,12);ctx.fill();ctx.strokeStyle='rgba(201,163,92,.55)';ctx.lineWidth=1;ctx.stroke();
- ctx.fillStyle='rgba(253,246,227,.95)';ctx.fillText(hint,W*.5,H-152)}
+
 ctx.restore();
 // glass reflection
 const gg=ctx.createLinearGradient(0,0,W,H);gg.addColorStop(0,'rgba(255,255,255,.16)');gg.addColorStop(.35,'rgba(255,255,255,0)');gg.addColorStop(1,'rgba(255,255,255,.07)');ctx.save();rr(tankX,top,tankW,tankH,lerp(20,6,ap));ctx.clip();ctx.fillStyle=gg;ctx.fillRect(0,0,W,H);ctx.restore();const vg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.34,W/2,H/2,Math.max(W,H)*.78);vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,12,28,.34)');ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);ctx.fillStyle='rgba(255,255,255,.10)';ctx.beginPath();ctx.moveTo(W*.08,0);ctx.lineTo(W*.30,0);ctx.lineTo(W*.10,H);ctx.lineTo(-W*.04,H);ctx.closePath();ctx.fill();
@@ -1127,7 +1426,7 @@ function drawTrainer(x,y,h,pose,t){
   signal:[[-9,-72,-18,-50],[9,-72,20,-96]],
   ride:[[-9,-72,-24,-62],[9,-72,24,-64]],
   fly:[[-9,-72,-30,-84],[9,-72,30,-88]],
-  wave:[[-9,-72,-17,-46],[9,-72,22,-94+Math.sin(t*7)*5]]}[pose]||[[-9,-72,-17,-46],[9,-72,17,-46]];
+  wave:[[-9,-72,-17,-46],[9,-72,22,-94+Math.sin(t*4.5)*4]]}[pose]||[[-9,-72,-17,-46],[9,-72,17,-46]];
  armPose.forEach(([x1,y1,x2,y2])=>{ctx.strokeStyle=suit;ctx.lineWidth=u*8;
   ctx.beginPath();ctx.moveTo(x1*u,y1*u);ctx.lineTo(x2*u,y2*u);ctx.stroke();
   ctx.fillStyle=skin;ctx.beginPath();ctx.arc(x2*u,y2*u,u*4.2,0,7);ctx.fill()});
@@ -1149,7 +1448,7 @@ function drawCrowd(W,H,t,excite){
   ctx.fillStyle=row%2?'rgba(16,44,68,.92)':'rgba(22,58,86,.92)';
   ctx.fillRect(0,y+13*sc,W,15*sc);
   for(let i=0;i<n;i++){const seed=(row*31+i*17)%97;
-   const x=W*(i+.5)/n+Math.sin(seed)*4,bob=Math.abs(Math.sin(t*(2.2+excite*2.4)+seed))*3.4*sc*(0.4+excite);
+   const x=W*(i+.5)/n+Math.sin(seed)*4,bob=Math.abs(Math.sin(t*(1.5+excite*1.7)+seed))*2.8*sc*(0.4+excite);
    const hy=y-bob;
    ctx.fillStyle=tops[seed%tops.length];
    rr(x-6.4*sc,hy,12.8*sc,15*sc,4*sc);ctx.fill();
@@ -1158,7 +1457,7 @@ function drawCrowd(W,H,t,excite){
    ctx.fillStyle='rgba(30,22,16,.9)';
    ctx.beginPath();ctx.arc(x,hy-6.2*sc,4.9*sc,Math.PI,0);ctx.fill();
    if(excite>.45&&(seed%3!==0)){ctx.strokeStyle=tops[seed%tops.length];ctx.lineWidth=3.4*sc;ctx.lineCap='round';
-    const wv=Math.sin(t*8+seed)*3*sc;
+    const wv=Math.sin(t*5+seed)*2.4*sc;
     ctx.beginPath();ctx.moveTo(x-5*sc,hy+3*sc);ctx.lineTo(x-10*sc,hy-9*sc+wv);
     ctx.moveTo(x+5*sc,hy+3*sc);ctx.lineTo(x+10*sc,hy-9*sc-wv);ctx.stroke()}}}}
 function splashBurst(x,y,scale,phase,big){
@@ -1328,13 +1627,13 @@ function drawShow(W,H,t){
  }
  // title plate + act name + progress dots
  ctx.save();ctx.textAlign='center';
- ctx.fillStyle='rgba(5,22,36,.88)';rr(W*.5-132,14,264,58,14);ctx.fill();
+ ctx.fillStyle='rgba(5,22,36,.78)';rr(W*.5-104,12,208,46,13);ctx.fill();
  ctx.strokeStyle='rgba(201,163,92,.85)';ctx.lineWidth=1.4;ctx.stroke();
- ctx.fillStyle='#fdf6e3';ctx.font='600 20px "Hiragino Mincho ProN","Yu Mincho",serif';
- ctx.fillText(showAnim.title,W*.5,40);
- ctx.font='13px sans-serif';ctx.fillStyle='#e8cf96';ctx.fillText(actName,W*.5,61);
+ ctx.fillStyle='#fdf6e3';ctx.font='600 16px "Hiragino Mincho ProN","Yu Mincho",serif';
+ ctx.fillText(showAnim.title,W*.5,33);
+ ctx.font='11px sans-serif';ctx.fillStyle='#e8cf96';ctx.fillText(actName,W*.5,50);
  acts.forEach((_,i)=>{ctx.fillStyle=i===ai?'#ffb020':'rgba(255,255,255,.5)';
-  ctx.beginPath();ctx.arc(W*.5+(i-(acts.length-1)/2)*18,84,i===ai?5:3.4,0,7);ctx.fill()});
+  ctx.beginPath();ctx.arc(W*.5+(i-(acts.length-1)/2)*16,68,i===ai?5:3.4,0,7);ctx.fill()});
  ctx.restore();
  const vg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.42,W/2,H/2,Math.max(W,H)*.82);
  vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,16,36,.30)');
@@ -1367,8 +1666,9 @@ else if(dragDecor&&tankRect){const r=cv.getBoundingClientRect();
  dragDecor.y=Math.max(.05,Math.min(.97,(e.clientY-r.top-tankRect.y)/tankRect.h))}
 else{const dx=e.clientX-old.x,dy=e.clientY-old.y;
  // drag = turn your head: right looks right, up looks up
- yawTarget=clamp(yawTarget+dx/cv.clientWidth*2.3,-1.18,1.18);
- pitchTarget=clamp(pitchTarget-dy/cv.clientHeight*1.5,-.72,.72);
+ if(mode==='walk')yawTarget=wrapYaw(yawTarget+dx/cv.clientWidth*3.4); // full 360 in the hall
+ else yawTarget=clamp(yawTarget+dx/cv.clientWidth*2.3,-1.15,1.15); // at the glass
+ pitchTarget=clamp(pitchTarget-dy/cv.clientHeight*1.7,-1.22,1.22);
  if(mode==='view'&&Math.abs(dy)>Math.abs(dx)*1.6)
   approachTarget=clamp01(approachTarget-dy/cv.clientHeight*1.15)}});
 const endP=e=>{const wasTap=tapStart&&pointers.size===1&&Date.now()-tapStart.t<560&&
@@ -1388,7 +1688,7 @@ cv.addEventListener('pointerup',endP);
 cv.addEventListener('pointercancel',e=>{pointers.delete(e.pointerId);pinchD=0;tapStart=null;dragDecor=null});
 cv.addEventListener('wheel',e=>{e.preventDefault();
  if(mode==='view')approachTarget=clamp01(approachTarget+(e.deltaY<0?.13:-.13));
- else pos=clamp(pos+(e.deltaY<0?.22:-.22),ROUTE_MIN,ROUTE_MAX)},{passive:false});
+ else pos=clamp(pos+(e.deltaY<0?.22:-.22)*Math.cos(yaw),ROUTE_MIN,ROUTE_MAX)},{passive:false});
 // --- joystick: left thumb walks/runs; knob follows the finger, springs back ---
 (function(){const joyEl=$('#joy'),knob=$('#joyKnob'),label=$('#joyLabel');
  if(!joyEl)return;let joyId=null;
@@ -1459,9 +1759,9 @@ open(`<h2>ショー</h2>
 <button class="btn" ${S.owned[dolphin.id]?'':'disabled'} onclick="startShow('${dolphin.id}','イルカショー',false)">イルカショー ${S.owned[dolphin.id]?'':'（バンドウイルカが必要）'}</button>
 <button class="btn" ${S.owned[orca.id]?'':'disabled'} onclick="startShow('${orca.id}','シャチショー',true)">シャチショー ${S.owned[orca.id]?'':'（シャチが必要）'}</button>
 <button class="btn alt" ${cap.length?'':'disabled'} onclick="startShow('${cap.length?cap[Math.floor(Math.random()*cap.length)].id:''}','おまかせパフォーマンスショー',false)">おまかせパフォーマンス ${cap.length?'':'（ショーできる生き物が必要）'}</button>
-<p class="small">インストラクターと一緒にジャンプして、吊りボールを鼻でタッチします。</p>`)}
+`)}
 function startShow(id,title,big){if(!id)return;close();enterView('pacific');approach=.3;approachTarget=.3;showAnim={sp:byId(id),t:performance.now()/1000,title,big,actIdx:-1};S.coins+=big?1200:700;S.visitors+=big?300:180;S.happy=Math.min(100,S.happy+5);save();cheer();toast(title+'！ +'+(big?1200:700)+'コイン')}
-function decorUI(){open(`<h2>飾り（22種）</h2><p class="small">買うと今のエリアに置きます。水槽でドラッグして移動できます。</p><div class="grid">${DECOR.map(d=>`<div class="card"><div class="decorThumb">${decorIcon(d.name)}</div><b>${d.name}</b><span class="small">${d.price}コイン</span><button class="btn" onclick="buyDecor('${d.id}')">${areaById(cur).name}に置く</button></div>`).join('')}</div>
+function decorUI(){open(`<h2>飾り（22種）</h2><div class="grid">${DECOR.map(d=>`<div class="card"><div class="decorThumb">${decorIcon(d.name)}</div><b>${d.name}</b><span class="small">${d.price}コイン</span><button class="btn" onclick="buyDecor('${d.id}')">${areaById(cur).name}に置く</button></div>`).join('')}</div>
 <h3>配置済み</h3>${S.decor.map((d,i)=>{const m=DECOR.find(x=>x.id===d.id);return `<div class="card"><span class="decorMini">${decorIcon(m.name)}</span> ${m.name}（${areaById(d.area).name}）<div class="row"><button class="btn" onclick="decorOp(${i},'big')">大きく</button><button class="btn" onclick="decorOp(${i},'small')">小さく</button><button class="btn" onclick="decorOp(${i},'rot')">回転</button><button class="btn" onclick="decorOp(${i},'del')">しまう</button></div></div>`}).join('')||'<p>まだないよ</p>'}`)}
 function buyDecor(id){const d=DECOR.find(x=>x.id===id);if(S.coins<d.price)return toast('コイン不足');S.coins-=d.price;S.decor.push({id,area:cur,x:.5,y:.78,scale:1,rot:0});S.happy=Math.min(100,S.happy+2);save();toast(d.name+'を置いた');decorUI()}
 function decorOp(i,op){const d=S.decor[i];if(op==='big')d.scale=Math.min(2,(d.scale||1)*1.2);if(op==='small')d.scale=Math.max(.4,(d.scale||1)*.85);if(op==='rot')d.rot=(d.rot||0)+.3;if(op==='del')S.decor.splice(i,1);save();decorUI()}
@@ -1471,31 +1771,32 @@ open(`<h2>経営</h2><p>来館者 ${S.visitors}｜幸福 ${Math.round(S.happy)}%
 <button class="btn" onclick="hire()">スタッフを増やす（3,000コイン）現在${S.staff}人・容量+10</button>
 <button class="btn alt" onclick="clean()">掃除・水質回復（200コイン）</button>
 <h3>ミッション</h3>${[['図鑑30種',S.discovered.length>=30,1000],['図鑑80種',S.discovered.length>=80,3000],['図鑑143種',S.discovered.length>=143,10000],['飾り5個',S.decor.length>=5,1000],['来館1000人',S.visitors>=1000,2000]].map((m,i)=>`<div class="card">${m[0]}：${m[1]?'達成':'未達成'} <button class="btn" ${m[1]&&!S.claimed.includes(i)?'':'disabled'} onclick="claim(${i},${m[2]})">${S.claimed.includes(i)?'受取済':'報酬 '+m[2]}</button></div>`).join('')}
-<h3>自分の記録</h3><p>${S.name}｜図鑑 ${S.discovered.length}/143｜${totalCount()}匹｜${Math.floor(S.coins).toLocaleString()}コイン｜${score.toLocaleString()}点</p><p class="small">外版は端末ごとのセーブのため、共通ランキングはできません。</p>`)}
+<h3>自分の記録</h3><p>${S.name}｜図鑑 ${S.discovered.length}/143｜${totalCount()}匹｜${Math.floor(S.coins).toLocaleString()}コイン｜${score.toLocaleString()}点</p>`)}
 function setAdmission(){S.admission=Math.max(0,Math.min(5000,+$('#adm').value||0));save();toast('入館料 '+S.admission+'円')}
 function hire(){if(S.coins<3000)return toast('コイン不足');S.coins-=3000;S.staff++;save();manageUI()}
 function clean(){if(S.coins<200)return toast('コイン不足');S.coins-=200;S.water=100;S.happy=Math.min(100,S.happy+3);save();manageUI()}
 function claim(i,v){S.claimed.push(i);S.coins+=v;save();manageUI()}
-function photoUI(){open(`<h2>写真モード</h2><p>今の水槽を画像として保存・共有できます。</p><button class="btn" onclick="takePhoto()">写真を撮る</button>`)}
+function photoUI(){open(`<h2>写真モード</h2><button class="btn" onclick="takePhoto()">写真を撮る</button>`)}
 async function takePhoto(){close();await new Promise(r=>setTimeout(r,80));cv.toBlob(async b=>{const f=new File([b],'aquarium.png',{type:'image/png'});if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:S.name});return}catch(e){}}
 const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='aquarium.png';a.click()},'image/png')}
 function settingsUI(){open(`<h2>設定</h2><label>水族館名<input id="aqname" value="${S.name}"></label><button class="btn" onclick="setName()">名前を変更</button>
 <label>音量<input id="vol" type="range" min="0" max="100" value="${S.volume*100}"></label><button class="btn" onclick="setVol()">音量を設定</button>
 <button class="btn alt" onclick="toggleMute()">${S.muted?'音を出す':'ミュート'}</button>
-<p class="small">音は最初のタップで有効化されます。iPhoneの消音スイッチがオンだと鳴らないことがあります。</p>
+
 <button class="btn" onclick="tutorial(0)">チュートリアルを見る</button>
 <button class="btn" style="background:#c0392b" onclick="resetGame()">セーブをリセット</button>`)}
 function setName(){S.name=$('#aqname').value.trim()||S.name;save();toast('名前を変更した')}
 function setVol(){S.volume=$('#vol').value/100;if(master)master.gain.value=S.muted?0:S.volume;save()}
 function toggleMute(){S.muted=!S.muted;if(master)master.gain.value=S.muted?0:S.volume;save();settingsUI()}
 function resetGame(){if(confirm('本当にリセットしますか？')){localStorage.removeItem('aquarium-save-v1');location.reload()}}
-const tut=[['ようこそ','入口から一人称で館内を歩けます。左スティックで歩き、深く倒すか走るボタンで走れます。ドラッグで左右・上下を見回し、曲がり角と階段を通って2Fまで行けます。水槽をタップすると正面から見られます。'],['ガチャで集める','通常・エリア指定・プレミアムガチャで143種を集めよう。'],['来館者とコイン','来館者が増えるとコインが貯まります。飾りとショーで人気アップ。'],['餌とお世話','エリアごとに餌をあげて、水質と幸福を保とう。']];
+const tut=[['ようこそ','館内を歩いて、水槽を眺めよう。'],['ガチャで集める','通常・エリア指定・プレミアムガチャで143種を集めよう。'],['来館者とコイン','来館者が増えるとコインが貯まります。飾りとショーで人気アップ。'],['餌とお世話','エリアごとに餌をあげて、水質と幸福を保とう。']];
 function tutorial(i){S.tutorial=1;save();open(`<h2>${tut[i][0]}（${i+1}/4）</h2><div class="tutorialWrap">${tutorialArt(i)}</div><p>${tut[i][1]}</p>${i<3?`<button class="btn" onclick="tutorial(${i+1})">次へ</button>`:`<button class="btn" onclick="close()">はじめる</button>`}<button class="btn alt" onclick="close()">スキップ</button>`)}
 // Bottom menu is bound by delegation near the top of this file.
 $('#nameBtn').onclick=settingsUI;$('#dayBtn').onclick=()=>{S.night=!S.night;save()};
 $('#soundBtn').onclick=()=>{audio();toggleMute();close()};
 // visitors / economy tick + speech
 const speeches=['ペンギンかわいい！','ジンベエザメ大きい！','チンアナゴいた！','また来たいね','ショー楽しみ！'];
-setInterval(()=>{const gain=Math.round((S.admission/100)*(1+S.decor.length*.08)*(S.happy/70));S.coins+=gain;S.visitors+=Math.max(1,Math.round(gain/3));S.water=Math.max(35,S.water-.4);S.happy=Math.max(30,Math.min(100,S.happy+(S.water>70?.2:-.4)));$('#bubble').textContent=speeches[Math.floor(Math.random()*speeches.length)];save()},15000);
+setInterval(()=>{const gain=Math.round((S.admission/100)*(1+S.decor.length*.08)*(S.happy/70));S.coins+=gain;S.visitors+=Math.max(1,Math.round(gain/3));S.water=Math.max(35,S.water-.4);S.happy=Math.max(30,Math.min(100,S.happy+(S.water>70?.2:-.4)));const bb=$('#bubble');if(Math.random()<.55){bb.textContent=speeches[Math.floor(Math.random()*speeches.length)];
+bb.style.opacity=1;setTimeout(()=>bb.style.opacity=0,4200)}save()},15000);
 resize();renderHead();if(!S.tutorial)setTimeout(()=>tutorial(0),500);
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
