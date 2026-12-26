@@ -90,16 +90,16 @@ window.preloadPeople=function(){if(peopleQueued)return;peopleQueued=true;
 window.preloadTrainers=function(){['trainer-signal','trainer-swim','trainer-ride','trainer-kneel']
  .forEach(n=>img('assets/sprites/'+n+'.webp'))};
 window.drawPhotoSprite=function(e,w,h,t){
- const name=spriteFor(e.sp,e.mode);if(!name)return false;
- const im=img('assets/sprites/'+name+'.webp');
+ const name=e.manpuku?'manpuku-orca':spriteFor(e.sp,e.mode);if(!name)return false;
+ const im=img('assets/sprites/'+name+'.webp'+(e.manpuku?'?v=25':''));
  if(!im.complete||!im.naturalWidth)return false;
- const exact=EXACT_SET.has(e.sp.id)||e.sp.type==='penguin';
+ const exact=!!e.manpuku||EXACT_SET.has(e.sp.id)||e.sp.type==='penguin';
  const ar=im.naturalWidth/im.naturalHeight;
  // w/h already carry the strict linear real size; never inflate a small
  // species to a minimum. Only shrink if the sprite is far taller than the
  // species' real body height.
  let dw=w,dh=dw/ar;
- const maxH=Math.max(h*1.3,w*0.34);if(dh>maxH){dh=maxH;dw=dh*ar}
+ const maxH=e.manpuku?Math.max(h*1.5,w*0.46):Math.max(h*1.3,w*0.34);if(dh>maxH){dh=maxH;dw=dh*ar}
  // Corridor projection: w is the foreshortened body length along the
  // tank axis and h the true body height. A side-profile plane seen
  // obliquely compresses in length only, so draw exactly w x h instead
@@ -121,7 +121,20 @@ window.drawPhotoSprite=function(e,w,h,t){
  f+='saturate('+(1.12-att*.5).toFixed(2)+') brightness('+(1.02+att*.10).toFixed(2)+') contrast('+(1.04-att*.14).toFixed(2)+')';
  if(bucket===0)f+=' blur(1.2px)'; else if(bucket===1)f+=' blur(.5px)';
  const src=tintedSprite(name,im,f);
+ if(e.manpuku){ // round full belly protruding below the body line
+  const bg=ctx.createRadialGradient(dw*.10,dh*.20,2,dw*.10,dh*.24,dw*.30);
+  bg.addColorStop(0,'#ffffff');bg.addColorStop(.72,'#eef6fa');bg.addColorStop(1,'rgba(210,228,238,.92)');
+  ctx.fillStyle=bg;ctx.beginPath();
+  ctx.ellipse(dw*.10,dh*.24,dw*.255,dh*.30,-.08,0,7);ctx.fill();
+  ctx.strokeStyle='rgba(90,120,140,.28)';ctx.lineWidth=Math.max(1,dw*.006);ctx.stroke()}
  ctx.drawImage(src,-dw/2,-dh/2,dw,dh);
+ if(e.manpuku){ // satisfied closed eye + rosy cheek (heart is in the sprite)
+  ctx.strokeStyle='rgba(8,18,28,.92)';ctx.lineWidth=Math.max(1.6,dw*.009);ctx.lineCap='round';
+  ctx.beginPath();ctx.arc(dw*.345,-dh*.035,dw*.030,Math.PI*1.08,Math.PI*1.92);ctx.stroke();
+  ctx.fillStyle='rgba(255,150,175,.42)';ctx.beginPath();
+  ctx.ellipse(dw*.315,dh*.075,dw*.045,dh*.075,-.2,0,7);ctx.fill();
+  ctx.strokeStyle='rgba(8,18,28,.55)';ctx.lineWidth=Math.max(1.2,dw*.006);
+  ctx.beginPath();ctx.arc(dw*.405,dh*.045,dw*.045,Math.PI*.15,Math.PI*.72);ctx.stroke()}
  ctx.restore();return true;
 };
 const BG={river:'assets/bg/river.jpg',fresh:'assets/bg/fresh.jpg',coral:'assets/bg/coral.jpg',pacific:'assets/bg/pacific.jpg',deep:'assets/bg/deep.jpg',arctic:'assets/bg/arctic.jpg',antarctic:'assets/bg/antarctic.jpg'};
