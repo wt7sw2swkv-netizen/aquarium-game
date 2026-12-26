@@ -78,7 +78,7 @@ window.drawPersonSprite=function(name,x,baseY,heightPx,flip,alpha){
  else ctx.drawImage(im,x-dw/2,baseY-dh,dw,dh);
  ctx.restore();return true};
 window.drawTrainerSprite=function(x,baseY,heightPx,pose,t){
- const name=pose==='ride'||pose==='fly'?'trainer-ride':pose==='swim'?'trainer-swim':'trainer-signal';
+ const name=pose==='ride'||pose==='fly'?'trainer-ride':pose==='swim'?'trainer-swim':pose==='kneel'?'trainer-kneel':'trainer-signal';
  const sway=pose==='wave'?Math.sin(t*4.5)*.03:Math.sin(t*1.8)*.012;
  ctx.save();ctx.translate(x,baseY);ctx.rotate(sway);ctx.translate(-x,-baseY);
  const ok=window.drawPersonSprite(name,x,baseY,heightPx,false,1);
@@ -131,7 +131,17 @@ window.drawPhotoBg=function(W,H,waterY,t,cur,a,walkFrac,par){
  const scale=Math.max(W*1.3/im.naturalWidth,H*1.12/im.naturalHeight);
  const dw=im.naturalWidth*scale/tx,dh=im.naturalHeight*scale/ty;
  const px=W/2-dw/2-yaw*W*.05;
- ctx.drawImage(im,px,(H-dh)/2,dw,dh);
+ if(cur==='fresh'){
+  // Align the photo's own waterline (37% down the image) with the tank's
+  // waterY, and cover the glass window (W*tx x H*ty screen px) instead of
+  // the whole screen: otherwise the cover-crop puts the shore far above
+  // waterY and land animals (capybara) float over grass/sky.
+  const sc=Math.max(W*tx/im.naturalWidth,H*ty/im.naturalHeight)*1.10;
+  const fw=im.naturalWidth*sc/tx,fh=im.naturalHeight*sc/ty;
+  const fx=W/2-fw/2-yaw*W*.05;
+  const fy=waterY-(im.naturalHeight*.37*sc)/ty;
+  ctx.drawImage(im,fx,fy,fw,fh);
+ }else ctx.drawImage(im,px,(H-dh)/2,dw,dh);
  if(cur==='deep'){ctx.fillStyle='rgba(2,10,24,.10)';ctx.fillRect(0,0,W,H)}
  // water tint so creatures sit in the same water
  const gk=cur+'|'+Math.round(waterY)+'|'+Math.round(H);
