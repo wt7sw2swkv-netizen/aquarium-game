@@ -18,10 +18,10 @@ const SHOP_PRODUCTS=[
  {key:'mottoManpuku',name:'も〜っと満腹シャチ',price:3300,happy:3,img:'assets/shop/motto-manpuku.webp?v=40',note:'大きくなった、もっと満腹'},
  {key:'manpukuMini',name:'満腹シャチミニ ボールチェーン',price:1400,happy:2,img:'assets/shop/manpuku-mini-chain.webp?v=40',note:'即完売したミニマスコット'},
  {key:'penguinPlush',name:'ふわふわマゼランペンギンM',price:2240,happy:2,img:'assets/shop/magellan-penguin.webp?v=40',note:'目の周りのピンクが目印'},
- {key:'dolphinPlush',name:'バンドウイルカぬいぐるみ',price:2420,happy:2,img:'assets/shop/dolphin-plush.webp?v=40',note:'ドルフィンスタディアムの人気者'},
+ {key:'dolphinPlush',name:'バンドウイルカぬいぐるみ',price:2420,happy:2,img:'assets/shop/dolphin-plush.webp?v=40',note:'ドルフィンスタジアムの人気者'},
  {key:'sealPlush',name:'ゴマフアザラシぬいぐるみS',price:2640,happy:2,img:'assets/shop/seal-plush.webp?v=40',note:'ごま模様のもちもちボディ'},
- {key:'orcyPlush',name:'オルシーぬいぐるみ',price:2450,happy:3,img:'assets/shop/orcy-plush.webp?v=40',note:'公式キャラクター・オルシー'},
- {key:'shiagatteru',name:'しあがってるシャチ',price:770,happy:1,img:'assets/shop/shiagatteru-orca.webp?v=40',note:'ムキムキポーズのキーホルダー'},
+ {key:'orcyPlush',name:'オルくんぬいぐるみ',price:2450,happy:3,img:'assets/shop/orcy-plush.webp?v=40',note:'マスコットキャラクター・オルくん'},
+ {key:'shiagatteru',name:'ムキムキシャチ',price:770,happy:1,img:'assets/shop/shiagatteru-orca.webp?v=40',note:'ムキムキポーズのキーホルダー'},
  {key:'orcaSable',name:'オルカサブレ 6枚入',price:680,happy:1,img:'assets/shop/orca-sable.webp?v=40',note:'シャチ型サブレのお土産'}];
 let shopSel='manpukuPlush';
 const shopProduct=key=>SHOP_PRODUCTS.find(p=>p.key===key)||SHOP_PRODUCTS[0];
@@ -307,7 +307,7 @@ const WALK_OBSTACLES=[
  [1.46,2.65,38.32,39.58],[-2.65,2.65,39.16,39.72],
  [-2.65,-1.66,SHOP_ARCH_Z-.12,SHOP_ARCH_Z+.14],
  [1.66,2.65,SHOP_ARCH_Z-.12,SHOP_ARCH_Z+.14],
- // entrance plaza: booths, orca monument, BE KOBE, pergola benches,
+ // entrance plaza: booths, orca monument, AQUA letters, pergola benches,
  // pines/palms/lamps/flags/signpost (ticket gates stay passable)
  [-7.10,-4.10,-4.75,-3.80],[4.10,7.10,-4.75,-3.80],
  [-4.50,-2.30,-8.95,-8.25],[3.20,8.00,-9.15,-8.45],
@@ -1177,13 +1177,13 @@ function drawCorridor(W,H,t){
    ctx.fillText(txt,c[0],c[1]);ctx.restore()};
   block(-17,-7.5,-3.8,9,11.5,mix('#dfe6e8','#2a3438')); // orca stadium (east)
   block(7.5,17,-3.8,9,10.5,mix('#dfe6e8','#2a3438'));  // dolphin stadium (west)
-  block(17,27,-3.8,8,9,mix('#cfdadd','#242e33'));      // aqualive
+  block(17,27,-3.8,8,9,mix('#cfdadd','#242e33'));      // aqua hall
   [-1,1].forEach(sd=>{for(let i=0;i<6;i++) // reciprocal pergola beams
     line3([sd*(8+i*1.5),11.6,-3.9],[sd*(8.8+i*1.5),12.3,2.5],
      mix('#f2f4f4','#3d4a50'),3)});
-  label('オルカスタディアム',-12.2,9.6,-3.85,.62,mix('#17506e','#bfe6f7'));
-  label('ドルフィンスタディアム',12.2,9.0,-3.85,.58,mix('#17506e','#bfe6f7'));
-  label('アクアライブ',21.5,7.6,-3.85,.62,mix('#17506e','#bfe6f7'));
+  label('オルカスタジアム',-12.2,9.6,-3.85,.62,mix('#17506e','#bfe6f7'));
+  label('ドルフィンスタジアム',12.2,9.0,-3.85,.58,mix('#17506e','#bfe6f7'));
+  label('アクアホール',21.5,7.6,-3.85,.62,mix('#17506e','#bfe6f7'));
   block(-30,-20,-8,4,24,mix('#eef1f1','#2c3438')); // hotel, east
   for(let r=0;r<8;r++)for(let cI=0;cI<5;cI++){const c=proj([-28.6+cI*1.9,2.6+r*2.6,-8.05]);
    if(c){ctx.fillStyle=nf>.4?'rgba(255,214,140,'+(.35+.6*((r*5+cI)%3)/2)+')'
@@ -1204,8 +1204,8 @@ function drawCorridor(W,H,t){
   line3([0,0,-3.96],[0,3.1,-3.96],'rgba(240,248,250,.8)',2);
   poly([[-5.6,5.9,-3.92],[5.6,5.9,-3.92],[5.6,7.7,-3.92],[-5.6,7.7,-3.92]],
    mix('#0d4a6e','#07293e'));
-  label('神戸須磨シーワールド',0,6.95,-3.95,.78,'#ffffff');
-  label('KOBE SUMA SEA WORLD',0,6.28,-3.95,.30,'#bfe6f7');
+  label('うみかぜ水族館',0,6.95,-3.95,.78,'#ffffff');
+  label('UMIKAZE AQUARIUM',0,6.28,-3.95,.30,'#bfe6f7');
   // ticket gates, info centre, shop booth
   for(let i=-2;i<=2;i++){const gx=i*1.15;
    poly([[gx-.32,0,-5.6],[gx+.32,0,-5.6],[gx+.32,1.02,-5.6],[gx-.32,1.02,-5.6]],
@@ -1223,7 +1223,7 @@ function drawCorridor(W,H,t){
    poly([[bx-1.1,.5,-4.62],[bx+1.1,.5,-4.62],[bx+1.1,2.1,-4.62],[bx-1.1,2.1,-4.62]],
     nf>.4?'rgba(255,205,130,.8)':mix('#8fc3d6','#1d3d4d'));
    label(txt,bx,2.55,-4.65,.30,mix('#0d4a6e','#bfe6f7'))});
-  // orca monument + BE KOBE (colourful acrylic blocks, lit at night)
+  // orca monument + AQUA letters (colourful acrylic blocks, lit at night)
   poly([[-4.5,0,-8.6],[-2.3,0,-8.6],[-2.3,.75,-8.6],[-4.5,.75,-8.6]],
    mix('#b9c4c8','#39434a'));
   const oc=proj([-3.4,.75,-8.6]);
@@ -1233,11 +1233,11 @@ function drawCorridor(W,H,t){
   const bek=proj([5.6,0,-8.8]);
   if(bek){const u=bek[2],cols=['#e85a6a','#f2b83a','#2e9e57','#1b7fae','#7a4a9e','#e87ab0'];
    ctx.save();ctx.textAlign='center';
-   'BE KOBE'.split('').forEach((ch,i)=>{if(ch===' ')return;
+   'AQUA'.split('').forEach((ch,i)=>{if(ch===' ')return;
     ctx.fillStyle=cols[i%cols.length];
     ctx.font='900 '+Math.max(9,1.05*u)+'px sans-serif';
     if(nf>.05){ctx.shadowColor=cols[i%cols.length];ctx.shadowBlur=16*nf}
-    ctx.fillText(ch,bek[0]+(i-3)*.78*u,bek[1]-.15*u)});
+    ctx.fillText(ch,bek[0]+(i-1.5)*.78*u,bek[1]-.15*u)});
    ctx.restore()}
   // trees, lamps, benches with pergola, flags, signpost, kitchen car
   [[-6,-7,5.2],[-9,-10,6],[-6.5,-14,5.6],[-11,-15,6.4],[7,-13,5.8],[10.5,-9,6.2],
@@ -1269,8 +1269,8 @@ function drawCorridor(W,H,t){
   if(sp){line3([-3.9,0,-17.2],[-3.9,2.3,-17.2],'#5a6a72',3);
    ctx.save();ctx.textAlign='center';ctx.fillStyle=mix('#0d4a6e','#bfe6f7');
    ctx.font='700 '+Math.max(8,.30*sp[2])+'px sans-serif';
-   ctx.fillText('JR須磨海浜公園駅',sp[0],sp[1]-2.05*sp[2]);
-   ctx.fillText('須磨海岸・BE KOBEひろば',sp[0],sp[1]-1.62*sp[2]);ctx.restore()}
+   ctx.fillText('最寄り駅',sp[0],sp[1]-2.05*sp[2]);
+   ctx.fillText('海岸・ひろば',sp[0],sp[1]-1.62*sp[2]);ctx.restore()}
   // people: queue at the gates, families on the plaza (backs to camera)
   const dense=crowdLevel(),spots=[];
   for(let i=0;i<Math.round(2+dense*3);i++)
@@ -2562,7 +2562,7 @@ function drawCorridor(W,H,t){
   shelfLabel(-.55,fy+1.90,bz-.55,'ふわふわマゼランペンギン 2,240');
   productSprite('assets/shop/orcy-plush.webp?v=40',
    .18,fy+1.955,bz-.34,.46,'2,450');
-  shelfLabel(.18,fy+1.90,bz-.55,'オルシーぬいぐるみ 2,450');
+  shelfLabel(.18,fy+1.90,bz-.55,'オルくんぬいぐるみ 2,450');
   paperBag(.82,fy+1.955,bz-.34,.30,.42,.20);
   productSprite('assets/shop/seal-plush.webp?v=40',
    -1.72,fy+1.295,bz-.34,.34,'2,640');
@@ -2598,7 +2598,7 @@ function drawCorridor(W,H,t){
    poly([[2.325,y,z],[2.325,y,z+.22],[2.325,y+.22,z+.22],[2.325,y+.22,z]],
     ['#bfe3f2','#f6d9a8','#f2c4ce','#cde8d8'][(r+c)%4],'rgba(120,90,50,.45)',1)}
   shelfLabel(2.30,fy+2.16,37.55,'オルカサブレ 680');
-  shelfLabel(2.30,fy+1.16,38.45,'しあがってるシャチ 770');
+  shelfLabel(2.30,fy+1.16,38.45,'ムキムキシャチ 770');
   [38.28,38.62].forEach((z,k)=>{
    poly([[2.48,fy+1.28,z],[2.48,fy+1.28,z+.26],[2.48,fy+1.78,z+.26],[2.48,fy+1.78,z]],
     k?'#e8e2d2':'#315a7a','rgba(90,70,40,.5)',1.2);
@@ -4145,7 +4145,7 @@ function drawShow(W,H,t){
    ctx.beginPath();ctx.ellipse(W*fx,H*fy,r,r*.34,0,0,7);ctx.ellipse(W*fx+r*.5,H*fy+4,r*.62,r*.28,0,0,7);ctx.fill()})}
  // Roofed stadium (Suma-style): big canopy over the stands, truss ribs,
  // support columns, fascia sign; sea/sky glimpsed at both open sides.
- const stadiumName=premium?'満腹シャチ スタディアム':omakase?'ふれあいステージ':sp.type==='orca'?'オルカスタディアム':'ドルフィンスタディアム';
+ const stadiumName=premium?'満腹シャチ スタジアム':omakase?'ふれあいステージ':sp.type==='orca'?'オルカスタジアム':'ドルフィンスタジアム';
  ctx.fillStyle='rgba(8,34,56,.55)';ctx.fillRect(0,H*.10,W,H*.40); // shaded stands
  ctx.save();
  const roofG=ctx.createLinearGradient(0,0,0,H*.16);
@@ -5204,8 +5204,8 @@ const oma=cap.length?cap[Math.floor(Math.random()*cap.length)]:null;
 const needReason=sp=>S.owned[sp.id]?'':sp.name+'がまだいないから開催できないよ。'+areaById(sp.area).name+'エリア指定ガチャ・通常ガチャ・プレミアムガチャで迎えてね';
 const omaReason=oma?'':'出演できる生き物がまだいないよ。ペンギン・アザラシ・カワウソ・カピバラ・カメなどをガチャで迎えてね';
 openModal(`<h2>ショー</h2>
-<button type="button" class="btn"${blockedAttrs(needReason(dolphin))} onclick="startShow('${dolphin.id}','ドルフィンスタディアム',false)">ドルフィンスタディアム｜イルカパフォーマンス ${S.owned[dolphin.id]?'':'（バンドウイルカが必要）'}</button>
-<button type="button" class="btn"${blockedAttrs(needReason(orca))} onclick="startShow('${orca.id}','オルカスタディアム',true)">オルカスタディアム｜シャチパフォーマンス ${S.owned[orca.id]?'':'（シャチが必要）'}</button>
+<button type="button" class="btn"${blockedAttrs(needReason(dolphin))} onclick="startShow('${dolphin.id}','ドルフィンスタジアム',false)">ドルフィンスタジアム｜イルカパフォーマンス ${S.owned[dolphin.id]?'':'（バンドウイルカが必要）'}</button>
+<button type="button" class="btn"${blockedAttrs(needReason(orca))} onclick="startShow('${orca.id}','オルカスタジアム',true)">オルカスタジアム｜シャチパフォーマンス ${S.owned[orca.id]?'':'（シャチが必要）'}</button>
 <button type="button" class="btn alt"${blockedAttrs(omaReason)} onclick="startShow('${oma?oma.id:''}','おまかせパフォーマンス',false)">おまかせパフォーマンス（餌やり・お散歩・ふれあい）${oma?'｜'+oma.name:'（ペンギン・アザラシ・カワウソ・カピバラなどが必要）'}</button>
 <button type="button" class="btn alt"${blockedAttrs(omaReason)} onclick="startFureai('${oma?oma.id:''}')">自分もふれあい散歩（一人称）${oma?'｜'+oma.name:'（出演できる生き物が必要）'}</button>
 <button type="button" class="btn premiumShow"${blockedAttrs(S.manpukuShow?'':'満腹シャチ プレミアムショーはまだ解放されていないよ。設定の「合言葉入力」で解放してね')} onclick="startManpukuShow()">満腹シャチ プレミアムショー${S.manpukuShow?'｜合言葉解放済み':'（設定の合言葉で解放）'}</button>
