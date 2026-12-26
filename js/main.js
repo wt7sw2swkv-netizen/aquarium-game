@@ -255,8 +255,8 @@ const BENCHES=AREA_POS.map((rp,i)=>({area:i,rp,
 // Sitting turns you to that view; standing restores your spot.
 // (No person is ever drawn on the balcony -- the seats stay empty.)
 const BALCONY_SEATS=[
- {x:-21.40,z:-12.55,tx:-30,tz:-12.55,balcony:true,name:'ベランダの椅子'},
- {x:-21.40,z:-8.45,tx:-30,tz:-8.45,balcony:true,name:'ベランダの椅子'},
+ {x:-21.05,z:-12.55,tx:-30,tz:-12.55,balcony:true,name:'ベランダの椅子'},
+ {x:-21.05,z:-8.45,tx:-30,tz:-8.45,balcony:true,name:'ベランダの椅子'},
  {x:-21.57,z:-10.50,tx:-30,tz:-10.50,balcony:true,name:'ベランダのソファ'}];
 // ===== Free-walk geometry: move sideways everywhere, not just up/down =====
 // lat is in units of 1.55m (camX = lat*1.55). The old limits (corridor
@@ -344,6 +344,7 @@ const WALK_OBSTACLES=[
  [-2.65,-1.66,SHOP_ARCH_Z-.12,SHOP_ARCH_Z+.14],
  [1.66,2.65,SHOP_ARCH_Z-.12,SHOP_ARCH_Z+.14],
  [-19.4,-14.4,-7.15,-6.75],[-13.2,-11.75,-7.15,-6.75], // hotel south wall (1.2m lagoon door)
+ [-15.30,-15.10,-4.28,-4.08], // lagoon signpost pole (south deck)
  // lagoon pool fence: east side has the entry gate, other sides shut;
  // entrance facade either side of the doors so the funnel never jumps
  [-12.48,-12.12,-6.55,LAGOON.gate0],[-12.48,-12.12,LAGOON.gate1,-3.85],
@@ -391,8 +392,8 @@ const HOTEL4_OBSTACLES=[
  [-20.35,-20.15,-13.5,-8.95],[-20.35,-20.15,-7.75,-7.5],  // room west wall (1.2m balcony door)
  [-22.05,-21.80,-13.9,-6.9],                               // balcony glass rail
  [-21.9,-20.1,-13.9,-13.35],[-21.9,-20.1,-7.65,-6.9],     // balcony ends (closed)
- [-21.82,-21.32,-11.35,-9.65],[-21.65,-21.15,-12.87,-12.23], // balcony low sofa / chair (no people, 0.88m gaps)
- [-21.65,-21.15,-8.77,-8.13],[-21.55,-21.15,-10.85,-10.15], // chair / table
+ [-21.82,-21.32,-11.35,-9.65],[-21.30,-20.80,-12.87,-12.23], // balcony low sofa / chair by the room wall (no people)
+ [-21.30,-20.80,-8.77,-8.13],[-21.55,-21.15,-10.85,-10.15], // chair / table
  [-19.12,-18.88,-8.42,-8.18]]; // floor lamp pole south of the sofa
 const HOTEL4_TAIL=[
  [-15.6,-14.5,-13.45,-12.9],[-18.32,-17.98,-13.45,-12.9],  // desk / nightstand between the beds
@@ -1189,7 +1190,7 @@ function updateMovement(dt){
   if(!inHotel)hotelInside=false;
   const immNow=poolImmersion(hX,hZ);
   if(immNow>.45&&!inLagoon){inLagoon=true;sfx(392,.25);
-   toast('ドルフィンラグーンに入った')}
+   toast('ドルフィンラグーンに入った。ホテル入口は北側の扉',3600)}
   if(immNow<.08&&inLagoon){inLagoon=false;toast('プールから上がった')}
   if(!(hZ<-16.55&&hX>-14.75&&hX<-13.05))liftArm=true;
   if(liftArm&&hX<-12.05&&hZ<-16.55&&hX>-14.75&&hX<-13.05){ // step into the elevator
@@ -1404,11 +1405,17 @@ function drawCorridor(W,H,t){
   // window, ocean-view room with a terrace low sofa looking down on the
   // lagoon. No real facility/place names anywhere.
   if(camX<-12.05&&camX>-22.2&&camZ<-6.85&&camZ>-17.4){ // hotel interior only (not the lagoon pool south of it)
-   const text3=(txt,x,y,z,size,col)=>{const c=proj([x,y,z]);
-    if(!c||c[2]<16)return;ctx.save();ctx.textAlign='center';
-    ctx.font='700 '+Math.max(9,size*c[2])+'px "Hiragino Sans",sans-serif';
-    ctx.fillStyle='rgba(10,18,24,.45)';ctx.fillText(txt,c[0]+1.2,c[1]+1.2);
-    ctx.fillStyle=col||'#fdf6e3';ctx.fillText(txt,c[0],c[1]);ctx.restore()};
+   // Sign text glued to its board/wall plane (affine), never floating
+   // screen-space: it foreshortens with the surface at any angle.
+   // lines: [text, yLocal, sizeLocal, colour]; u runs left-to-right
+   // for the intended viewer, v runs down the board.
+   const signText=(origin,u,v,lines)=>{
+    const wdt=Math.hypot(u[0],u[1],u[2]);
+    planeText3(origin,u,v,()=>{ctx.textAlign='center';
+     lines.forEach(([txt,ly,sz,col])=>{
+      ctx.font='700 '+sz+'px "Hiragino Sans",sans-serif';
+      ctx.fillStyle='rgba(6,14,20,.55)';ctx.fillText(txt,wdt/2+.008,ly+.008);
+      ctx.fillStyle=col||'#fdf6e3';ctx.fillText(txt,wdt/2,ly)})})};
    const box3=(x0,x1,y0,y1,z0,z1,top,front,side)=>{
     poly([[x0,y1,z0],[x1,y1,z0],[x1,y1,z1],[x0,y1,z1]],top);
     poly([[x1,y0,z0],[x1,y0,z1],[x1,y1,z1],[x1,y1,z0]],front);
@@ -1577,9 +1584,9 @@ function drawCorridor(W,H,t){
     for(let z=-8.08;z<=-7.62;z+=.16)
      line3([-17.58,.08,z],[-16.28,.08,z],'rgba(46,28,12,.26)',1);
     // TV: animated guide bars + moving glass highlight + standby light
-    for(let i=0;i<3;i++){const bw=.34+.22*Math.sin(t*.7+i*2.1);
-     poly([[-17.32,1.02-i*.13,-7.56],[-17.32+bw,1.02-i*.13,-7.56],
-           [-17.32+bw,1.08-i*.13,-7.56],[-17.32,1.08-i*.13,-7.56]],
+    for(let i=0;i<2;i++){const bw=.30+.20*Math.sin(t*.7+i*2.1);
+     poly([[-17.32,.80-i*.0,-7.56],[-17.32+bw,.80,-7.56],
+           [-17.32+bw,.845,-7.56],[-17.32,.845,-7.56]],
       'rgba(140,220,250,'+(.35+.25*nf)+')')}
     {const hx=-17.35+((t*.12)%1)*.85;
      line3([hx,.78,-7.55],[hx+.18,1.62,-7.55],'rgba(255,255,255,'+(.16+.14*nf)+')',2.4)}
@@ -1759,12 +1766,16 @@ function drawCorridor(W,H,t){
     poly([[(ex0+ex1)/2-.17,2.82,ez+.03],[(ex0+ex1)/2+.17,2.82,ez+.03],
           [(ex0+ex1)/2+.17,3.04,ez+.03],[(ex0+ex1)/2-.17,3.04,ez+.03]],
      mix('#0d2436','#050f18'),'rgba(201,163,92,.7)',1.2); // floor indicator
-    text3(hotelFloor===4?'4':'1',(ex0+ex1)/2,2.97,ez+.06,.17,'#ffb020');
+    signText([(ex0+ex1)/2+.15,3.02,ez+.06],[-.30,0,0],[0,-.20,0],
+     [[hotelFloor===4?'4':'1',.155,.15,'#ffb020']]);
     poly([[ex1+.24,.95,ez+.03],[ex1+.40,.95,ez+.03],[ex1+.40,1.42,ez+.03],[ex1+.24,1.42,ez+.03]],
      mix('#8a9aa2','#2c363c')); // call-button panel
     dot3(ex1+.32,1.30,ez+.06,.035,'#7dff9a',.5);
     dot3(ex1+.32,1.10,ez+.06,.035,'#e8cf96');
-    text3(label,(ex0+ex1)/2,3.22,ez+.05,.22,'#e8cf96')};
+    poly([[ex0-.12,3.10,ez+.03],[ex1+.12,3.10,ez+.03],[ex1+.12,3.44,ez+.03],[ex0-.12,3.44,ez+.03]],
+     mix('#0d3a5c','#061e30'),'rgba(232,207,150,.85)',1.6); // sign board on the wall
+    signText([ex1+.06,3.42,ez+.05],[-(ex1-ex0+.12),0,0],[0,-.32,0],
+     [[label,.235,.185,'#e8cf96']])};
    if(hotelFloor===1){
     ctx.fillStyle=mix('#2a2018','#120e0a');ctx.fillRect(0,0,W,H);
     // marble floor + carpet runner from the doors to the desk
@@ -1855,7 +1866,10 @@ function drawCorridor(W,H,t){
       ctx.ellipse(c[0],c[1],.07*c[2],.13*c[2],0,0,7);ctx.fill()}});
     // dolphin lagoon swimming past the south lobby window
     dolphinLagoon(-18.6,-12.4,.55,3.25,-6.97,1);
-    text3('ドルフィンラグーン（プール）',-16.4,3.42,-6.9,.26,'#e8cf96');
+    poly([[-18.15,3.28,-6.98],[-14.65,3.28,-6.98],[-14.65,3.58,-6.98],[-18.15,3.58,-6.98]],
+     mix('#0d4a6e','#07293e'),'rgba(232,207,150,.9)',1.6);
+    signText([-18.05,3.56,-6.96],[3.30,0,0],[0,-.28,0],
+     [['ドルフィンラグーン（プール）',.205,.175,'#ffffff']]);
     // sliding glass door in the lobby south wall, straight out onto
     // the pool deck: the dolphins are in an outdoor pool, not a tank,
     // and you can walk out and get in with them
@@ -1869,15 +1883,18 @@ function drawCorridor(W,H,t){
     line3([-13.68,.95,-6.93],[-13.68,1.35,-6.93],'#c9a35c',3);
     poly([[-14.48,2.58,-6.96],[-13.12,2.58,-6.96],[-13.12,2.92,-6.96],[-14.48,2.92,-6.96]],
      mix('#0d4a6e','#07293e'),'rgba(232,207,150,.9)',1.6);
-    text3('プール入口',-13.8,2.82,-6.9,.20,'#ffffff');
+    signText([-14.42,2.90,-6.94],[1.24,0,0],[0,-.30,0],
+     [['プール入口',.215,.19,'#ffffff']]);
     poly([[-14.4,.02,-7.0],[-13.2,.02,-7.0],[-13.2,.02,-6.45],[-14.4,.02,-6.45]],
      mix('#8a9aa2','#333e44')); // threshold / wet deck strip
     for(let i=0;i<5;i++)dot3(-14.05+i*.16,.035,-6.72+((i*37)%3)*.12,.045,
      'rgba(190,228,250,.55)'); // wet footprints by the door
     elevatorDoors(-14.6,-13.2,-16.96,'エレベーター｜4階・412号室');
     elevatorDoors(-16.6,-15.4,-16.96,'エレベーター');
-    text3('うみかぜホテル',-18.9,3.05,-12,.40,'#0d4a6e');
-    text3('フロント',-18.9,2.52,-12,.28,'#8a6a3a');
+    poly([[-18.97,2.32,-14.25],[-18.97,2.32,-9.75],[-18.97,3.38,-9.75],[-18.97,3.38,-14.25]],
+     mix('#f2ece0','#38342c'),'rgba(201,163,92,.9)',2); // wall panel behind the desk
+    signText([-18.95,3.34,-14.15],[0,0,4.30],[0,-1.00,0],
+     [['うみかぜホテル',.44,.40,'#0d4a6e'],['フロント',.84,.26,'#8a6a3a']]);
     // staff behind the desk (drawn first, counter occludes them)
     person3('visitor-1',-18.3,-13.3,165,false);
     person3('visitor-5',-18.3,-10.7,160,false);
@@ -1978,7 +1995,12 @@ function drawCorridor(W,H,t){
     box3(-12.62,-12.28,0,1.08,-9.05,-8.72,'#5a3d22','#4a3018','#654626'); // concierge stand
     poly([[-12.64,.78,-9.0],[-12.64,.78,-8.77],[-12.64,1.02,-8.77],[-12.64,1.02,-9.0]],
      mix('#0d3a5c','#061e30'));
-    text3('コンシェルジュ',-12.66,1.24,-8.88,.16,'#e8cf96');
+    line3([-12.78,0,-9.18],[-12.78,1.02,-9.18],'rgba(90,110,120,.95)',2.4);
+    line3([-12.78,0,-8.58],[-12.78,1.02,-8.58],'rgba(90,110,120,.95)',2.4);
+    poly([[-12.78,1.02,-9.28],[-12.78,1.02,-8.48],[-12.78,1.36,-8.48],[-12.78,1.36,-9.28]],
+     mix('#0d3a5c','#061e30'),'rgba(232,207,150,.9)',1.6);
+    signText([-12.80,1.34,-8.52],[0,0,-.72],[0,-.30,0],
+     [['コンシェルジュ',.205,.095,'#fdf6e3']]);
     box3(-18.35,-17.85,0,.52,-7.62,-7.18,'#a9744a','#7a5632','#8a653c'); // towel basket
     [[-18.22],[-18.0]].forEach(([tx])=>
      box3(tx-.09,tx+.09,.52,.66,-7.55,-7.25,'#ffffff','#e8e4da','#f2eee4'));
@@ -2009,16 +2031,27 @@ function drawCorridor(W,H,t){
      poly([[-12.57,.35+r2*.38,-15.82+cI*.26],[-12.57,.35+r2*.38,-15.60+cI*.26],
            [-12.57,.66+r2*.38,-15.60+cI*.26],[-12.57,.66+r2*.38,-15.82+cI*.26]],
       ['#e85a6a','#2e9e57','#f2b83a'][(r2+cI)%3]);
-    text3('館内ガイド',-12.6,1.62,-15.5,.20,'#e8cf96');
+    poly([[-12.58,1.45,-15.90],[-12.58,1.45,-15.10],[-12.58,1.74,-15.10],[-12.58,1.74,-15.90]],
+     mix('#0d3a5c','#061e30'),'rgba(232,207,150,.9)',1.6);
+    signText([-12.60,1.72,-15.14],[0,0,-.72],[0,-.27,0],
+     [['館内ガイド',.19,.13,'#fdf6e3']]);
     poly([[-12.06,1.15,-16.3],[-12.06,1.15,-14.7],[-12.06,2.35,-14.7],[-12.06,2.35,-16.3]],
      mix('#0d3a5c','#061e30'),'rgba(201,163,92,.8)',1.6);
-    text3('フロアガイド',-12.12,2.12,-15.5,.21,'#bfe6f7');
-    text3('4F 客室 412号室',-12.12,1.78,-15.5,.20,'#fdf6e3');
-    text3('1F ロビー・ラグーン',-12.12,1.44,-15.5,.18,'#e8cf96');
+    signText([-12.08,2.32,-14.76],[0,0,-1.48],[0,-1.14,0],
+     [['フロアガイド',.30,.20,'#bfe6f7'],['4F 客室 412号室',.66,.19,'#fdf6e3'],
+      ['1F ロビー・ラグーン',1.00,.165,'#e8cf96']]);
     [[-13.9],[-16.0]].forEach(([ez],ei)=>{
      const c=proj([ez,2.86,-16.9]);if(!c)return;
      ctx.fillStyle=ei?'#3a4a52':'#7dff9a';ctx.beginPath();
      ctx.arc(c[0],c[1],Math.max(1.8,.05*c[2]),0,7);ctx.fill()});
+    // ceiling-hung direction sign facing the entrance doors
+    line3([-13.2,3.6,-13.1],[-13.2,3.22,-13.1],'rgba(90,110,120,.95)',2.4);
+    line3([-13.2,3.6,-10.9],[-13.2,3.22,-10.9],'rgba(90,110,120,.95)',2.4);
+    poly([[-13.2,2.58,-13.45],[-13.2,2.58,-10.55],[-13.2,3.22,-10.55],[-13.2,3.22,-13.45]],
+     mix('#0d3a5c','#061e30'),'rgba(232,207,150,.9)',1.8);
+    signText([-13.18,3.20,-13.35],[0,0,2.70],[0,-.60,0],
+     [['フロント・エレベーター ←',.26,.17,'#fdf6e3'],
+      ['ドルフィンラグーン →',.52,.17,'#bfe6f7']]);
     hotelLobbyFinish();
    }else{
     // ===== 4F: corridor, only room 412 open =====
@@ -2040,21 +2073,31 @@ function drawCorridor(W,H,t){
      poly([[x+(x<-13? .02:-.02),1.45,zc-.24],[x+(x<-13? .02:-.02),1.45,zc+.24],
            [x+(x<-13? .02:-.02),1.95,zc+.24],[x+(x<-13? .02:-.02),1.95,zc-.24]],
       mix('#14506e','#0a2c3e')); // sea-photo room plate
-     text3(num,x+(x<-13? .06:-.06),1.78,zc,.30,'#ffffff')};
+     if(x<-13)signText([x+.04,1.93,zc-.22],[0,0,.44],[0,-.46,0],
+       [[num,.34,.27,'#ffffff']]);
+     else signText([x-.04,1.93,zc+.22],[0,0,-.44],[0,-.46,0],
+       [[num,.34,.27,'#ffffff']])};
     closedDoor(-13.79,-15.6,'410');closedDoor(-13.79,-14.1,'411');
     closedDoor(-13.79,-8.5,'413');
     closedDoor(-12.01,-14.6,'415');closedDoor(-12.01,-11.6,'416');
     closedDoor(-12.01,-8.6,'417');
     // 412 plate beside the open door
-    poly([[-13.78,1.42,-11.62],[-13.78,1.42,-11.28],[-13.78,1.98,-11.28],[-13.78,1.98,-11.62]],
-     mix('#14506e','#0a2c3e'));
-    text3('412',-13.72,1.86,-11.45,.30,'#ffffff');
-    text3('ラージツイン',-13.72,1.56,-11.45,.16,'#bfe6f7');
+    poly([[-13.78,1.40,-11.70],[-13.78,1.40,-11.20],[-13.78,2.00,-11.20],[-13.78,2.00,-11.70]],
+     mix('#14506e','#0a2c3e'),'rgba(232,207,150,.85)',1.6);
+    signText([-13.76,1.97,-11.67],[0,0,.44],[0,-.54,0],
+     [['412',.38,.30,'#ffffff']]);
     // corridor direction sign + carpet border + wall sconces
     poly([[-12.06,1.85,-13.1],[-12.06,1.85,-11.9],[-12.06,2.45,-11.9],[-12.06,2.45,-13.1]],
      mix('#0d3a5c','#061e30'),'rgba(201,163,92,.8)',1.4);
-    text3('410-412',-12.12,2.24,-12.5,.20,'#fdf6e3');
-    text3('413-417',-12.12,1.98,-12.5,.20,'#bfe6f7');
+    signText([-12.08,2.43,-11.94],[0,0,-1.12],[0,-.56,0],
+     [['410・411 北側',.24,.185,'#fdf6e3'],['412・413 南側',.48,.185,'#bfe6f7']]);
+    // ceiling-hung sign by the elevator, pointing down the corridor
+    line3([-13.45,2.9,-15.95],[-13.45,2.72,-15.95],'rgba(90,110,120,.95)',2.2);
+    line3([-12.55,2.9,-15.95],[-12.55,2.72,-15.95],'rgba(90,110,120,.95)',2.2);
+    poly([[-13.65,2.34,-15.95],[-12.35,2.34,-15.95],[-12.35,2.72,-15.95],[-13.65,2.72,-15.95]],
+     mix('#0d3a5c','#061e30'),'rgba(232,207,150,.9)',1.6);
+    signText([-13.60,2.70,-15.93],[1.20,0,0],[0,-.36,0],
+     [['412号室 奥へ',.25,.19,'#fdf6e3']]);
     line3([-13.68,.035,-16.9],[-13.68,.035,-7.1],'rgba(232,207,150,.55)',1.6);
     line3([-12.32,.035,-16.9],[-12.32,.035,-7.1],'rgba(232,207,150,.55)',1.6);
     [-15.2,-12.2,-9.2].forEach(zz=>{const c=proj([-12.08,2.15,zz]);
@@ -2123,7 +2166,8 @@ function drawCorridor(W,H,t){
      ctx.quadraticCurveTo(c[0]+.14*u,c[1]-.48*u,c[0]+.13*u,c[1]-.30*u);ctx.stroke()}}
     poly([[-12.04,2.42,-16.55],[-12.04,2.42,-15.95],[-12.04,2.72,-15.95],[-12.04,2.72,-16.55]],
      mix('#1d7a4a','#0d3a24'),'rgba(160,255,200,.6)',1.4);
-    text3('非常口',-12.08,2.62,-16.25,.17,'#ffffff');
+    signText([-12.06,2.70,-15.98],[0,0,-.54],[0,-.28,0],
+     [['非常口 →',.20,.155,'#ffffff']]);
     poly([[-12.03,1.45,-10.55],[-12.03,1.45,-9.55],[-12.03,2.25,-9.55],[-12.03,2.25,-10.55]],
      mix('#1b8ab8','#06304a'),'rgba(232,207,150,.85)',2);
     for(let i=0;i<3;i++){let prev=null;
@@ -2173,6 +2217,49 @@ function drawCorridor(W,H,t){
       for(let i=0;i<26;i++){const wy=hz2+H*.03+((i*71)%100)/100*(H-hz2-H*.06),
         wx=(((i*173+t*14)%100)+100)%100/100*W;
        ctx.beginPath();ctx.moveTo(wx,wy);ctx.lineTo(wx+16,wy);ctx.stroke()}
+      // lighthouse on the island, lit at night
+      ctx.fillStyle=mix('#f2ece0','#4a463c');
+      ctx.fillRect(W*.845+par,hz2-H*.075,W*.012,H*.075);
+      ctx.fillStyle='#c93a30';ctx.fillRect(W*.845+par,hz2-H*.075,W*.012,H*.018);
+      ctx.fillRect(W*.845+par,hz2-H*.045,W*.012,H*.016);
+      if(nf>.15){ctx.save();ctx.globalAlpha=.55*nf;ctx.fillStyle='#ffe9b8';
+       ctx.beginPath();ctx.moveTo(W*.851+par,hz2-H*.082);
+       ctx.lineTo(W*.851+par+Math.cos(t*.5)*W*.30,hz2-H*.082+Math.sin(t*.5)*H*.05);
+       ctx.lineTo(W*.851+par+Math.cos(t*.5+.12)*W*.30,hz2-H*.082+Math.sin(t*.5+.12)*H*.05);
+       ctx.closePath();ctx.fill();ctx.restore()}
+      // a whale breaching far out, on a slow cycle: spout, arched body,
+      // tail fluke, splash ring -- the seated view's main event
+      {const cyc=(t%16)/16,wx=W*.38+par+Math.sin(t*.05)*W*.03,wy=hz2+H*.055;
+       const breach=cyc<.22?Math.sin(cyc/.22*Math.PI):0;
+       ctx.strokeStyle='rgba(255,255,255,.75)';ctx.lineWidth=2;
+       ctx.beginPath();ctx.ellipse(wx,wy,W*.055+breach*W*.02,H*.008,0,0,7);ctx.stroke();
+       if(cyc>.30&&cyc<.48){ // spout before the next breach
+        ctx.strokeStyle='rgba(240,252,255,.85)';ctx.lineWidth=2.4;
+        for(let i=-2;i<=2;i++){ctx.beginPath();ctx.moveTo(wx,wy-2);
+         ctx.quadraticCurveTo(wx+i*7,wy-H*.045,wx+i*13,wy-H*.012);ctx.stroke()}}
+       if(breach>.02){const bh=breach*H*.085,bw=W*.11;
+        ctx.save();ctx.translate(wx,wy-bh*.55);ctx.rotate(-.5+breach*.9);
+        ctx.fillStyle=mix('#33566e','#0d2436');
+        ctx.beginPath();ctx.ellipse(0,0,bw/2,bw*.16,0,0,7);ctx.fill();
+        ctx.beginPath();ctx.moveTo(-bw/2,0);
+        ctx.lineTo(-bw*.72,-bw*.20);ctx.lineTo(-bw*.62,0);ctx.lineTo(-bw*.72,bw*.20);
+        ctx.closePath();ctx.fill();
+        ctx.fillStyle='rgba(255,255,255,.85)';
+        ctx.beginPath();ctx.ellipse(bw*.18,bw*.10,bw*.30,bw*.07,0,0,7);ctx.fill();
+        ctx.restore();
+        ctx.fillStyle='rgba(245,253,255,.9)';
+        for(let i=0;i<16;i++){const a=i/16*Math.PI;
+         ctx.beginPath();ctx.arc(wx+Math.cos(a)*bw*.55,wy-Math.sin(a)*bh*.5,
+          1.6+(i%3),0,7);ctx.fill()}}
+       // two wild dolphins arcing nearer in
+       for(let i=0;i<2;i++){const ph=(t*.14+i*.37)%1,dx2=W*(.58+i*.09)+par,
+         dy2=hz2+H*.10-Math.sin(ph*Math.PI)*H*.028;
+        ctx.save();ctx.translate(dx2,dy2);ctx.rotate(-.7+ph*1.4);
+        ctx.fillStyle=mix('#4a7d9e','#16384c');
+        ctx.beginPath();ctx.ellipse(0,0,W*.026,W*.007,0,0,7);ctx.fill();
+        ctx.beginPath();ctx.moveTo(-W*.026,0);ctx.lineTo(-W*.038,-W*.010);
+        ctx.lineTo(-W*.034,0);ctx.lineTo(-W*.038,W*.010);ctx.closePath();ctx.fill();
+        ctx.restore()}}
       ctx.strokeStyle='rgba(40,60,75,.8)';ctx.lineWidth=1.6; // gulls
       for(let i=0;i<5;i++){const gx2=((i*211+t*22)%(W+80))-40,
         gy2=H*.16+((i*47)%60)+Math.sin(t*2+i)*4;
@@ -2314,9 +2401,10 @@ function drawCorridor(W,H,t){
      box3(-17.6,-16.25,0,.55,-8.15,-7.55,'#8a653c','#6b4a2a','#75522e');
      poly([[-17.45,.75,-7.58],[-16.45,.75,-7.58],[-16.45,1.65,-7.58],[-17.45,1.65,-7.58]],
       mix('#0d3a5c','#061e30'),'rgba(160,200,220,.7)',2);
-     text3('水族館のご案内',-16.95,1.42,-7.5,.20,'#bfe6f7');
-     text3('ショーの時間・混雑状況',-16.95,1.16,-7.5,.15,'#e8cf96');
-     text3('ドルフィンラグーン 9:00-18:00',-16.95,.92,-7.5,.12,'#fdf6e3');
+     signText([-17.40,1.62,-7.56],[.90,0,0],[0,-.84,0],
+      [['水族館のご案内',.24,.145,'#bfe6f7'],
+       ['ショーの時間・混雑状況',.47,.105,'#e8cf96'],
+       ['ドルフィンラグーン 9:00-18:00',.68,.082,'#fdf6e3']]);
      box3(-18.05,-17.65,0,.6,-8.15,-7.75,'#7a4a5e','#5e3848','#6b4254'); // suitcase
      // large-twin details: cushions, bed runners, headboard panels
      [[-19.3],[-17.0]].forEach(([bx])=>{
@@ -2332,10 +2420,10 @@ function drawCorridor(W,H,t){
      line3([-21.86,1.04,-13.3],[-21.86,1.04,-7.7],'rgba(220,240,250,.9)',2.4);
      // chairs face WEST to the ocean: backrest on the east (room) side,
      // seat reaching toward the glass rail; both are sittable
-     [[-12.55],[-8.45]].forEach(([cz])=>{
-      box3(-21.65,-21.15,.18,.48,cz-.32,cz+.32,'#e8ecec','#c7d4da','#d8e2e6');
-      box3(-21.32,-21.15,.48,.88,cz-.32,cz+.32,'#e8ecec','#c7d4da','#d8e2e6');
-      box3(-21.60,-21.36,.48,.56,cz-.26,cz+.26,'#2e8ab8','#1b6e9e','#257aa6')});
+     [[-12.55],[-8.45]].forEach(([cz])=>{ // chairs tucked toward the room wall
+      box3(-21.30,-20.80,.18,.48,cz-.32,cz+.32,'#e8ecec','#c7d4da','#d8e2e6');
+      box3(-20.97,-20.80,.48,.88,cz-.32,cz+.32,'#e8ecec','#c7d4da','#d8e2e6');
+      box3(-21.25,-21.01,.48,.56,cz-.26,cz+.26,'#2e8ab8','#1b6e9e','#257aa6')});
      box3(-21.55,-21.15,.5,.56,-10.85,-10.15,'#8a653c','#6b4a2a','#75522e');
      // entry zone: closet, minibar/fridge, kettle, safe, luggage rack,
      // slippers, air purifier -- the fittings of a real resort room
@@ -2391,7 +2479,8 @@ function drawCorridor(W,H,t){
      box3(-18.28,-18.06,.62,.70,-13.28,-13.02,'#2c363c','#1d262c','#242e34'); // phone
      poly([[-18.26,.78,-13.42],[-18.08,.78,-13.42],[-18.08,.92,-13.42],[-18.26,.92,-13.42]],
       mix('#0d2436','#050f18'));
-     text3('7:00',-18.17,.88,-13.40,.09,'#7dff9a');
+     signText([-18.08,.92,-13.40],[-.18,0,0],[0,-.14,0],
+      [['7:00',.105,.075,'#7dff9a']]);
      dot3(-18.14,.70,-12.98,.045,'rgba(190,228,250,.9)'); // water glass
      [[-19.85],[-16.5]].forEach(([lx])=>{
       line3([lx,1.55,-13.46],[lx,1.78,-13.30],'#8a6a3a',2);
@@ -2611,7 +2700,8 @@ function drawCorridor(W,H,t){
       line3([-15.88,1.0,-8.42],[-15.80,1.0,-8.50],'#c9a35c',2.6);
       poly([[-15.54,2.22,-9.55],[-15.54,2.22,-8.85],[-15.54,2.52,-8.85],[-15.54,2.52,-9.55]],
        mix('#0d4a6e','#07293e'),'rgba(232,207,150,.9)',1.6);
-      text3('バスルーム',-15.58,2.44,-9.2,.19,'#ffffff')}};
+      signText([-15.56,2.50,-8.88],[0,0,-.64],[0,-.26,0],
+       [['バスルーム',.185,.145,'#ffffff']])}};
     if(camX<-13.85)drawRoom412();
     else{ // glimpse through the open 412 door from the corridor
      const dq=[[-13.8,0,-11.2],[-13.8,0,-9.8],[-13.8,2.15,-9.8],[-13.8,2.15,-11.2]];
@@ -2667,7 +2757,7 @@ function drawCorridor(W,H,t){
       gy=H*(.14+.045*i)+Math.sin(t*1.3+i)*5,fl=Math.sin(t*6+i*2)*4;
     ctx.beginPath();ctx.moveTo(gx-9,gy+fl);ctx.quadraticCurveTo(gx-3,gy-4,gx,gy);
     ctx.quadraticCurveTo(gx+3,gy-4,gx+9,gy+fl);ctx.stroke()}}
-  // Rokko mountains to the north (behind you as you arrive)
+  // mountains to the north (behind you as you arrive)
   const mOff=-Math.sin(yawE-Math.PI)*W*.9,mBase=H*.60+Math.sin(pitchE)*H*.5;
   ctx.fillStyle=mix('#5d84a0','#0a1e30');ctx.beginPath();ctx.moveTo(mOff-W*.7,mBase);
   [[-.55,.20],[-.34,.30],[-.12,.22],[.08,.34],[.30,.24],[.52,.31],[.72,.20]]
@@ -2720,10 +2810,20 @@ function drawCorridor(W,H,t){
    ctx.fillStyle='rgba(0,0,0,.18)';ctx.beginPath();
    ctx.ellipse(c[0]+.3*u,c[1]+2,1.1*u,.18*u,0,0,7);ctx.fill()};
   // buildings: stadium masses, pergola roofs, hotel, entrance facade
-  const block=(x0,x1,z0,z1,h,fill)=>{poly([[x0,0,z0],[x1,0,z0],[x1,h,z0],[x0,h,z0]],fill);
-   poly([[x0,h,z0],[x1,h,z0],[x1,h,z1],[x0,h,z1]],mix('#8fa3ad','#1c2a33'));
-   poly([[x0,0,z0],[x0,h,z0],[x0,h,z1],[x0,0,z1]],fill);
-   poly([[x1,0,z0],[x1,h,z0],[x1,h,z1],[x1,0,z1]],fill)};
+  // All six faces, far-to-near by centroid depth. The south (z1) face
+  // used to be missing entirely, so from the dolphin lagoon the hotel
+  // read as a white blank with lawn showing through its footprint and
+  // no visible entrance wall at all.
+  const block=(x0,x1,z0,z1,h,fill)=>{
+   const faces=[
+    {pts:[[x0,0,z0],[x1,0,z0],[x1,h,z0],[x0,h,z0]],fill},
+    {pts:[[x0,0,z1],[x1,0,z1],[x1,h,z1],[x0,h,z1]],fill},
+    {pts:[[x0,0,z0],[x0,h,z0],[x0,h,z1],[x0,0,z1]],fill},
+    {pts:[[x1,0,z0],[x1,h,z0],[x1,h,z1],[x1,0,z1]],fill},
+    {pts:[[x0,h,z0],[x1,h,z0],[x1,h,z1],[x0,h,z1]],fill:mix('#8fa3ad','#1c2a33')}];
+   faces.forEach(f=>{const c=f.pts.reduce((a,q)=>[a[0]+q[0]/4,a[1]+q[1]/4,a[2]+q[2]/4],[0,0,0]);
+    f.d=cam(c)[2]});
+   faces.sort((a,b)=>b.d-a.d).forEach(f=>poly(f.pts,f.fill))};
   const label=(txt,x,y,z,size,col)=>{const c=proj([x,y,z]);if(!c||camZ>z)return;
    ctx.save();ctx.textAlign='center';ctx.fillStyle=col;
    ctx.font='700 '+Math.max(8,size*c[2])+'px "Hiragino Sans",sans-serif';
@@ -2735,9 +2835,15 @@ function drawCorridor(W,H,t){
   [-1,1].forEach(sd=>{for(let i=0;i<6;i++) // reciprocal pergola beams
     line3([sd*(8+i*1.5),11.6,-3.9],[sd*(8.8+i*1.5),12.3,2.5],
      mix('#f2f4f4','#3d4a50'),3)});
-  label('オルカスタジアム',-12.2,9.6,-3.85,.62,mix('#17506e','#bfe6f7'));
-  label('ドルフィンスタジアム',12.2,9.0,-3.85,.58,mix('#17506e','#bfe6f7'));
-  label('アクアホール',21.5,7.6,-3.85,.62,mix('#17506e','#bfe6f7'));
+  [[-17,-7.5],[7.5,17],[17,27]].forEach(([bx0,bx1])=>{ // north facade detail
+   for(let x=bx0+1.2;x<bx1;x+=1.9)line3([x,0,-3.84],[x,8.6,-3.84],'rgba(120,140,150,.35)',1.2);
+   line3([bx0,3.1,-3.84],[bx1,3.1,-3.84],'rgba(120,140,150,.45)',1.6);
+   for(let x=bx0+.8;x<bx1-.6;x+=1.9)
+    poly([[x,4.1,-3.83],[x+1.15,4.1,-3.83],[x+1.15,6.0,-3.83],[x,6.0,-3.83]],
+     nf>.4?'rgba(255,214,140,.55)':'rgba(90,140,170,.72)','rgba(240,248,250,.5)',1.1)});
+  label('オルカスタジアム',-12.2,7.4,-3.85,.62,mix('#17506e','#bfe6f7'));
+  label('ドルフィンスタジアム',12.2,7.0,-3.85,.58,mix('#17506e','#bfe6f7'));
+  label('アクアホール',21.5,6.6,-3.85,.62,mix('#17506e','#bfe6f7'));
   // aquarium hotel (east side of the plaza, fictional name): you can
   // walk in through the glass doors under the canopy
   block(-21.9,-12,-17.5,-6.5,18,mix('#eef1f1','#2c3438'));
@@ -2957,6 +3063,14 @@ function drawCorridor(W,H,t){
     mix('#8c2f3e','#3d141c'));
    line3([-14.12,.045,-6.45],[-14.12,.045,-6.08],'rgba(232,207,150,.8)',1.4);
    line3([-13.48,.045,-6.45],[-13.48,.045,-6.08],'rgba(232,207,150,.8)',1.4);
+   // direction sign on the south wall facing the pool centre, so
+   // looking north from the water the entrance is signed even though
+   // the door itself sits at the north-east corner, off to the right
+   poly([[-16.55,2.38,fz],[-14.70,2.38,fz],[-14.70,2.80,fz],[-16.55,2.80,fz]],
+    mix('#0d4a6e','#07293e'),'rgba(232,207,150,.9)',1.8);
+   planeText3([-14.76,2.78,fz+.01],[-1.73,0,0],[0,-.38,0],()=>{
+    ctx.textAlign='center';ctx.fillStyle='#ffffff';
+    ctx.font='700 .23px sans-serif';ctx.fillText('ホテル入口 →',.865,.27)});
    // wall direction sign west of the door, arrow pointing east along
    // the north deck strip (the gate sign covers the east approach)
    [[-16.55,'ホテル入口 →']].forEach(([sx,txt])=>{
@@ -2965,15 +3079,88 @@ function drawCorridor(W,H,t){
     planeText3([sx+.88,2.20,fz+.01],[-1.76,0,0],[0,-.44,0],()=>{
      ctx.textAlign='center';ctx.fillStyle='#ffffff';
      ctx.font='700 .24px sans-serif';ctx.fillText(txt,.88,.30)})});
+   // ground-floor windows + planters along the south facade, so the
+   // wall reads as the hotel's ground floor from the water
+   for(let i=0;i<3;i++){const wx=-17.9+i*1.55;
+    poly([[wx-.55,.75,fz],[wx+.55,.75,fz],[wx+.55,2.35,fz],[wx-.55,2.35,fz]],
+     nf>.4?'rgba(255,214,140,.80)':'rgba(120,195,228,.85)','rgba(240,248,250,.8)',1.6);
+    line3([wx,.75,fz+.01],[wx,2.35,fz+.01],'rgba(240,248,250,.7)',1.6);
+    poly([[wx-.62,0,fz+.02],[wx+.62,0,fz+.02],[wx+.62,.42,fz+.30],[wx-.62,.42,fz+.30]],
+     mix('#546a78','#2c363c'));
+    const pc=proj([wx,.42,fz+.16]);
+    if(pc){ctx.strokeStyle=mix('#2e7d4f','#12301c');ctx.lineCap='round';
+     for(let j=0;j<6;j++){ctx.lineWidth=Math.max(1.2,.028*pc[2]);
+      const a2=j/6*Math.PI*2;ctx.beginPath();ctx.moveTo(pc[0],pc[1]);
+      ctx.quadraticCurveTo(pc[0]+Math.cos(a2)*.26*pc[2],pc[1]-.42*pc[2],
+       pc[0]+Math.cos(a2)*.38*pc[2],pc[1]-.58*pc[2]);ctx.stroke()}}}
+   line3([-19.6,2.62,fz],[-12.2,2.62,fz],'rgba(13,74,110,.55)',3); // facade band
+   // projecting blade sign beside the door, perpendicular to the wall:
+   // readable from the gate and the east deck, where the flat door sign
+   // is edge-on and invisible
+   line3([-12.95,3.18,fz],[-12.95,3.18,-5.52],'rgba(90,110,120,.95)',2.6);
+   poly([[-12.95,2.42,fz],[-12.95,2.42,-5.52],[-12.95,3.14,-5.52],[-12.95,3.14,fz]],
+    mix('#0d4a6e','#07293e'),'rgba(232,207,150,.95)',2);
+   planeText3([-12.93,3.10,-6.40],[0,0,.84],[0,-.62,0],()=>{ // east face
+    ctx.textAlign='center';ctx.fillStyle='#ffffff';
+    ctx.font='700 .21px sans-serif';ctx.fillText('ホテル入口',.42,.27);
+    ctx.fillStyle='#bfe6f7';ctx.font='700 .17px sans-serif';
+    ctx.fillText('ロビー →',.42,.50)});
+   planeText3([-12.97,3.10,-5.56],[0,0,-.84],[0,-.62,0],()=>{ // west face
+    ctx.textAlign='center';ctx.fillStyle='#ffffff';
+    ctx.font='700 .21px sans-serif';ctx.fillText('ホテル入口',.42,.27);
+    ctx.fillStyle='#bfe6f7';ctx.font='700 .17px sans-serif';
+    ctx.fillText('← ロビー',.42,.50)});
+   // tall signpost at the centre of the south deck strip: from the water or the
+   // south deck (looking south/east, hotel behind you) this is the cue
+   // that turns you back toward the entrance
+   line3([-15.2,0,-4.18],[-15.2,2.72,-4.18],'rgba(90,110,120,.95)',3.2);
+   poly([[-16.0,2.02,-4.16],[-14.4,2.02,-4.16],[-14.4,2.66,-4.16],[-16.0,2.66,-4.16]],
+    mix('#0d4a6e','#07293e'),'rgba(232,207,150,.95)',2);
+   planeText3([-14.46,2.62,-4.14],[-1.48,0,0],[0,-.56,0],()=>{ // south face
+    ctx.textAlign='center';ctx.fillStyle='#ffffff';
+    ctx.font='700 .24px sans-serif';ctx.fillText('ホテル入口',.74,.26);
+    ctx.fillStyle='#bfe6f7';ctx.font='700 .19px sans-serif';
+    ctx.fillText('北側の扉へ ↑',.74,.50)});
+   planeText3([-15.94,2.62,-4.18],[1.48,0,0],[0,-.56,0],()=>{ // north face
+    ctx.textAlign='center';ctx.fillStyle='#ffffff';
+    ctx.font='700 .24px sans-serif';ctx.fillText('ホテル入口',.74,.26);
+    ctx.fillStyle='#bfe6f7';ctx.font='700 .19px sans-serif';
+    ctx.fillText('← 北側の扉',.74,.50)});
+   {const c=proj([-15.2,2.86,-4.18]);
+    if(c){drawGlow(c[0],c[1],.55*c[2],.5+.5*nf);
+     ctx.fillStyle='#ffe9b8';ctx.beginPath();
+     ctx.ellipse(c[0],c[1],.08*c[2],.11*c[2],0,0,7);ctx.fill()}}
    // floor chevrons on the north deck strip, converging on the door
-   [[-16.6,1],[-15.7,1],[-12.55,-1]].forEach(([cx2,dir])=>{
+   [[-16.6,1],[-15.7,1],[-14.9,1],[-12.55,-1]].forEach(([cx2,dir])=>{
     poly([[cx2,.05,-6.48],[cx2+dir*.34,.05,-6.32],[cx2,.05,-6.16],
           [cx2+dir*.14,.05,-6.32]],
      'rgba(140,225,250,'+(.55+.35*nf)+')')});
    line3([-17.2,.045,-6.32],[-14.55,.045,-6.32],
     'rgba(201,163,92,'+(.4+.35*nf)+')',2.2);
    line3([-13.05,.045,-6.32],[-12.35,.045,-6.32],
-    'rgba(201,163,92,'+(.4+.35*nf)+')',2.2)}
+    'rgba(201,163,92,'+(.4+.35*nf)+')',2.2);
+   // south deck strip: line + east-pointing chevrons from the signpost
+   // to the gate strip, then north to the door
+   line3([-15.2,.045,-4.10],[-12.48,.045,-4.10],
+    'rgba(201,163,92,'+(.4+.35*nf)+')',2.2);
+   [-14.4,-13.6].forEach(cx2=>{
+    poly([[cx2,.05,-4.24],[cx2+.34,.05,-4.10],[cx2,.05,-3.96],
+          [cx2+.14,.05,-4.10]],
+     'rgba(140,225,250,'+(.55+.35*nf)+')')});
+   // east deck strip: line + north-pointing chevrons from the signpost
+   // corner up to the gate / north strip, joining the door route
+   line3([-12.48,.045,-4.18],[-12.48,.045,-6.32],
+    'rgba(201,163,92,'+(.4+.35*nf)+')',2.2);
+   [-4.55,-5.25,-5.95].forEach(cz2=>{
+    poly([[-12.62,.05,cz2],[-12.48,.05,cz2-.34],[-12.34,.05,cz2],
+          [-12.48,.05,cz2-.14]],
+     'rgba(140,225,250,'+(.55+.35*nf)+')')});
+   // chevrons on the pool's north coping, pointing at the door
+   [-16.2,-15.2,-12.9].forEach(cx2=>{
+    const dir=cx2<-13.8?1:-1;
+    poly([[cx2,.16,-6.24],[cx2+dir*.30,.16,-6.13],[cx2,.16,-6.02],
+          [cx2+dir*.12,.16,-6.13]],
+     'rgba(140,225,250,'+(.5+.35*nf)+')')})}
   {const c=proj([-12.32,.95,-6.25]);if(c){ctx.strokeStyle='#e85a4a';
    ctx.lineWidth=Math.max(2,.09*c[2]);ctx.beginPath();
    ctx.arc(c[0],c[1],.26*c[2],0,7);ctx.stroke();
