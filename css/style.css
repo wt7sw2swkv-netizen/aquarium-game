@@ -181,3 +181,11 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--brass2);outline
 #tankWrap{contain:strict}
 #tank{will-change:contents}
 #joyKnob{will-change:transform}
+
+
+/* ===== Show-test passcode: keep it at the top of Settings, always visible ===== */
+.showCodeBox{display:block;margin:0 0 18px;padding:14px;border:1px solid rgba(232,207,150,.65);border-radius:18px;background:rgba(255,255,255,.08)}
+.showCodeBox h3{margin-top:0}
+.showCodeBox label{display:block;margin-top:10px;color:var(--ink);font-weight:700}
+#showCode{display:block;width:100%;min-height:52px;visibility:visible;opacity:1;background:#fff;color:#123;border:2px solid var(--brass);font-size:16px}
+#showCode::placeholder{color:#567}
