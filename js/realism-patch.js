@@ -232,28 +232,40 @@ function drawDecorReal(name,t){
  else rock(0,8,80,50,'#7a8a96',6);
  ctx.restore()}
 function drawVisitorsReal(W,H,t,pxPerCm){
- // heights in cm on the same linear scale as every creature
- const people=[{x:.10,cm:168,skin:'#f2c49b',hair:'#2a2018',top:'#315a7a',bottom:'#26313c',child:0},
-  {x:.27,cm:122,skin:'#f7cf9f',hair:'#17120e',top:'#e85a6a',bottom:'#f2d06b',child:1},
-  {x:.44,cm:176,skin:'#e8b88a',hair:'#3a2a1c',top:'#e8ecee',bottom:'#3a4a5a',child:0,phone:1},
-  {x:.62,cm:164,skin:'#f2c49b',hair:'#101418',top:'#2e7d6b',bottom:'#222c36',child:0},
-  {x:.79,cm:128,skin:'#f7cf9f',hair:'#241a12',top:'#f2b83a',bottom:'#315a8a',child:1,point:1},
-  {x:.93,cm:171,skin:'#d99e6a',hair:'#0f1418',top:'#5a4a7a',bottom:'#1e2832',child:0}];
+ // A crowd at the glass, not a picket line: family clusters with gaps,
+ // children in front pointing/hopping, adults behind, count follows how
+ // busy the hall is. Heights in cm on the same linear scale as creatures.
+ const density=(typeof crowdLevel==='function')?crowdLevel():.7;
+ const night=(typeof nightF!=='undefined')?nightF:0;
+ const slots=[
+  {x:.09,cm:168,row:1,skin:'#f2c49b',hair:'#2a2018',top:'#315a7a',bottom:'#26313c'},
+  {x:.91,cm:171,row:1,skin:'#d99e6a',hair:'#0f1418',top:'#5a4a7a',bottom:'#1e2832'},
+  {x:.24,cm:122,row:0,skin:'#f7cf9f',hair:'#17120e',top:'#e85a6a',bottom:'#f2d06b',child:1,point:1},
+  {x:.75,cm:164,row:1,skin:'#f2c49b',hair:'#101418',top:'#2e7d6b',bottom:'#222c36',phone:1},
+  {x:.38,cm:176,row:1,skin:'#e8b88a',hair:'#3a2a1c',top:'#e8ecee',bottom:'#3a4a5a'},
+  {x:.60,cm:128,row:0,skin:'#f7cf9f',hair:'#241a12',top:'#f2b83a',bottom:'#315a8a',child:1,point:1},
+  {x:.16,cm:158,row:1,skin:'#f2c49b',hair:'#3a2a1c',top:'#c0392b',bottom:'#26313c'},
+  {x:.83,cm:118,row:0,skin:'#f7cf9f',hair:'#17120e',top:'#1b7fae',bottom:'#f2d06b',child:1}];
+ const n=Math.max(4,Math.min(8,Math.round(3+density*5)));
+ const people=slots.slice(0,n).sort((a,b)=>b.row-a.row||a.x-b.x);
  const scale=pxPerCm||.55;
- const backSprites=[0,2,1,4,6,3]; // back-view sprites matched to each person (child/phone/etc.)
- people.forEach((p,i)=>{const x=W*p.x+Math.sin(t*.45+i*1.7)*4,base=H+4,h=p.cm*scale,bob=Math.sin(t*1.6+i)*1.2;
+ const backSprites=[0,2,1,4,6,3,5,7];
+ people.forEach((p,i)=>{
+  const rowScale=p.row?0.84:1, base=H+(p.row?-7:5);
+  const hop=p.child?Math.pow(Math.max(0,Math.sin(t*2.7+i*2.3)),3)*7:0;
+  const x=W*p.x+Math.sin(t*.42+i*1.7)*4,h=p.cm*scale*rowScale;
+  const bob=Math.sin(t*1.6+i)*1.2-hop;
   // visitors face the tank (backs to the camera), never camera-facing
-  if(window.drawPersonSprite&&drawPersonSprite('visitor-back-'+backSprites[i%backSprites.length],x,base+bob,h,i%2===0,.97))return;
-  ctx.save();ctx.translate(x,base+bob);ctx.globalAlpha=.96;
+  if(window.drawPersonSprite&&drawPersonSprite('visitor-back-'+backSprites[i%backSprites.length],x,base+bob,h,i%2===0,p.row?.93:.97)){
+   if(night>.05&&p.phone&&window.drawGlow)drawGlow(x+h*.20,base-h*.62,h*.17,.42*night);
+   return}
+  ctx.save();ctx.translate(x,base+bob);ctx.globalAlpha=p.row?.93:.96;
   ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();ctx.ellipse(0,2,h*.24,5,0,0,7);ctx.fill();
-  // legs / shoes
   ctx.strokeStyle=p.bottom;ctx.lineWidth=h*.11;ctx.lineCap='round';
   ctx.beginPath();ctx.moveTo(-h*.07,-h*.42);ctx.lineTo(-h*.09,-h*.04);ctx.moveTo(h*.07,-h*.42);ctx.lineTo(h*.10,-h*.04);ctx.stroke();
   ctx.fillStyle='#161c22';ctx.beginPath();ctx.ellipse(-h*.10,-h*.015,h*.085,h*.03,0,0,7);ctx.ellipse(h*.11,-h*.015,h*.085,h*.03,0,0,7);ctx.fill();
-  // torso with clothing shading
   const g=ctx.createLinearGradient(-h*.2,0,h*.2,0);g.addColorStop(0,shade(p.top,-.28));g.addColorStop(.5,p.top);g.addColorStop(1,shade(p.top,-.34));
   ctx.fillStyle=g;rr(-h*.19,-h*.78,h*.38,h*.40,h*.10);ctx.fill();
-  // arms
   ctx.strokeStyle=shade(p.top,-.18);ctx.lineWidth=h*.085;
   ctx.beginPath();ctx.moveTo(-h*.17,-h*.70);ctx.quadraticCurveTo(-h*.27,-h*.52,-h*.22,-h*.36);ctx.stroke();
   ctx.beginPath();ctx.moveTo(h*.17,-h*.70);
@@ -262,14 +274,13 @@ function drawVisitorsReal(W,H,t,pxPerCm){
   else ctx.quadraticCurveTo(h*.27,-h*.52,h*.22,-h*.36);
   ctx.stroke();
   ctx.fillStyle=p.skin;ctx.beginPath();ctx.arc(-h*.22,-h*.35,h*.045,0,7);ctx.fill();
-  ctx.beginPath();ctx.arc(p.point?h*.43:p.phone?h*.22:h*.22,p.point?-h*.89:p.phone?-h*.67:-h*.35,h*.045,0,7);ctx.fill();
+  ctx.beginPath();ctx.arc(p.point?h*.43:h*.22,p.point?-h*.89:p.phone?-h*.67:-h*.35,h*.045,0,7);ctx.fill();
   if(p.phone){ctx.fillStyle='#10161e';rr(h*.16,-h*.78,h*.13,h*.20,3);ctx.fill();
    ctx.fillStyle='rgba(170,225,255,.9)';rr(h*.175,-h*.765,h*.10,h*.17,2);ctx.fill()}
-  // back of the head only: hair covers the whole head, no face toward camera
-  ctx.fillStyle=p.skin;ctx.fillRect(-h*.045,-h*.80,h*.09,h*.07); // neck
+  ctx.fillStyle=p.skin;ctx.fillRect(-h*.045,-h*.80,h*.09,h*.07);
   ctx.fillStyle=p.hair;ctx.beginPath();ctx.arc(0,-h*.90,h*.14,0,7);ctx.fill();
   ctx.beginPath();ctx.ellipse(0,-h*.88,h*.145,h*.15,0,0,7);ctx.fill();
-  if(i%2===0){ctx.fillRect(-h*.145,-h*.96,h*.29,h*.24)} // long hair down the back
+  if(i%2===0){ctx.fillRect(-h*.145,-h*.96,h*.29,h*.24)}
   ctx.fillStyle='rgba(255,255,255,.22)';ctx.beginPath();ctx.arc(-h*.05,-h*.95,h*.035,0,7);ctx.fill();
   ctx.restore()});
 }
