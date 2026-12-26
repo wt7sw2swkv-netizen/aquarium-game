@@ -9,7 +9,7 @@ const save=()=>{S.last=Date.now();localStorage.setItem('aquarium-save-v1',JSON.s
 const ownedList=()=>Object.keys(S.owned).filter(id=>S.owned[id]>0).map(byId).filter(Boolean);
 const capacity=()=>30+S.staff*10+S.decor.length*2, totalCount=()=>Object.values(S.owned).reduce((a,b)=>a+b,0);
 function toast(t){const e=$('#toast');e.textContent=t;e.style.opacity=1;setTimeout(()=>e.style.opacity=0,2200)}
-function renderHead(){$('#nameBtn').textContent='✏️ '+S.name;$('#coins').textContent='🪙 '+Math.floor(S.coins).toLocaleString();$('#dayBtn').textContent=S.night?'昼':'夜';$('#soundBtn').textContent=S.muted?'🔇':'🔊';
+function renderHead(){$('#nameBtn').innerHTML=realIcon('pencil')+'<span></span>';$('#nameBtn span').textContent=S.name;$('#coins').innerHTML=realIcon('coin')+'<span>'+Math.floor(S.coins).toLocaleString()+'</span>';$('#dayBtn').textContent=S.night?'昼':'夜';$('#soundBtn').innerHTML=realIcon(S.muted?'mute':'sound');
 $('#status').innerHTML=`<span>幸福 ${Math.round(S.happy)}%｜水質 ${Math.round(S.water)}%｜来館 ${S.visitors}</span><span>図鑑 ${S.discovered.length}/143｜${totalCount()}/${capacity()}匹</span>`;
 document.querySelectorAll('#areas button').forEach(b=>b.classList.toggle('on',b.dataset.id===cur));}
 $('#areas').innerHTML=AREAS.map(a=>`<button data-id="${a.id}">${a.name}</button>`).join('');
@@ -359,7 +359,7 @@ cv.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(1,Math.min(2.6,
 const modal=$('#modal'),body=$('#sheetBody');
 function open(html){body.innerHTML=html;modal.hidden=false}function close(){modal.hidden=true}
 $('#close').onclick=close;modal.addEventListener('click',e=>{if(e.target===modal)close()});
-const rarityName=r=>['','★','★★','★★★','★★★★'][r];
+const rarityName=r=>starIcons(r);document.querySelectorAll('[data-icon]').forEach(e=>e.innerHTML=realIcon(e.dataset.icon));$('#close').innerHTML=realIcon('close');
 function pick(pool,premium){let r=Math.random(),rar;if(premium){rar=r<.12?4:r<.45?3:2}else{rar=r<.03?4:r<.15?3:r<.45?2:1}
 let c=pool.filter(s=>s.rarity===rar);if(!c.length)c=pool;return c[Math.floor(Math.random()*c.length)]}
 function doGacha(kind,count){const cost=kind==='premium'?(count===10?9000:750):(count===10?2250:250);
@@ -373,17 +373,17 @@ if(count===10&&kind!=='premium'&&!results.some(s=>s.rarity>=2))results[0]=pick(p
 let refund=0;results.forEach(sp=>{if(S.owned[sp.id]&&Math.random()<0){} if(!S.discovered.includes(sp.id))S.discovered.push(sp.id);
 if(S.owned[sp.id]>=3){const v=Math.min(900,Math.floor(200+sp.rarity*80));refund+=v}else S.owned[sp.id]=(S.owned[sp.id]||0)+1});
 S.coins+=refund;S.happy=Math.min(100,S.happy+3);spawn();save();cheer();
-open(`<h2>ガチャ結果</h2><div class="result">${results.map(s=>`<div class="rare${s.rarity}">${rarityName(s.rarity)} ${s.name} <span class="small">${areaById(s.area).name}</span></div>`).join('')}</div>${refund?`<p>重複変換 +${refund}コイン</p>`:''}<button class="btn" onclick="close()">水槽を見る</button>`)}
+open(`<h2>ガチャ結果</h2><div class="result">${results.map(s=>`<div class="rare${s.rarity} resultRow"><span class="speciesMini">${speciesArt(s,true)}</span><span>${rarityName(s.rarity)} ${s.name} <span class="small">${areaById(s.area).name}</span></span></div>`).join('')}</div>${refund?`<p>重複変換 +${refund}コイン</p>`:''}<button class="btn" onclick="close()">水槽を見る</button>`)}
 function gachaUI(){open(`<h2>ガチャ</h2><p>コイン ${Math.floor(S.coins).toLocaleString()}｜図鑑 ${S.discovered.length}/143</p>
-<button class="btn" onclick="doGacha('normal',1)">通常 1回 250</button><button class="btn" onclick="doGacha('normal',10)">通常 10連 2,250（★★以上1体確定）</button>
+<button class="btn" onclick="doGacha('normal',1)">通常 1回 250</button><button class="btn" onclick="doGacha('normal',10)">通常 10連 2,250（星2以上1体確定）</button>
 <button class="btn alt" onclick="doGacha('area',1)">${areaById(cur).name}エリア指定 1回 250</button><button class="btn alt" onclick="doGacha('area',10)">${areaById(cur).name}エリア指定 10連 2,250</button>
-<h3>プレミアムガチャ</h3><p class="small">★2 55% / ★3 33% / ★4 12%。10連は未所持1体＋★★★以上1体確定。</p>
+<h3>プレミアムガチャ</h3><p class="small">星2 55% / 星3 33% / 星4 12%。10連は未所持1体＋星3以上1体確定。</p>
 <button class="btn" onclick="doGacha('premium',1)">プレミアム 1回 750</button><button class="btn" onclick="doGacha('premium',10)">プレミアム 10連 9,000（未所持確定）</button>`)}
-function feedUI(){const list=ownedList().filter(s=>s.area===cur);open(`<h2>${areaById(cur).name}の餌やり</h2>${list.length?list.map(s=>`<div class="card"><b>${s.name}</b><span class="small">餌: ${s.food}｜満腹 ${Math.round(S.full[s.id]||50)}%</span><button class="btn" onclick="feedOne('${s.id}')">餌をあげる</button></div>`).join(''):'<p>このエリアに生き物がいないよ。</p>'}
+function feedUI(){const list=ownedList().filter(s=>s.area===cur);open(`<h2>${areaById(cur).name}の餌やり</h2>${list.length?list.map(s=>`<div class="card"><div class="decorThumb">${speciesArt(s,true)}</div><b>${s.name}</b><span class="small">餌: ${s.food}｜満腹 ${Math.round(S.full[s.id]||50)}%</span><button class="btn" onclick="feedOne('${s.id}')">餌をあげる</button></div>`).join(''):'<p>このエリアに生き物がいないよ。</p>'}
 <button class="btn alt" onclick="feedAll()">このエリア全員に餌（100コイン）</button>`)}
 function feedOne(id){S.full[id]=100;S.happy=Math.min(100,S.happy+2);const sp=byId(id);for(let i=0;i<14;i++)foods.push({x:.2+Math.random()*.6,y:Math.random()*.25,t:performance.now()/1000});save();sfx(880);toast(sp.name+'に'+sp.food);close()}
 function feedAll(){if(S.coins<100)return toast('コイン不足');S.coins-=100;ownedList().filter(s=>s.area===cur).forEach(s=>S.full[s.id]=100);for(let i=0;i<40;i++)foods.push({x:Math.random(),y:Math.random()*.3,t:performance.now()/1000});save();sfx(880);close();toast('餌やり完了')}
-function dexUI(){open(`<h2>図鑑 ${S.discovered.length}/143</h2><div class="grid">${SPECIES.map(s=>{const got=S.discovered.includes(s.id);return `<div class="card"><b>${got?s.name:'？？？'}</b><span class="small">${areaById(s.area).name}｜${rarityName(s.rarity)}<br>${got?s.desc+'<br>大きさ約'+s.size+'cm｜餌 '+s.food:'未発見。エリア指定ガチャで狙える'}</span>${got&&S.owned[s.id]>=2?`<button class="btn" onclick="breed('${s.id}')">繁殖</button>`:''}${got?`<button class="btn alt" onclick="grow('${s.id}')">育てる Lv${S.levels[s.id]||1}</button>`:''}</div>`}).join('')}</div>`)}
+function dexUI(){open(`<h2>図鑑 ${S.discovered.length}/143</h2><div class="grid">${SPECIES.map(s=>{const got=S.discovered.includes(s.id);return `<div class="card"><div class="decorThumb">${speciesArt(s,got)}</div><b>${got?s.name:'？？？'}</b><span class="small">${areaById(s.area).name}｜${rarityName(s.rarity)}<br>${got?s.desc+'<br>大きさ約'+s.size+'cm｜餌 '+s.food:'未発見。エリア指定ガチャで狙える'}</span>${got&&S.owned[s.id]>=2?`<button class="btn" onclick="breed('${s.id}')">繁殖</button>`:''}${got?`<button class="btn alt" onclick="grow('${s.id}')">育てる Lv${S.levels[s.id]||1}</button>`:''}</div>`}).join('')}</div>`)}
 function breed(id){if(totalCount()>=capacity())return toast('水槽がいっぱい（'+totalCount()+'/'+capacity()+'）。経営で容量を増やして');S.owned[id]++;save();spawn();toast(byId(id).name+'の赤ちゃん誕生');dexUI()}
 function grow(id){const cost=200*((S.levels[id]||1));if(S.coins<cost)return toast('コイン不足');S.coins-=cost;S.levels[id]=(S.levels[id]||1)+1;S.happy=Math.min(100,S.happy+2);save();toast(byId(id).name+' Lv'+S.levels[id]+(S.levels[id]%5===0?' 進化！':''));dexUI()}
 function showUI(){const dolphin=SPECIES.find(s=>s.name==='バンドウイルカ'),orca=SPECIES.find(s=>s.name==='シャチ');
@@ -394,8 +394,8 @@ open(`<h2>ショー</h2>
 <button class="btn alt" ${cap.length?'':'disabled'} onclick="startShow('${cap.length?cap[Math.floor(Math.random()*cap.length)].id:''}','おまかせパフォーマンスショー',false)">おまかせパフォーマンス ${cap.length?'':'（ショーできる生き物が必要）'}</button>
 <p class="small">インストラクターと一緒にジャンプして、吊りボールを鼻でタッチします。</p>`)}
 function startShow(id,title,big){if(!id)return;close();showAnim={sp:byId(id),t:performance.now()/1000,title,big};S.coins+=big?1200:700;S.visitors+=big?300:180;S.happy=Math.min(100,S.happy+5);save();cheer();toast(title+'！ +'+(big?1200:700)+'コイン')}
-function decorUI(){open(`<h2>飾り（22種）</h2><p class="small">買うと今のエリアに置きます。水槽でドラッグして移動できます。</p><div class="grid">${DECOR.map(d=>`<div class="card"><div style="font-size:34px">${d.icon}</div><b>${d.name}</b><span class="small">${d.price}コイン</span><button class="btn" onclick="buyDecor('${d.id}')">${areaById(cur).name}に置く</button></div>`).join('')}</div>
-<h3>配置済み</h3>${S.decor.map((d,i)=>{const m=DECOR.find(x=>x.id===d.id);return `<div class="card">${m.icon} ${m.name}（${areaById(d.area).name}）<div class="row"><button class="btn" onclick="decorOp(${i},'big')">大きく</button><button class="btn" onclick="decorOp(${i},'small')">小さく</button><button class="btn" onclick="decorOp(${i},'rot')">回転</button><button class="btn" onclick="decorOp(${i},'del')">しまう</button></div></div>`}).join('')||'<p>まだないよ</p>'}`)}
+function decorUI(){open(`<h2>飾り（22種）</h2><p class="small">買うと今のエリアに置きます。水槽でドラッグして移動できます。</p><div class="grid">${DECOR.map(d=>`<div class="card"><div class="decorThumb">${decorIcon(d.name)}</div><b>${d.name}</b><span class="small">${d.price}コイン</span><button class="btn" onclick="buyDecor('${d.id}')">${areaById(cur).name}に置く</button></div>`).join('')}</div>
+<h3>配置済み</h3>${S.decor.map((d,i)=>{const m=DECOR.find(x=>x.id===d.id);return `<div class="card"><span class="decorMini">${decorIcon(m.name)}</span> ${m.name}（${areaById(d.area).name}）<div class="row"><button class="btn" onclick="decorOp(${i},'big')">大きく</button><button class="btn" onclick="decorOp(${i},'small')">小さく</button><button class="btn" onclick="decorOp(${i},'rot')">回転</button><button class="btn" onclick="decorOp(${i},'del')">しまう</button></div></div>`}).join('')||'<p>まだないよ</p>'}`)}
 function buyDecor(id){const d=DECOR.find(x=>x.id===id);if(S.coins<d.price)return toast('コイン不足');S.coins-=d.price;S.decor.push({id,area:cur,x:.5,y:.78,scale:1,rot:0});S.happy=Math.min(100,S.happy+2);save();toast(d.name+'を置いた');decorUI()}
 function decorOp(i,op){const d=S.decor[i];if(op==='big')d.scale=Math.min(2,(d.scale||1)*1.2);if(op==='small')d.scale=Math.max(.4,(d.scale||1)*.85);if(op==='rot')d.rot=(d.rot||0)+.3;if(op==='del')S.decor.splice(i,1);save();decorUI()}
 function manageUI(){const score=S.discovered.length*100+totalCount()*10+Math.floor(S.coins/100);
@@ -423,12 +423,12 @@ function setVol(){S.volume=$('#vol').value/100;if(master)master.gain.value=S.mut
 function toggleMute(){S.muted=!S.muted;if(master)master.gain.value=S.muted?0:S.volume;save();settingsUI()}
 function resetGame(){if(confirm('本当にリセットしますか？')){localStorage.removeItem('aquarium-save-v1');location.reload()}}
 const tut=[['ようこそ','下のボタンで7つのエリアを切り替えます。'],['ガチャで集める','通常・エリア指定・プレミアムガチャで143種を集めよう。'],['来館者とコイン','来館者が増えるとコインが貯まります。飾りとショーで人気アップ。'],['餌とお世話','エリアごとに餌をあげて、水質と幸福を保とう。']];
-function tutorial(i){S.tutorial=1;save();open(`<h2>${tut[i][0]}（${i+1}/4）</h2><div style="font-size:64px;text-align:center">${['🐠','🎰','👨‍👩‍👧🪙','🍽️'][i]}</div><p>${tut[i][1]}</p>${i<3?`<button class="btn" onclick="tutorial(${i+1})">次へ</button>`:`<button class="btn" onclick="close()">はじめる</button>`}<button class="btn alt" onclick="close()">スキップ</button>`)}
+function tutorial(i){S.tutorial=1;save();open(`<h2>${tut[i][0]}（${i+1}/4）</h2><div class="tutorialWrap">${tutorialArt(i)}</div><p>${tut[i][1]}</p>${i<3?`<button class="btn" onclick="tutorial(${i+1})">次へ</button>`:`<button class="btn" onclick="close()">はじめる</button>`}<button class="btn alt" onclick="close()">スキップ</button>`)}
 document.querySelectorAll('#menu button').forEach(b=>b.onclick=()=>{audio();({gacha:gachaUI,feed:feedUI,dex:dexUI,show:showUI,decor:decorUI,manage:manageUI,photo:photoUI,settings:settingsUI})[b.dataset.act]()});
 $('#nameBtn').onclick=settingsUI;$('#dayBtn').onclick=()=>{S.night=!S.night;save()};
 $('#soundBtn').onclick=()=>{audio();toggleMute();close()};
 // visitors / economy tick + speech
 const speeches=['ペンギンかわいい！','ジンベエザメ大きい！','チンアナゴいた！','また来たいね','ショー楽しみ！'];
-setInterval(()=>{const gain=Math.round((S.admission/100)*(1+S.decor.length*.08)*(S.happy/70));S.coins+=gain;S.visitors+=Math.max(1,Math.round(gain/3));S.water=Math.max(35,S.water-.4);S.happy=Math.max(30,Math.min(100,S.happy+(S.water>70?.2:-.4)));$('#bubble').textContent='💬 '+speeches[Math.floor(Math.random()*speeches.length)];save()},15000);
+setInterval(()=>{const gain=Math.round((S.admission/100)*(1+S.decor.length*.08)*(S.happy/70));S.coins+=gain;S.visitors+=Math.max(1,Math.round(gain/3));S.water=Math.max(35,S.water-.4);S.happy=Math.max(30,Math.min(100,S.happy+(S.water>70?.2:-.4)));$('#bubble').textContent=speeches[Math.floor(Math.random()*speeches.length)];save()},15000);
 resize();renderHead();if(!S.tutorial)setTimeout(()=>tutorial(0),500);
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
