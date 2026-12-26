@@ -462,60 +462,146 @@ function drawCorridor(W,H,t){
   const minX=Math.min(nT[0],fT[0]),maxX=Math.max(nT[0],fT[0]);
   const minY=Math.min(nT[1],fT[1]),maxY=Math.max(nB[1],fB[1]);
   const qw=maxX-minX,qh=maxY-minY,pN=nT[2];
+  // ===== Tank interior with real depth (never a flat screen) =====
+  // Front glass quad -> back wall quad (smaller, pulled toward the vanishing
+  // point). Everything inside lives on planes between them: back wall photo,
+  // inner side/top/floor walls, midground rocks, fish by depth, foreground
+  // silhouettes at the glass, then glass reflections. Walking shifts each
+  // plane by a different amount (parallax), so the tank reads as a volume.
+  const lerp2=(A,B,f)=>[A[0]+(B[0]-A[0])*f,A[1]+(B[1]-A[1])*f];
+  const ccx=(nT[0]+fT[0]+fB[0]+nB[0])/4, ccy=(nT[1]+fT[1]+fB[1]+nB[1])/4;
+  const backOf=P=>[ccx+(P[0]-ccx)*.78+(vx-ccx)*.055, ccy+(P[1]-ccy)*.78+(vy-ccy)*.055];
+  const bnT=backOf(nT),bfT=backOf(fT),bfB=backOf(fB),bnB=backOf(nB);
+  const plane=f=>({nT:lerp2(bnT,nT,f),fT:lerp2(bfT,fT,f),fB:lerp2(bfB,fB,f),nB:lerp2(bnB,nB,f)});
+  const quadPath=q=>{ctx.beginPath();ctx.moveTo(q.nT[0],q.nT[1]);ctx.lineTo(q.fT[0],q.fT[1]);
+   ctx.lineTo(q.fB[0],q.fB[1]);ctx.lineTo(q.nB[0],q.nB[1]);ctx.closePath()};
+  const par=clamp((pos-i)*.55+lat*side*.35,-1,1); // walk-past parallax driver
   ctx.save();
-  ctx.beginPath();ctx.moveTo(nT[0],nT[1]);ctx.lineTo(fT[0],fT[1]);ctx.lineTo(fB[0],fB[1]);ctx.lineTo(nB[0],nB[1]);ctx.closePath();ctx.clip();
-  // --- inside the tank, layered for depth (far bg -> mid -> fish -> glass) ---
+  quadPath({nT,fT,fB,nB});ctx.clip();
+  // deep water base behind everything
+  let wg2=ctx.createLinearGradient(0,minY,0,maxY);
+  wg2.addColorStop(0,a.water[0]);wg2.addColorStop(1,a.water[1]);
+  ctx.fillStyle=wg2;ctx.fillRect(minX-4,minY-4,qw+8,qh+8);
+  // --- back wall: photo slice-warped into the back quad (perspective) ---
   const im=window.areaBgImg?areaBgImg(a.id):null;
-  const par=clamp((pos-i)*.5+lat*side*.3,-1,1); // parallax as you walk past
   if(im&&im.complete&&im.naturalWidth){
-   const sc=Math.max(qw*1.35/im.naturalWidth,qh*1.15/im.naturalHeight);
-   ctx.filter=dz>2.2?'brightness(.78) saturate(.85)':'brightness(1.02) saturate(1.05)';
-   ctx.drawImage(im,minX+(qw-im.naturalWidth*sc)/2+par*qw*.06,minY+(qh-im.naturalHeight*sc)/2,im.naturalWidth*sc,im.naturalHeight*sc);
+   const strips=dz<2.6?18:10;
+   ctx.filter=dz>2.2?'brightness(.72) saturate(.8)':'brightness(.94) saturate(.96)';
+   for(let k=0;k<strips;k++){const u0=k/strips,u1=(k+1)/strips;
+    const t0=lerp2(bnT,bfT,u0),t1=lerp2(bnT,bfT,u1),b0=lerp2(bnB,bfB,u0);
+    // source window slides opposite your walk (far plane moves least)
+    const srcW=im.naturalWidth*.86,srcX=im.naturalWidth*.07+par*im.naturalWidth*.035;
+    ctx.drawImage(im,srcX+srcW*u0,0,srcW/strips+1,im.naturalHeight,
+     Math.min(t0[0],t1[0])-.6,t0[1]-.6,Math.abs(t1[0]-t0[0])+1.4,(b0[1]-t0[1])+1.2)}
    ctx.filter='none';
-  }else{const wg2=ctx.createLinearGradient(0,minY,0,maxY);
-   wg2.addColorStop(0,a.water[0]);wg2.addColorStop(1,a.water[1]);ctx.fillStyle=wg2;ctx.fillRect(minX,minY,qw,qh)}
-  // far inner side wall (the tank's depth, seen through the glass)
-  const depthPx=qw*.16;
-  const innerX=side<0?maxX-depthPx:minX+depthPx;
-  const ig=ctx.createLinearGradient(side<0?maxX:minX,0,innerX,0);
-  ig.addColorStop(0,'rgba(2,18,34,.62)');ig.addColorStop(1,'rgba(2,18,34,0)');
-  ctx.fillStyle=ig;ctx.fillRect(Math.min(innerX,side<0?maxX:minX),minY,depthPx,qh);
-  // tank floor / sand bed with perspective falloff
-  const floorY=maxY-qh*.13;
-  const fg2=ctx.createLinearGradient(0,floorY,0,maxY);
-  fg2.addColorStop(0,'rgba(216,196,150,.0)');fg2.addColorStop(.35,'rgba(196,172,124,.55)');fg2.addColorStop(1,'rgba(90,74,48,.85)');
-  ctx.fillStyle=fg2;ctx.beginPath();
-  ctx.moveTo(minX,maxY);ctx.lineTo(minX,floorY+qh*.05);
-  ctx.quadraticCurveTo(minX+qw*.5,floorY-qh*.05,maxX,floorY+qh*.04);
-  ctx.lineTo(maxX,maxY);ctx.closePath();ctx.fill();
-  // water surface line + light rays from above
-  const surfY=minY+qh*(a.land?.30:.10);
-  ctx.strokeStyle='rgba(255,255,255,.55)';ctx.lineWidth=Math.max(1,2*pN);
-  ctx.beginPath();for(let x=minX;x<=maxX;x+=14)ctx.lineTo(x,surfY+Math.sin(x*.05+t*2.2+i)*1.6*pN);ctx.stroke();
-  if(a.id!=='deep'){ctx.fillStyle='rgba(255,255,255,.09)';
-   for(let k=0;k<3;k++){const rx=minX+qw*(.22+k*.28)+Math.sin(t*.3+k+i)*6*pN;
-    ctx.beginPath();ctx.moveTo(rx,surfY);ctx.lineTo(rx+qw*.09,surfY);ctx.lineTo(rx-qw*.05,maxY);ctx.lineTo(rx-qw*.16,maxY);ctx.closePath();ctx.fill()}}
-  // inhabitants: owned species in this area, real-size scale, depth layers
-  const owned=ownedList().filter(s=>s.area===a.id).slice(0,5);
-  owned.forEach((sp,k)=>{const depth=.3+((k*37)%60)/100;
-   const swim=Math.sin(t*(.25+depth*.2)+k*2.1+i)*qw*.16;
-   const fx=minX+qw*(.24+((k*29)%52)/100)+swim+par*qw*.03*depth;
-   const fy=surfY+qh*(.22+((k*41)%48)/100)+Math.sin(t*1.6+k*1.7)*3*pN;
-   const len=realLengthPx(sp.size,depth,W)*pN*1.15;
-   const e={sp,dir:Math.cos(t*(.25+depth*.2)+k*2.1+i)>=0?1:-1,ph:k*1.3,mode:sp.land?'land':'water',depth};
-   ctx.save();ctx.translate(fx,fy);
-   ctx.shadowColor='rgba(0,0,0,.4)';ctx.shadowBlur=8*pN;ctx.shadowOffsetY=6*pN;
+   // blue distance haze over the back wall
+   ctx.fillStyle=a.id==='deep'?'rgba(4,20,44,.30)':'rgba(24,96,160,.26)';
+   quadPath({nT:bnT,fT:bfT,fB:bfB,nB:bnB});ctx.fill();
+  }
+  // --- inner walls connecting glass to back wall ---
+  const wall=(pts,c0,c1)=>{const gr=ctx.createLinearGradient(pts[0][0],pts[0][1],pts[2][0],pts[2][1]);
+   gr.addColorStop(0,c0);gr.addColorStop(1,c1);ctx.fillStyle=gr;
+   ctx.beginPath();ctx.moveTo(pts[0][0],pts[0][1]);pts.slice(1).forEach(P=>ctx.lineTo(P[0],P[1]));
+   ctx.closePath();ctx.fill()};
+  const surfF=a.land?a.land:.07;
+  const surfPt=(T,B)=>lerp2(T,B,surfF);
+  // ceiling / above-water inner wall
+  wall([nT,fT,bfT,bnT],'rgba(10,34,54,.55)','rgba(10,34,54,.12)');
+  // near + far jamb walls (the tank's side walls, seen edge-on)
+  wall([nT,bnT,bnB,nB],'rgba(3,22,40,.72)','rgba(3,22,40,.18)');
+  wall([fT,fB,bfB,bfT],'rgba(3,22,40,.30)','rgba(3,22,40,.62)');
+  // converging seams on the jamb walls
+  ctx.strokeStyle='rgba(170,225,250,.20)';ctx.lineWidth=Math.max(.8,1.4*pN);
+  [.25,.5,.75].forEach(f=>{const A=lerp2(nT,nB,f),B=lerp2(bnT,bnB,f);
+   ctx.beginPath();ctx.moveTo(A[0],A[1]);ctx.lineTo(B[0],B[1]);ctx.stroke();
+   const C=lerp2(fT,fB,f),D=lerp2(bfT,bfB,f);
+   ctx.beginPath();ctx.moveTo(C[0],C[1]);ctx.lineTo(D[0],D[1]);ctx.stroke()});
+  // --- tank floor: sand plane receding to the back wall ---
+  wall([nB,fB,bfB,bnB],'rgba(96,78,48,.92)','rgba(196,172,124,.55)');
+  ctx.strokeStyle='rgba(255,240,200,.22)';ctx.lineWidth=Math.max(.8,1.3*pN);
+  for(let k=0;k<=6;k++){const u=k/6,A=lerp2(nB,fB,u),B=lerp2(bnB,bfB,u);
+   ctx.beginPath();ctx.moveTo(A[0],A[1]);ctx.lineTo(B[0],B[1]);ctx.stroke()}
+  // caustic light dancing on the floor plane
+  if(a.id!=='deep'){ctx.strokeStyle='rgba(255,255,230,.30)';
+   for(let k=0;k<5;k++){const f=.25+k*.16,pl=plane(f);
+    ctx.beginPath();for(let u=0;u<=1.001;u+=.1){const P=lerp2(pl.nB,pl.fB,u);
+     const yy=P[1]-qh*.012+Math.sin(u*14+t*2.4+k*1.7+i)*1.6*pN;
+     u===0?ctx.moveTo(P[0],yy):ctx.lineTo(P[0],yy)}ctx.stroke()}}
+  // --- water surface plane (front edge -> back edge) with ripples ---
+  const sN=surfPt(nT,nB),sF=surfPt(fT,fB),sbF=surfPt(bfT,bfB),sbN=surfPt(bnT,bnB);
+  wall([sN,sF,sbF,sbN],'rgba(205,242,255,.42)','rgba(205,242,255,.10)');
+  ctx.strokeStyle='rgba(255,255,255,.55)';ctx.lineWidth=Math.max(.9,1.8*pN);
+  [.15,.45,.8].forEach(f=>{const A=lerp2(sN,sbN,f),B=lerp2(sF,sbF,f);
+   ctx.beginPath();for(let u=0;u<=1.001;u+=.08){const P=lerp2(A,B,u);
+    const yy=P[1]+Math.sin(u*16+t*2.6+f*7+i)*1.5*pN;
+    u===0?ctx.moveTo(P[0],yy):ctx.lineTo(P[0],yy)}ctx.stroke()});
+  // light rays slanting through the volume
+  if(a.id!=='deep'){ctx.fillStyle='rgba(255,255,255,.08)';
+   for(let k=0;k<3;k++){const u=.22+k*.28+Math.sin(t*.3+k+i)*.02;
+    const T=lerp2(sN,sF,u),B=lerp2(nB,fB,Math.max(0,u-.14));
+    ctx.beginPath();ctx.moveTo(T[0],T[1]);ctx.lineTo(T[0]+qw*.07,T[1]);
+    ctx.lineTo(B[0]+qw*.05,B[1]);ctx.lineTo(B[0]-qw*.03,B[1]);ctx.closePath();ctx.fill()}}
+  // --- midground rocks / coral mounds on the floor (own parallax plane) ---
+  [.38,.62].forEach((f,ri)=>{const pl=plane(f);
+   ctx.fillStyle=ri?'rgba(16,52,66,.78)':'rgba(22,66,78,.66)';
+   [.16,.52,.86].forEach((u,k)=>{const base=lerp2(pl.nB,pl.fB,u);
+    const rw=qw*(.10+((k*31+ri*17+i*13)%10)/90)*pN+8*pN,rh=qw*.075*pN+5*pN;
+    const ox=par*qw*.035*f;
+    ctx.beginPath();ctx.ellipse(base[0]+ox,base[1]-rh*.32,rw,rh,0,Math.PI,0);ctx.fill();
+    ctx.fillStyle='rgba(190,235,250,.16)';
+    ctx.beginPath();ctx.ellipse(base[0]+ox-rw*.3,base[1]-rh*.78,rw*.55,rh*.4,-.3,Math.PI,0);ctx.fill();
+    ctx.fillStyle=ri?'rgba(16,52,66,.78)':'rgba(22,66,78,.66)'})});
+  // --- inhabitants by depth plane, far -> near, with floor shadows ---
+  const owned=ownedList().filter(s=>s.area===a.id).slice(0,5)
+   .map((sp,k)=>({sp,k,depth:.28+((k*37)%64)/100})).sort((x,y)=>x.depth-y.depth);
+  let hazed=false;
+  owned.forEach(({sp,k,depth})=>{
+   if(depth>.58&&!hazed){hazed=true; // water layer between far and near fish
+    ctx.fillStyle=a.id==='deep'?'rgba(6,30,66,.16)':'rgba(30,110,175,.13)';
+    quadPath({nT,fT,fB,nB});ctx.fill()}
+   const pl=plane(depth);
+   const swim=Math.sin(t*(.25+depth*.22)+k*2.1+i)*.17;
+   const u=clamp(.30+((k*29)%44)/100+swim+par*.05*depth,.06,.94);
+   const v=sp.land&&k%2===0?surfF-.02:clamp(surfF+.16+((k*41)%46)/100,.12,.9);
+   const topP=lerp2(pl.nT,pl.fT,u),botP=lerp2(pl.nB,pl.fB,u);
+   const P=lerp2(topP,botP,v);P[1]+=Math.sin(t*1.6+k*1.7)*3*pN;
+   const len=realLengthPx(sp.size,depth,W)*pN*(.62+depth*.62);
+   // cast shadow on the tank floor beneath the fish
+   const fl=lerp2(pl.nB,pl.fB,u);
+   ctx.save();ctx.fillStyle=`rgba(2,16,30,${.10+depth*.22})`;
+   ctx.beginPath();ctx.ellipse(fl[0]+len*.06,fl[1]-qh*.012,len*.42,Math.max(1.6,len*.055),0,0,7);ctx.fill();ctx.restore();
+   const e={sp,dir:Math.cos(t*(.25+depth*.22)+k*2.1+i)>=0?1:-1,ph:k*1.3,
+    mode:sp.land&&k%2===0?'land':'water',depth};
+   // foreshorten: seen at an angle while walking past, never a flat cutout
+   const sq=clamp(1-Math.abs(dz)*.10-(side*lat<0?.07:0),.66,1);
+   ctx.save();ctx.translate(P[0],P[1]);ctx.scale(sq,1);
+   ctx.shadowColor='rgba(0,0,0,.35)';ctx.shadowBlur=7*pN*depth;ctx.shadowOffsetY=5*pN;
    fishShape(e,len,len*.55,t);ctx.restore()});
-  // water haze: nearer glass clearer, far side bluer
-  const hz=ctx.createLinearGradient(side<0?maxX:minX,0,side<0?minX:maxX,0);
-  hz.addColorStop(0,'rgba(30,110,170,.28)');hz.addColorStop(.5,'rgba(30,110,170,.05)');hz.addColorStop(1,'rgba(160,220,250,.10)');
-  ctx.fillStyle=hz;ctx.fillRect(minX,minY,qw,qh);
-  // glass reflection: diagonal sheen + top edge highlight (moves as you walk)
-  const sheenX=minX+qw*(.30+par*.35);
-  const sg=ctx.createLinearGradient(sheenX,minY,sheenX+qw*.34,maxY);
-  sg.addColorStop(0,'rgba(255,255,255,0)');sg.addColorStop(.45,'rgba(255,255,255,.20)');
-  sg.addColorStop(.62,'rgba(255,255,255,.05)');sg.addColorStop(1,'rgba(255,255,255,0)');
+  // --- foreground silhouettes right behind the glass (strongest parallax) ---
+  ctx.fillStyle='rgba(4,26,40,.55)';
+  [.03,.97].forEach((u,k)=>{const base=lerp2(nB,fB,u),ox=par*qw*.07;
+   const rw=qw*.13,rh=qh*(.20+k*.05);
+   ctx.beginPath();ctx.ellipse(base[0]+ox,base[1],rw,rh,0,Math.PI,0);ctx.fill();
+   ctx.strokeStyle='rgba(4,26,40,.5)';ctx.lineCap='round';
+   for(let j=0;j<4;j++){ctx.lineWidth=Math.max(1.6,3.4*pN);
+    const bx=base[0]+ox+(j-1.5)*rw*.4;
+    ctx.beginPath();ctx.moveTo(bx,base[1]);
+    ctx.quadraticCurveTo(bx+Math.sin(t*1.3+j+k*3)*5*pN,base[1]-rh*1.15,
+     bx+Math.sin(t*1.1+j*2)*8*pN,base[1]-rh*1.7);ctx.stroke()}});
+  // --- glass: double sheen + reflected ceiling lights, shifting as you walk ---
+  const sheenX=minX+qw*(.28+par*.42);
+  const sg=ctx.createLinearGradient(sheenX,minY,sheenX+qw*.30,maxY);
+  sg.addColorStop(0,'rgba(255,255,255,0)');sg.addColorStop(.42,'rgba(255,255,255,.19)');
+  sg.addColorStop(.58,'rgba(255,255,255,.04)');sg.addColorStop(.78,'rgba(255,255,255,.11)');
+  sg.addColorStop(1,'rgba(255,255,255,0)');
   ctx.fillStyle=sg;ctx.fillRect(minX,minY,qw,qh);
+  ctx.strokeStyle='rgba(255,236,190,.20)';ctx.lineWidth=Math.max(1,2.6*pN);ctx.lineCap='round';
+  [.16,.30].forEach(f=>{const yy=minY+qh*f,ox=par*qw*.10;
+   ctx.beginPath();ctx.moveTo(minX+qw*.14+ox,yy);ctx.lineTo(minX+qw*.52+ox,yy-qh*.035);ctx.stroke()});
+  // inner edge vignette so the window feels recessed into the wall
+  const iv=ctx.createRadialGradient(ccx,ccy,Math.min(qw,qh)*.34,ccx,ccy,Math.max(qw,qh)*.72);
+  iv.addColorStop(0,'rgba(0,10,24,0)');iv.addColorStop(1,'rgba(0,10,24,.34)');
+  ctx.fillStyle=iv;ctx.fillRect(minX,minY,qw,qh);
   ctx.restore();
   // --- thick glass edge + brass frame with bevel (not a flat screen) ---
   const ft=Math.max(2.5,13*pN); // frame thickness
@@ -553,6 +639,31 @@ function drawCorridor(W,H,t){
     ctx.fillText('タップで水槽を見る',px,py+6*pN+Math.max(13,17*pN))}
    ctx.restore()}
  });
+ // structural columns between tanks + ceiling beams: solid hall geometry
+ // sweeping past you as you walk (occlusion = depth, not a screen)
+ for(let zi=Math.floor(pos)-1;zi<AREAS.length+1;zi++){const z=zi+.5;
+  if(z<pos-.55||z>pos+6.6)continue;
+  const p=persp(z-pos),cw=Math.max(3,W*.052*p);
+  [-1,1].forEach(side=>{const top2=proj(z,side,1),bot2=proj(z,side,-1),cx2=top2[0];
+   const cg=ctx.createLinearGradient(cx2-cw/2,0,cx2+cw/2,0);
+   cg.addColorStop(0,'rgba(3,13,24,.96)');cg.addColorStop(.5,'rgba(22,58,88,.96)');cg.addColorStop(1,'rgba(3,13,24,.96)');
+   ctx.fillStyle=cg;ctx.beginPath();
+   ctx.moveTo(cx2-cw*.62,top2[1]);ctx.lineTo(cx2+cw*.62,top2[1]);
+   ctx.lineTo(cx2+cw*.5,bot2[1]);ctx.lineTo(cx2-cw*.5,bot2[1]);ctx.closePath();ctx.fill();
+   ctx.fillStyle='rgba(201,163,92,.55)';
+   ctx.fillRect(cx2+(side<0?cw*.5-1.6:-cw*.5),top2[1],1.6,bot2[1]-top2[1]);
+   // wall sconce glow on each column
+   const sy=lerp(top2[1],bot2[1],.30);
+   const halo2=ctx.createRadialGradient(cx2,sy,1,cx2,sy,34*p+6);
+   halo2.addColorStop(0,`rgba(255,216,150,${.5*p})`);halo2.addColorStop(1,'rgba(255,216,150,0)');
+   ctx.fillStyle=halo2;ctx.beginPath();ctx.arc(cx2,sy,34*p+6,0,7);ctx.fill();
+   ctx.fillStyle='rgba(255,226,170,.9)';ctx.beginPath();ctx.arc(cx2,sy,Math.max(1.2,2.6*p),0,7);ctx.fill()});
+  // ceiling beam across the hall at this bay
+  const bL=proj(z,-1,1),bR=proj(z,1,1);
+  ctx.strokeStyle=`rgba(2,10,20,${.75*p})`;ctx.lineWidth=Math.max(1.5,15*p);ctx.lineCap='butt';
+  ctx.beginPath();ctx.moveTo(bL[0],bL[1]+6*p);ctx.lineTo(bR[0],bR[1]+6*p);ctx.stroke();
+  ctx.strokeStyle=`rgba(255,228,175,${.35*p})`;ctx.lineWidth=Math.max(.8,2.2*p);
+  ctx.beginPath();ctx.moveTo(bL[0],bL[1]+13*p);ctx.lineTo(bR[0],bR[1]+13*p);ctx.stroke()}
  // brass handrails in front of both tank walls + spotlight cones from ceiling
  [-1,1].forEach(side=>{ctx.save();ctx.lineCap='round';
   ctx.strokeStyle='rgba(201,163,92,.75)';ctx.lineWidth=3.4;
@@ -682,7 +793,7 @@ ctx.save();rr(tankX,top,tankW,tankH,lerp(20,6,ap));ctx.clip();
 ctx.translate(tankX-yaw*W*.02,top);ctx.scale(tScale,yScale);
 // sky / land
 let g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,S.night?'#10243d':a.sky[0]);g.addColorStop(1,S.night?'#1b3a5c':a.sky[1]);ctx.fillStyle=g;ctx.fillRect(-W,-H,W*3,H*3);
-const photoBg=window.drawPhotoBg&&drawPhotoBg(W,H,waterY,t,cur,a,walkX-Math.round(walkX));
+const photoBg=window.drawPhotoBg&&drawPhotoBg(W,H,waterY,t,cur,a,walkX-Math.round(walkX),{yaw,ap});
 if(a.land&&!photoBg){ctx.fillStyle=a.ground;ctx.beginPath();ctx.moveTo(-W,waterY);for(let x=-W;x<=W*2;x+=40)ctx.lineTo(x,waterY-18-Math.sin(x*.01+cur.length)*14-(cur==='antarctic'?35:0));ctx.lineTo(W*2,waterY+8);ctx.lineTo(-W,waterY+8);ctx.fill();
 if(cur==='antarctic'){ctx.fillStyle='#ffffff';for(let i=0;i<5;i++){ctx.beginPath();ctx.moveTo(W*i/4-80,waterY);ctx.lineTo(W*i/4+40,waterY-H*.34);ctx.lineTo(W*i/4+170,waterY);ctx.fill()}}
 if(cur==='arctic'){ctx.fillStyle='#f4fbff';for(let i=0;i<7;i++){rr(W*i/6-30,waterY-16-(i%3)*8,110,24,12);ctx.fill()}}
@@ -697,7 +808,7 @@ if(!photoBg){ctx.fillStyle=cur==='coral'?'#d9b77c':a.ground;ctx.beginPath();ctx.
 if(cur==='coral'&&!photoBg){['#ff7f9e','#ff9f43','#c56cf0'].forEach((c,i)=>{ctx.strokeStyle=c;ctx.lineWidth=7;for(let k=0;k<6;k++){const x=W*(.08+i*.35+k*.035);ctx.beginPath();ctx.moveTo(x,H);ctx.quadraticCurveTo(x+18,H-55,x-8,H-95-k*7);ctx.stroke()}})}
 drawBackdropDetails(W,H,waterY,t,cur,a);
 // decor (behind/front by y)
-S.decor.filter(d=>d.area===cur).forEach(d=>{const m=DECOR.find(x=>x.id===d.id);ctx.save();ctx.translate(d.x*W,d.y*H);ctx.scale(d.scale||1,(d.scale||1)*yComp);ctx.rotate(d.rot||0);if(!(window.drawPhotoDecor&&drawPhotoDecor(m?m.name:'岩',t)))drawDecorReal(m?m.name:'岩',t);ctx.restore()});
+S.decor.filter(d=>d.area===cur).forEach(d=>{const m=DECOR.find(x=>x.id===d.id);ctx.save();ctx.translate(d.x*W-yaw*W*(.015+d.y*.075),d.y*H);ctx.scale(d.scale||1,(d.scale||1)*yComp);ctx.rotate(d.rot||0);if(!(window.drawPhotoDecor&&drawPhotoDecor(m?m.name:'岩',t)))drawDecorReal(m?m.name:'岩',t);ctx.restore()});
 // bubbles only in water
 ctx.strokeStyle='rgba(255,255,255,.65)';bubbles.forEach(b=>{b.y-=b.s*dt;if(b.y<0)b.y=1;const y=waterY+b.y*(H-waterY);ctx.beginPath();ctx.arc(b.x*W+Math.sin(t+b.x*9)*4,y,b.r,0,7);ctx.stroke()});
 // food only in water
@@ -713,8 +824,11 @@ if(sp.land){if(e.timer<0){e.mode=e.mode==='land'?'water':'land';e.timer=5+Math.r
  else{e.x+=e.dir*speed*dt*10;if(e.x<.05||e.x>.95)e.dir*=-1;e.y=Math.min(.92,(waterY+55)/H+Math.sin(t+e.ph)*.02)}}
 else if(sp.type==='garden_eel'){e.x=e.x;e.y=.96;e.dir=1}
 else{e.x+=e.dir*speed*dt*10;if(e.x<.04||e.x>.96)e.dir*=-1;const minY=(waterY+42)/H;e.y+=Math.sin(t*.7+e.ph)*.0007;e.y=Math.max(minY,Math.min(.9,e.y))}
-const x=e.x*W-(walkX-areaIndex(cur))*W*.55,y=e.y*H+(sp.land&&e.mode==='land'?-h*.45:Math.sin(t*2+e.ph)*4);
-ctx.save();ctx.translate(x,y);ctx.scale(1,yComp);ctx.globalAlpha=1; // never translucent
+const x=e.x*W-(walkX-areaIndex(cur))*W*.55-yaw*W*(.018+e.depth*.105),y=e.y*H+(sp.land&&e.mode==='land'?-h*.45:Math.sin(t*2+e.ph)*4);
+// cast shadow on the tank floor: grounds the fish in the volume
+ctx.save();ctx.fillStyle=`rgba(2,16,30,${.08+e.depth*.20})`;
+ctx.beginPath();ctx.ellipse(x+w*.05,H*.968,w*.46,Math.max(2,w*.05),0,0,7);ctx.fill();ctx.restore();
+ctx.save();ctx.translate(x,y);ctx.scale(.92+e.depth*.14,yComp*(.92+e.depth*.14));ctx.globalAlpha=1; // never translucent
 ctx.shadowColor='rgba(0,0,0,.35)';ctx.shadowBlur=10*e.depth;ctx.shadowOffsetY=8*e.depth;
 if(e.depth<.45)ctx.filter='blur(1.2px) saturate(.75) brightness(1.05)';else if(e.depth>.85)ctx.filter='saturate(1.15)';
 fishShape(e,w,h,t);ctx.restore()});
@@ -747,6 +861,18 @@ ctx.lineTo(tankX+tankW-inset,top+tankH*.075);ctx.lineTo(tankX+inset,top+tankH*.0
 ctx.strokeStyle='rgba(255,255,255,.65)';ctx.lineWidth=1.6;
 ctx.beginPath();for(let x=tankX+inset;x<=tankX+tankW-inset;x+=16)
  ctx.lineTo(x,top+tankH*.075+Math.sin(x*.05+t*2.2)*1.8);ctx.stroke();
+// floor perspective grid + side-wall seams converging to the back wall
+ctx.strokeStyle='rgba(255,240,200,.20)';ctx.lineWidth=1.1;
+for(let k=0;k<=8;k++){const fx=tankX+tankW*k/8,bx=tankX+inset+(tankW-2*inset)*k/8;
+ ctx.beginPath();ctx.moveTo(fx,bot);ctx.lineTo(bx,bot-tankH*.11);ctx.stroke()}
+[.3,.55,.8].forEach(f=>{ctx.beginPath();
+ ctx.moveTo(lerp(tankX,tankX+inset,f),lerp(bot,bot-tankH*.11,f));
+ ctx.lineTo(lerp(tankX+tankW,tankX+tankW-inset,f),lerp(bot,bot-tankH*.11,f));ctx.stroke()});
+ctx.strokeStyle='rgba(170,225,250,.16)';
+[.22,.45,.68].forEach(f=>{ctx.beginPath();
+ ctx.moveTo(tankX,top+tankH*f);ctx.lineTo(tankX+inset,top+tankH*(.075+f*.815));ctx.stroke();
+ ctx.beginPath();ctx.moveTo(tankX+tankW,top+tankH*f);
+ ctx.lineTo(tankX+tankW-inset,top+tankH*(.075+f*.815));ctx.stroke()});
 // depth haze toward the back + diagonal glass sheen that shifts with your gaze
 const hz2=ctx.createRadialGradient(W/2,(top+bot)/2,tankW*.18,W/2,(top+bot)/2,tankW*.72);
 hz2.addColorStop(0,'rgba(40,130,190,0)');hz2.addColorStop(1,'rgba(16,80,140,.30)');
@@ -756,6 +882,17 @@ const sg2=ctx.createLinearGradient(sheenX,top,sheenX+tankW*.30,bot);
 sg2.addColorStop(0,'rgba(255,255,255,0)');sg2.addColorStop(.45,'rgba(255,255,255,.17)');
 sg2.addColorStop(.65,'rgba(255,255,255,.04)');sg2.addColorStop(1,'rgba(255,255,255,0)');
 ctx.fillStyle=sg2;ctx.fillRect(tankX,top,tankW,tankH);
+ctx.restore();
+// faint reflection of visitors + ceiling lights ON the glass (sells the glass)
+ctx.save();rr(tankX,top,tankW,tankH,lerp(20,6,ap));ctx.clip();
+ctx.globalAlpha=.10-ap*.045;ctx.fillStyle='#dfeef8';
+[-.26,.30].forEach((f,k)=>{const rx=W/2+f*W-yaw*W*.16,ry=bot-tankH*.02,rh=tankH*(.34+k*.05);
+ ctx.beginPath();ctx.arc(rx,ry-rh*.86,rh*.11,0,7);ctx.fill();
+ ctx.beginPath();ctx.ellipse(rx,ry-rh*.34,rh*.20,rh*.42,0,Math.PI,0);ctx.fill()});
+ctx.globalAlpha=.16-ap*.07;ctx.strokeStyle='#ffe9bd';ctx.lineCap='round';
+[.10,.19].forEach(f=>{ctx.lineWidth=3;ctx.beginPath();
+ ctx.moveTo(tankX+tankW*.16-yaw*W*.12,top+tankH*f);
+ ctx.lineTo(tankX+tankW*.58-yaw*W*.12,top+tankH*(f-.025));ctx.stroke()});
 ctx.restore();
 // thick glass + brass frame with bevel and sill ledge
 ctx.save();ctx.lineJoin='round';

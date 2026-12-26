@@ -61,18 +61,21 @@ window.drawPhotoSprite=function(e,w,h,t){
  const depth=e.depth||0.75;
  let f='';
  if(!exact)f+='hue-rotate('+(hash(e.sp.id)%140-70)+'deg) saturate(1.05) ';
- if(depth<0.45)f+='blur(1.1px) saturate(.72) brightness(1.08)';
+ if(depth<0.45)f+='blur(1.4px) saturate(.62) brightness(1.10) contrast(.92)';
  else if(depth>0.85)f+='saturate(1.12) contrast(1.03)';
  if(f)ctx.filter=f;
  ctx.drawImage(im,-dw/2,-dh/2,dw,dh);
  ctx.restore();return true;
 };
 const BG={river:'assets/bg/river.jpg',fresh:'assets/bg/fresh.jpg',coral:'assets/bg/coral.jpg',pacific:'assets/bg/pacific.jpg',deep:'assets/bg/deep.jpg',arctic:'assets/bg/arctic.jpg',antarctic:'assets/bg/antarctic.jpg'};
-window.drawPhotoBg=function(W,H,waterY,t,cur,a,walkFrac){
+window.drawPhotoBg=function(W,H,waterY,t,cur,a,walkFrac,par){
  const im=img(BG[cur]);if(!im.complete||!im.naturalWidth)return false;
- const scale=Math.max(W*1.18/im.naturalWidth,H/im.naturalHeight);
+ // back wall plane: oversized so gaze/approach parallax never shows an edge;
+ // it moves least of all layers, fish and foreground move more.
+ const ap=par&&par.ap||0,yaw=par&&par.yaw||0;
+ const scale=Math.max(W*(1.24+ap*.14)/im.naturalWidth,H*1.08/im.naturalHeight);
  const dw=im.naturalWidth*scale,dh=im.naturalHeight*scale;
- const px=-(dw-W)*(0.5+(walkFrac||0)*0.5);
+ const px=-(dw-W)*(0.5+(walkFrac||0)*0.5)-yaw*W*.035;
  ctx.save();
  if(cur==='deep')ctx.filter='brightness(.92) saturate(1.02) contrast(1.04)';
  ctx.drawImage(im,px,(H-dh)/2,dw,dh);
