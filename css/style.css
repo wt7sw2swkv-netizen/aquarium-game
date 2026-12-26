@@ -19,3 +19,15 @@ h2{margin:0 40px 12px 0}.grid{display:grid;grid-template-columns:repeat(auto-fil
 .btn:disabled{background:#9db8c6}.btn.alt{background:#ffb020;color:#321}.row{display:flex;gap:8px}.row .btn{flex:1}
 input,select{width:100%;padding:11px;border-radius:12px;border:1px solid #bcd;font-size:16px;margin:6px 0}
 .result{font-size:18px;line-height:1.7}.rare4{color:#d97706}.rare3{color:#7c3aed}
+
+.ic{display:inline-flex}.ic svg,.realIcon{width:30px;height:30px;display:block}
+header .realIcon{width:19px;height:19px;display:inline-block;vertical-align:-4px;margin-right:5px}
+#soundBtn .realIcon{margin:0}#coins{display:flex;align-items:center;gap:2px}
+#close .realIcon{width:24px;height:24px;margin:auto}
+.decorThumb svg{width:100%;height:auto;display:block;border-radius:11px;box-shadow:0 4px 12px #0003}
+.decorMini{display:inline-block;width:54px;vertical-align:middle}.decorMini svg{width:54px;height:auto;border-radius:8px;display:block}
+.tutorialWrap svg{width:100%;height:auto;display:block;border-radius:16px;box-shadow:0 8px 24px #0004}
+.stars{display:inline-flex;gap:1px;vertical-align:-3px}.stars .realIcon{width:15px;height:15px}
+#menu button{gap:2px;padding:7px 4px}nav button:active,.btn:active{transform:scale(.97)}
+.card{box-shadow:0 3px 10px #0b3d5c14}
+.resultRow{display:flex;align-items:center;gap:10px;margin:7px 0}.speciesMini{width:76px;flex:none}.speciesMini svg{width:76px;height:auto;border-radius:9px;display:block;box-shadow:0 3px 9px #0003}
