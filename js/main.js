@@ -131,6 +131,7 @@ function hash01(str){let h=2166136261;for(let i=0;i<str.length;i++){h^=str.charC
 // tall; a garden eel is mostly height; a penguin on land is all height.
 function creatureDims(sp,mode){
  const ty=sp.type;
+ if(sp.id==='pacific-20')return[1,.10]; // oarfish: long, ribbon-thin
  if(ty==='penguin')return mode==='land'?[.58,1]:[1,.30];
  if(ty==='garden_eel')return[.16,.95];
  if(ty==='seahorse')return[.38,.90];
@@ -260,10 +261,10 @@ window.openModal=openModal;window.closeModal=closeModal;
   if(t){e.preventDefault();try{tutorial(+t.dataset.tutorialNext)}catch(err){console.error(err);closeModal()}}});
 })();
 let lastMenuTap=0,lastMenuAct='';
-function menuAction(act){const now=Date.now();if(act===lastMenuAct&&now-lastMenuTap<450)return;lastMenuTap=now;lastMenuAct=act;
+function menuAction(act){const now=Date.now();if(act===lastMenuAct&&now-lastMenuTap<450)return blockedToast('いま同じ画面を開いているところだよ。少し待ってからもう一度押してね');lastMenuTap=now;lastMenuAct=act;
 try{audio()}catch(e){}
 const fn={gacha:gachaUI,feed:feedUI,dex:dexUI,show:showUI,decor:decorUI,shop:shopUI,manage:manageUI,photo:photoUI,settings:settingsUI}[act];
-if(fn)try{fn()}catch(e){console.error(e);toast('開けなかった。もう一度押してね')}}
+if(!fn)return blockedToast('このメニューの開き先が見つからなかったよ。画面を再読み込みしてね');try{fn()}catch(e){console.error(e);blockedToast('画面を作る途中でエラーが起きたよ。もう一度押して、直らなければ再読み込みしてね')}}
 $('#menu').addEventListener('click',e=>{const b=e.target.closest('#menu button[data-act]');if(!b)return;e.preventDefault();menuAction(b.dataset.act)});
 function setArea(id,saveIt=true){if(cur===id)return;cur=id;S.area=cur;spawn();
  if(window.preloadArea)preloadArea(cur);
@@ -284,7 +285,24 @@ const ownedInArea=id=>{if(!_ownedByArea){_ownedByArea={};
 const decorInArea=id=>{if(!_decorCache||_decorCache.id!==id)
  _decorCache={id,list:S.decor.filter(d=>d.area===id)};return _decorCache.list};
 const capacity=()=>30+S.staff*10+S.decor.length*2, totalCount=()=>Object.values(S.owned).reduce((a,b)=>a+b,0);
-function toast(t){const e=$('#toast');e.textContent=t;e.style.opacity=1;setTimeout(()=>e.style.opacity=0,2200)}
+let _toastTimer=0;
+function toast(t,ms=2600){const e=$('#toast');if(!e)return;e.textContent=t;
+ e.classList.remove('reason');e.style.opacity=1;clearTimeout(_toastTimer);
+ _toastTimer=setTimeout(()=>e.style.opacity=0,ms)}
+function blockedToast(reason){const e=$('#toast');if(!e)return;
+ e.textContent='できない理由：'+reason;e.classList.add('reason');
+ e.style.opacity=1;clearTimeout(_toastTimer);
+ _toastTimer=setTimeout(()=>{e.style.opacity=0;e.classList.remove('reason')},4400)}
+const coinText=n=>Math.floor(n).toLocaleString();
+function coinShortageReason(cost,label='この操作'){const short=Math.max(1,Math.ceil(cost-S.coins));
+ return label+'には'+coinText(cost)+'コイン必要だよ。今は'+coinText(S.coins)+'コインで、あと'+short.toLocaleString()+'コイン足りない。来館者収入やショー報酬で貯めてね'}
+function blockedAttrs(reason){return reason?' aria-disabled="true" data-blocked-reason="'+escHtml(reason)+'" title="'+escHtml(reason)+'"':''}
+document.addEventListener('click',e=>{
+ const b=e.target&&e.target.closest?e.target.closest('button[aria-disabled="true"]'):null;
+ if(!b)return;e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+ b.classList.remove('blockedShake');void b.offsetWidth;b.classList.add('blockedShake');
+ try{if(navigator.vibrate)navigator.vibrate(25)}catch(err){}
+ blockedToast(b.dataset.blockedReason||'条件を満たしていないよ')},true);
 let _headSig='';
 function renderHead(){const sig=[S.name,Math.floor(S.coins),S.night,S.muted,
  Math.round(S.happy),Math.round(S.water),S.visitors,S.discovered.length,
@@ -331,9 +349,11 @@ list.forEach((sp,i)=>{const n=Math.min(S.owned[sp.id]||0,MAX_PER_SPECIES);
  const homeY=bottom?.88+Math.random()*.07:sp.type==='jelly'?.42+Math.random()*.25:.30+Math.random()*.45;
  const schoolDir=Math.random()<.5?-1:1,schoolDepth=.45+Math.random()*.45,schoolX=.25+Math.random()*.5;
  for(let k=0;k<n;k++){const schooling=sp.size<25&&n>1;
+  const depthBase=sp.size>250?.28+Math.random()*.24
+   :sp.size>70?.40+Math.random()*.40:.45+Math.random()*.55;
   entities.push({sp,x:schooling?schoolX+(k-(n-1)/2)*.035:Math.random(),
    y:homeY+(schooling?(k%2?.018:-.018):0),homeY,
-   depth:schooling?schoolDepth+(k%3)*.04:.25+Math.random()*.75,
+   depth:schooling?schoolDepth+(k%3)*.04:depthBase,
    dir:schooling?schoolDir:(Math.random()<.5?-1:1),ph:Math.random()*9,
    mode:sp.land?'land':'water',landF:sp.land?1:0,timer:4+Math.random()*8})}});
 entities.sort((x,y)=>x.depth-y.depth); // depth is static: sort once, not per frame
@@ -755,7 +775,7 @@ function plaqueSpriteImg(sp){
  const name=window.photoSpriteFor?photoSpriteFor(sp,sp.land?'land':'water'):null;
  if(!name)return null;
  if(!_plaqueImgCache[name]){const i=new Image();i.decoding='async';
-  i.src='assets/sprites/'+name+'.webp';_plaqueImgCache[name]=i}
+  i.src='assets/sprites/'+name+'.webp?v=33';_plaqueImgCache[name]=i}
  return _plaqueImgCache[name]}
 function tankPlaqueUI(areaId){const a=areaById(areaId);if(!a)return;
  const list=SPECIES.filter(sp=>sp.area===areaId);
@@ -2468,6 +2488,7 @@ const _calm=calmMotion();entities.forEach(e=>{const sp=e.sp;e.timer-=dt;
 const depthForScale=sp.land&&e.mode==='land'?.82:e.depth;
 const len=realLengthPx(sp.size,depthPxPerCm(depthForScale)); // screen px, linear
 let w=len/tScale,h=len*.5/tScale;
+if(sp.type==='eel')h=len*creatureDims(sp,e.mode)[1]/tScale;
 if(sp.type==='penguin'){if(e.mode==='land'){h=len/tScale;w=h*.58}else{w=len/tScale;h=len*.34/tScale}}
 else if(sp.type==='jelly')h=len*.92/tScale;
 else if(sp.type==='capybara')h=len*.52/tScale;
@@ -3107,7 +3128,7 @@ function drawShow(W,H,t){
  const sp=showAnim.sp,big=showAnim.big,omakase=!!showAnim.omakase;
  const _dt=Math.min(.1,Math.max(0,t-(showAnim._lastT??t)));showAnim._lastT=t;
  showAnim.hype=(showAnim.hype||0)*Math.exp(-_dt/2.4); // cools over seconds
- const acts=premium?['mpGreet','mpSnack','mpBelly','mpHeart','mpSplash','mpSnack','mpBelly','mpHeart','mpSplash','mpFinale']
+ const acts=premium?['mpGreet','mpSnack','mpBelly','mpHeart','mpSplash','mpSnack','mpHeart','mpSplash','mpSnack','mpFinale']
   :omakase?['greet','feeding','stroll','touch','feeding','stroll','photo','touch','stroll','bye']
   :sp.type==='orca'?['signal','skyrocket','tailburst','tailsplash','highjump','ball','tailburst','skyrocket','ball','ride']
   :['signal','syncjump','spin','ball','hurdle','highjump','spin','syncjump','ball','ride'];
@@ -3134,10 +3155,11 @@ function drawShow(W,H,t){
   skyrocket:'スカイロケット',tailsplash:'前列ずぶ濡れテールスプラッシュ！',highjump:'ハイジャンプ',
   greet:'お散歩で登場',feeding:'餌やりタイム',stroll:'のんびりお散歩',
   touch:'観客とふれあい',photo:'記念撮影タイム',bye:'おやつでお別れ',
-  mpGreet:'満腹シャチ登場！（あくび）',mpSnack:'おやつキャッチ＆げっぷハート',mpBelly:'お腹ライド＆ごはんタイム',
+  mpGreet:'満腹シャチ登場！（あくび）',mpSnack:'おやつキャッチ＆げっぷハート',mpBelly:'ごはんタイム＆ちょこっとお腹ライド',
   mpHeart:'ハート・ハイジャンプ',mpSplash:'しゃっくり・テールスプラッシュ',
-  mpFinale:'お腹に乗って回遊＆うたた寝'}[act];
- if(premium&&act==='mpSnack'&&ai===5)actName='お腹ライドでおかわりキャッチ';
+  mpFinale:'回遊＆うたた寝（ちょこっとお腹ライド）'}[act];
+ if(premium&&act==='mpSnack'&&ai===5)actName='おかわりおやつキャッチ';
+ if(premium&&act==='mpSnack'&&ai===8)actName='もう一回おやつキャッチ';
  if(omakase&&act==='stroll'&&ai===5)actName='もうひと回りお散歩';
  if(omakase&&act==='stroll'&&ai===8)actName='みんなでお散歩';
  if(omakase&&act==='feeding'&&ai===4)actName='おかわり餌やりタイム';
@@ -3341,10 +3363,12 @@ function drawShow(W,H,t){
   // feet further right and a touch lower -- x=72% of the sprite, where
   // the broad white belly dome is unmistakable and clear of the head --
   // sunk 3px into the fluff, following bob, squash and rotation.
-  const drawBellyTrainer=(cx,cy,rot=0,squash=1,pose='ride',sc=1)=>{
+  const bellyPoint=(cx,cy,rot=0,squash=1,sc=1)=>{
    const lx=showLen*.22*sc,ly=-showLen*.052*squash*sc;
-   const fx=cx+lx*Math.cos(rot)-ly*Math.sin(rot);
-   const fy=cy+lx*Math.sin(rot)+ly*Math.cos(rot)+3;
+   return[cx+lx*Math.cos(rot)-ly*Math.sin(rot),
+    cy+lx*Math.sin(rot)+ly*Math.cos(rot)+3]};
+  const drawBellyTrainer=(cx,cy,rot=0,squash=1,pose='ride',sc=1)=>{
+   const [fx,fy]=bellyPoint(cx,cy,rot,squash,sc);
    ctx.save();ctx.translate(fx,fy);ctx.rotate(rot*.65);
    ctx.fillStyle='rgba(122,92,78,.30)';ctx.beginPath(); // dent in the fluff
    ctx.ellipse(0,2,trainerH*.32,trainerH*.075,0,0,7);ctx.fill();ctx.restore();
@@ -3417,15 +3441,8 @@ function drawShow(W,H,t){
    ctx.save();ctx.translate(x,y);ctx.rotate(-.28+ap*.5);
    fishShape(e,showLen,showLen*.44,t);ctx.restore();
    splashBurst(x,poolY+6,1.15,ap*2.2,true);
-   if(ai===5){ // okawari: trainer rides the belly and feeds from the bucket
-    const rot=-.28+ap*.5,[fx,fy]=drawBellyTrainer(x,y,rot,1,'ride');
-    const bx=fx+trainerH*.58,by=fy+trainerH*.16;
-    drawSnackBucket(bx,by,rot*.6);
-    bellyMeal(bx,by-trainerH*.42,x+showLen*.02,y-showLen*.10,3);
-    if(ap>.82)for(let i=0;i<4;i++){const bp=((ap*2.4+i/4)%1);
-     heart2(x+showLen*.06+bp*30,y-showLen*.16-bp*44,5+bp*6,.9*(1-bp))} // burp hearts
-   }else drawTrainer(W*.72,trainerY,trainerH,'signal',t);
-   for(let i=0;i<(ai===5?0:3);i++){const fp=((ap*1.6+i/3)%1);
+   drawTrainer(W*.72,trainerY,trainerH,'signal',t);
+   for(let i=0;i<3;i++){const fp=((ap*1.6+i/3)%1);
     const fx=lerp(W*.70,x+showLen*.42,fp);
     const fy=lerp(trainerY-trainerH*.72,y-showLen*.16,fp)-Math.sin(fp*Math.PI)*54;
     ctx.save();ctx.translate(fx,fy);ctx.rotate(fp*6+i);
@@ -3436,7 +3453,7 @@ function drawShow(W,H,t){
     // polite burp: heart bubbles pop from the mouth
     for(let i=0;i<4;i++){const bp=((ap*2.4+i/4)%1);
      heart2(x+showLen*.48+bp*34,y-showLen*.18-bp*46,5+bp*6,.9*(1-bp))}}
-   if(ai!==5&&ap>.78){ // last fish balances on the nose, trainer applauds
+   if(ai===1&&ap>.78){ // last fish balances on the nose, trainer applauds
     ctx.save();ctx.translate(x+showLen*.50,y-showLen*.30);ctx.rotate(Math.sin(t*7)*.16);
     ctx.fillStyle='#d7e6ee';ctx.beginPath();ctx.ellipse(0,0,13,6,0,0,7);ctx.fill();
     ctx.beginPath();ctx.moveTo(-13,0);ctx.lineTo(-20,-7);ctx.lineTo(-20,7);ctx.closePath();ctx.fill();
@@ -3459,8 +3476,17 @@ function drawShow(W,H,t){
     ctx.strokeStyle=`rgba(255,183,205,${.60*(1-rp)})`;ctx.lineWidth=3;
     ctx.beginPath();ctx.ellipse(cx+showLen*.13,cy+showLen*.10,
      showLen*(.17+rp*.28),showLen*(.11+rp*.17),0,0,7);ctx.stroke()}
-   const [fx,fy]=drawBellyTrainer(cx,cy,rot,1-sq,'ride',grow);
-   const bx=fx+trainerH*.58,by=fy+trainerH*.16;
+   // Belly ride is only a brief moment (about 0.9s of this 3s act):
+   // hop on at 40%, hop back to the stage at 70%.
+   const rideMix=ap<.40?clamp((ap-.34)/.06,0,1):ap>.70?clamp(1-(ap-.70)/.06,0,1):1;
+   const rideEase=rideMix*rideMix*(3-2*rideMix);
+   const [bellyFx,bellyFy]=bellyPoint(cx,cy,rot,1-sq,grow);
+   const fx=lerp(W*.72,bellyFx,rideEase);
+   const fy=lerp(trainerY,bellyFy,rideEase)-Math.sin(rideEase*Math.PI)*trainerH*.16;
+   if(rideEase>=.99)drawBellyTrainer(cx,cy,rot,1-sq,'ride',grow);
+   else drawTrainer(fx,fy,trainerH,rideEase>.05?'ride':'signal',t);
+   const bx=lerp(W*.72+trainerH*.58,bellyFx+trainerH*.58,rideEase);
+   const by=lerp(trainerY+trainerH*.16,bellyFy+trainerH*.16,rideEase);
    drawSnackBucket(bx,by,.06);
    bellyMeal(bx,by-trainerH*.42,cx+showLen*.02,cy-showLen*.10,3);
    heartsAround(cx,cy-showLen*.30,6,showLen*.42);
@@ -3478,7 +3504,7 @@ function drawShow(W,H,t){
     heart2(x-showLen*.10,y-showLen*.34,16+pk*15,.95);
     heartsAround(x,y-showLen*.22,8,showLen*.55)}
    splashBurst(W*.86,poolY+4,1.6,(ap-.72)*3.4,true);
-   drawBellyTrainer(x,y,rot,1,'ride'); // balancing on the belly mid-jump
+   drawTrainer(W*.72,trainerY,trainerH,ap>.34&&ap<.78?'wave':'signal',t);
   }else if(act==='mpSplash'){ // happy tail splash over the premium seats
    const slap=Math.sin(clamp(ap*1.25,0,1)*Math.PI);
    ctx.save();ctx.translate(W*.5,poolY+showLen*.16);ctx.rotate(Math.PI*.86-slap*.5);
@@ -3498,22 +3524,27 @@ function drawShow(W,H,t){
     ctx.strokeStyle=`rgba(255,220,235,${.7*(1-hp)})`;ctx.lineWidth=2.6;
     ctx.beginPath();ctx.ellipse(W*.5,poolY-H*.10,hp*W*.34,hp*H*.10,0,0,7);ctx.stroke()}
    drawTrainer(W*.30,trainerY,trainerH,'wave',t);
-  }else{ // mpFinale: cruise with the trainer riding the round belly
+  }else{ // mpFinale: cruise and nap; belly ride only briefly while napping
    const x=lerp(W*.16,W*.84,ap),y=poolY+Math.sin(t*2.6)*3;
    ctx.strokeStyle='rgba(255,255,255,.78)';ctx.lineWidth=3;ctx.lineCap='round';
    for(let k=0;k<3;k++){ctx.beginPath();
     ctx.moveTo(x-showLen*.45,y+8+k*7);
     ctx.quadraticCurveTo(x-showLen*.85,y+14+k*10,x-showLen*1.25,y+6+k*13);ctx.stroke()}
    splashBurst(x-showLen*.5,poolY+6,.95,.35+Math.sin(t*5)*.12,true);
-   const nap=ap>.55&&ap<.86;
+   const nap=ap>.60&&ap<.80;
    const sq=(nap?.012:.026)*Math.sin(t*(nap?2.2:5.2)); // belly bounce / slow breathing
    const cy=y+showLen*.06,rot=Math.sin(t*1.9)*.025;
    ctx.save();ctx.translate(x,cy);ctx.rotate(rot);ctx.scale(1+sq,1-sq);
    fishShape(e,showLen,showLen*.44,t);ctx.restore();
-   const [fx,fy]=drawBellyTrainer(x,cy,rot,1-sq,ap>.86?'wave':'ride');
-   const bx=fx+trainerH*.58,by=fy+trainerH*.16;
-   drawSnackBucket(bx,by,.06);
-   if(!nap&&ap<.55)bellyMeal(bx,by-trainerH*.42,x+showLen*.02,cy-showLen*.10,2);
+   // Short belly ride only for the nap (about 0.6s): hop on at 60%,
+   // hop back to the stage at 80%, then wave from the stage.
+   const rideMix=ap<.60?clamp((ap-.54)/.06,0,1):ap>.80?clamp(1-(ap-.80)/.06,0,1):1;
+   const rideEase=rideMix*rideMix*(3-2*rideMix);
+   const [bellyFx,bellyFy]=bellyPoint(x,cy,rot,1-sq);
+   const fx=lerp(W*.72,bellyFx,rideEase);
+   const fy=lerp(trainerY,bellyFy,rideEase)-Math.sin(rideEase*Math.PI)*trainerH*.16;
+   if(rideEase>=.99)drawBellyTrainer(x,cy,rot,1-sq,'ride');
+   else drawTrainer(fx,fy,trainerH,ap>.86?'wave':rideEase>.05?'ride':'signal',t);
    heartsAround(x,y-showLen*.34,9,showLen*.6);
    if(nap){ // food coma: brief nap, trainer still perched on the belly
     ctx.fillStyle='rgba(253,246,227,.94)';ctx.textAlign='center';
@@ -3521,7 +3552,7 @@ function drawShow(W,H,t){
      ctx.globalAlpha=1-zp;ctx.font='700 '+(14+zp*16)+'px sans-serif';
      ctx.fillText('Z',x+showLen*.30+zp*24,y-showLen*.36-zp*50)}
     ctx.globalAlpha=1}
-   if(ap>.86)heart2(x,H*.34,20,.95); // wakes up happy, trainer waves
+   if(ap>.86)heart2(x,H*.34,20,.95); // wakes up happy, trainer waves from stage
   }
  }else if(act==='signal'){
   // animal surfaces in front of the stage, trainer gives the hand signal
@@ -3814,7 +3845,8 @@ const PREMIUM10_CAMPAIGN_END=Date.parse('2027-01-02T23:59:59+09:00');
 const premium10CampaignActive=()=>Date.now()<=PREMIUM10_CAMPAIGN_END;
 const premium10Price=()=>premium10CampaignActive()?PREMIUM10_CAMPAIGN_PRICE:PREMIUM10_BASE_PRICE;
 function doGacha(kind,count){const cost=kind==='premium'?(count===10?premium10Price():750):(count===10?2250:250);
-if(S.coins<cost)return toast('コインが足りない（あと'+(cost-S.coins)+'）');
+if(S.coins<cost){const label=(kind==='premium'?'プレミアム':kind==='area'?areaById(cur).name+'エリア指定':'通常')+(count===10?'10連':'1回');
+ return blockedToast(coinShortageReason(cost,label)+(kind==='premium'&&count===10?'。容量が原因ではないよ':''))}
 let pool=kind==='area'?SPECIES.filter(s=>s.area===cur):SPECIES;
 // Capacity is a management/display figure only: it must never block a
 // gacha pull. (It used to stop premium 10-pulls from about the 4th pull
@@ -3840,15 +3872,25 @@ results.forEach((sp,i)=>{if(!S.discovered.includes(sp.id))S.discovered.push(sp.i
 S.coins+=refund;S.happy=Math.min(100,S.happy+3);spawn();save();cheer();
 openModal(`<h2>ガチャ結果</h2><div class="gachaAgain"><button type="button" class="btn" onclick="doGacha('${kind}',${count})">同じガチャをもう一度</button><button type="button" class="btn alt" onclick="gachaUI()">ガチャに戻る</button></div><div class="result">${results.map((s,i)=>`<div class="rare${s.rarity} resultRow"><span class="speciesMini">${speciesArt(s,true)}</span><span>${before.has(s.id)?'':'<b class="newBadge">NEW</b> '}${rarityName(s.rarity)} ${s.name} <span class="small">${areaById(s.area).name}${converted.has(i)?`｜同種2匹上限のため +${converted.get(i)}コイン変換`:''}</span></span></div>`).join('')}</div>${refund?`<p>重複変換 合計 +${refund}コイン</p>`:''}<button type="button" class="btn" onclick="doGacha('${kind}',${count})">同じガチャをもう一度</button><button type="button" class="btn" data-close-modal>水槽を見る</button>`)}
 function gachaUI(){const campaign=premium10CampaignActive(),p10=premium10Price();
-openModal(`<h2>ガチャ</h2><p>コイン ${Math.floor(S.coins).toLocaleString()}｜図鑑 ${S.discovered.length}/143</p><p class="small">同じ種類は1水槽に2匹まで。3匹目以降はコインに変換されます。</p>
-<button class="btn" onclick="doGacha('normal',1)">通常 1回 250</button><button class="btn" onclick="doGacha('normal',10)">通常 10連 2,250（星2以上1体確定）</button>
-<button class="btn alt" onclick="doGacha('area',1)">${areaById(cur).name}エリア指定 1回 250</button><button class="btn alt" onclick="doGacha('area',10)">${areaById(cur).name}エリア指定 10連 2,250</button>
+const btn=(cls,kind,count,cost,label)=>`<button type="button" class="btn${cls}"${blockedAttrs(S.coins<cost?coinShortageReason(cost,label)+(kind==='premium'&&count===10?'。容量が原因ではないよ':''):'')} onclick="doGacha('${kind}',${count})">${label} ${cost.toLocaleString()}${S.coins<cost?'（あと'+Math.ceil(cost-S.coins).toLocaleString()+'不足）':''}</button>`;
+openModal(`<h2>ガチャ</h2><p>コイン ${Math.floor(S.coins).toLocaleString()}｜図鑑 ${S.discovered.length}/143</p><p class="small">同じ種類は1水槽に2匹まで。3匹目以降はコインに変換されます。容量 ${totalCount()}/${capacity()}匹は表示用で、ガチャを止めません。</p>
+${btn('','normal',1,250,'通常 1回')}${btn('','normal',10,2250,'通常 10連（星2以上1体確定）')}
+${btn(' alt','area',1,250,areaById(cur).name+'エリア指定 1回')}${btn(' alt','area',10,2250,areaById(cur).name+'エリア指定 10連')}
 <h3>プレミアムガチャ</h3>${campaign?`<div class="campaignBox"><b>1週間限定 値下げキャンペーン中！</b><span>プレミアム10連 <s>9,000</s> → <strong>2,500コイン</strong>（6,500コインOFF）</span><span>2027年1月2日 23:59まで｜未所持1体＋星3以上1体確定はそのまま</span></div>`:''}<p class="small">星2 55% / 星3 33% / 星4 12%。10連は未所持1体＋星3以上1体確定。星4は15回以内に確定（あと${15-S.pity}回）。</p>
-<button class="btn" onclick="doGacha('premium',1)">プレミアム 1回 750</button><button class="btn${campaign?' campaignBtn':''}" onclick="doGacha('premium',10)">プレミアム 10連 ${campaign?'<s>9,000</s> ':''}${p10.toLocaleString()}（未所持確定）${campaign?'｜キャンペーン中':''}</button>`)}
-function feedUI(){const list=ownedList().filter(s=>s.area===cur);openModal(`<h2>${areaById(cur).name}の餌やり</h2>${list.length?list.map(s=>`<div class="card"><div class="decorThumb">${speciesArt(s,true)}</div><b>${s.name}</b><span class="small">餌: ${s.food}｜満腹 ${Math.round(S.full[s.id]||50)}%</span><button class="btn" onclick="feedOne('${s.id}')">餌をあげる</button></div>`).join(''):'<p>このエリアに生き物がいないよ。</p>'}
-<button class="btn alt" onclick="feedAll()">このエリア全員に餌（100コイン）</button>`)}
-function feedOne(id){if((S.full[id]||50)>=95)return toast('もう満腹だよ');S.full[id]=100;S.happy=Math.min(100,S.happy+2);const sp=byId(id);for(let i=0;i<14;i++)foods.push({x:.2+Math.random()*.6,y:Math.random()*.25,t:performance.now()/1000});save();sfx(880);toast(sp.name+'に'+sp.food);closeModal()}
-function feedAll(){const hungry=ownedList().filter(s=>s.area===cur&&(S.full[s.id]||50)<95);if(!hungry.length)return toast('みんな満腹だよ');if(S.coins<100)return toast('コイン不足');S.coins-=100;ownedList().filter(s=>s.area===cur).forEach(s=>S.full[s.id]=100);for(let i=0;i<40;i++)foods.push({x:Math.random(),y:Math.random()*.3,t:performance.now()/1000});save();sfx(880);closeModal();toast('餌やり完了')}
+${btn('','premium',1,750,'プレミアム 1回')}<button type="button" class="btn${campaign?' campaignBtn':''}"${blockedAttrs(S.coins<p10?coinShortageReason(p10,'プレミアム10連')+'。容量が原因ではないよ':'')} onclick="doGacha('premium',10)">プレミアム 10連 ${campaign?'<s>9,000</s> ':''}${p10.toLocaleString()}（未所持確定）${campaign?'｜キャンペーン中':''}${S.coins<p10?'（あと'+Math.ceil(p10-S.coins).toLocaleString()+'不足）':''}</button>`)}
+function feedUI(){const list=ownedList().filter(s=>s.area===cur);
+const hungry=list.filter(s=>(S.full[s.id]||50)<95);
+const allReason=!list.length?areaById(cur).name+'に生き物がいないから、餌をあげる相手がいないよ。ガチャで迎えてね':!hungry.length?'このエリアの生き物は全員満腹だよ。満腹度が下がってからあげてね':S.coins<100?coinShortageReason(100,'このエリア全員への餌やり'):'';
+openModal(`<h2>${areaById(cur).name}の餌やり</h2>${list.length?list.map(s=>{const full=Math.round(S.full[s.id]||50);return `<div class="card"><div class="decorThumb">${speciesArt(s,true)}</div><b>${s.name}</b><span class="small">餌: ${s.food}｜満腹 ${full}%</span><button type="button" class="btn"${blockedAttrs(full>=95?s.name+'は満腹'+full+'%で、もう食べられないよ。満腹度が下がってからあげてね':'')} onclick="feedOne('${s.id}')">${full>=95?'満腹で食べられない':'餌をあげる'}</button></div>`}).join(''):'<p>このエリアに生き物がいないよ。</p>'}
+<button type="button" class="btn alt"${blockedAttrs(allReason)} onclick="feedAll()">このエリア全員に餌（100コイン）${S.coins<100&&hungry.length?'（あと'+Math.ceil(100-S.coins).toLocaleString()+'不足）':''}</button>`)}
+function feedOne(id){const sp=byId(id);if(!sp)return blockedToast('その生き物が見つからなかったよ。画面を開き直してね');
+ const full=Math.round(S.full[id]||50);if(full>=95)return blockedToast(sp.name+'は満腹'+full+'%で、もう食べられないよ。満腹度が下がってからあげてね');
+ S.full[id]=100;S.happy=Math.min(100,S.happy+2);for(let i=0;i<14;i++)foods.push({x:.2+Math.random()*.6,y:Math.random()*.25,t:performance.now()/1000});save();sfx(880);toast(sp.name+'に'+sp.food);closeModal()}
+function feedAll(){const list=ownedList().filter(s=>s.area===cur),hungry=list.filter(s=>(S.full[s.id]||50)<95);
+ if(!list.length)return blockedToast(areaById(cur).name+'に生き物がいないから、餌をあげる相手がいないよ。ガチャで迎えてね');
+ if(!hungry.length)return blockedToast('このエリアの生き物は全員満腹だよ。満腹度が下がってからあげてね');
+ if(S.coins<100)return blockedToast(coinShortageReason(100,'このエリア全員への餌やり'));
+ S.coins-=100;list.forEach(s=>S.full[s.id]=100);for(let i=0;i<40;i++)foods.push({x:Math.random(),y:Math.random()*.3,t:performance.now()/1000});save();sfx(880);closeModal();toast('餌やり完了')}
 // Breeding needs a pair, and a pair is already the two-per-tank cap, so
 // the baby is converted to coins. A shared interval keeps that from
 // becoming a free coin button.
@@ -3864,15 +3906,15 @@ function dexUI(){const list=SPECIES.filter(sp=>(dexFilter==='all'||sp.area===dex
  openModal(`<h2>図鑑 ${S.discovered.length}/143</h2>
  <div class="chips">${chips}</div>
  <input id="dexQ" type="search" placeholder="名前で探す" value="${escHtml(dexQuery)}" oninput="dexQuery=this.value.trim();dexUI();const q=document.querySelector('#dexQ');q.focus();q.setSelectionRange(q.value.length,q.value.length)">
- <div class="grid">${list.map(sp=>{const got=S.discovered.includes(sp.id);return `<div class="card"><div class="decorThumb">${speciesArt(sp,got)}</div><b>${got?sp.name:'？？？'}</b><span class="small">${areaById(sp.area).name}｜${rarityName(sp.rarity)}<br>${got?sp.desc+'<br>大きさ約'+sp.size+'cm｜餌 '+sp.food:'未発見。エリア指定ガチャで狙える'}</span>${got&&(S.owned[sp.id]||0)>=MAX_PER_SPECIES?`<button class="btn" ${breedWaitMs()?'disabled':''} onclick="breed('${sp.id}')">${breedWaitMs()?'繁殖（あと'+breedWaitText()+'）':'繁殖（3匹目はコイン変換）'}</button>`:''}${got?`<button class="btn alt" onclick="grow('${sp.id}')">育てる Lv${S.levels[sp.id]||1}</button>`:''}</div>`}).join('')||'<p>見つからなかったよ。</p>'}</div>`)}
-function breed(id){const sp=byId(id);if(!sp)return;
- if((S.owned[id]||0)<MAX_PER_SPECIES)return toast('繁殖には同じ種類が2匹必要だよ');
- if(breedWaitMs())return toast('繁殖はあと'+breedWaitText()+'待ってね');
+ <div class="grid">${list.map(sp=>{const got=S.discovered.includes(sp.id);return `<div class="card"><div class="decorThumb">${speciesArt(sp,got)}</div><b>${got?sp.name:'？？？'}</b><span class="small">${areaById(sp.area).name}｜${rarityName(sp.rarity)}<br>${got?sp.desc+'<br>大きさ約'+sp.size+'cm｜餌 '+sp.food:'未発見。エリア指定ガチャで狙える'}</span>${got&&(S.owned[sp.id]||0)>=MAX_PER_SPECIES?`<button type="button" class="btn"${blockedAttrs(breedWaitMs()?'繁殖は6時間に1回までだよ。あと'+breedWaitText()+'待ってね':'')} onclick="breed('${sp.id}')">${breedWaitMs()?'繁殖（あと'+breedWaitText()+'）':'繁殖（3匹目はコイン変換）'}</button>`:''}${got?`<button type="button" class="btn alt"${blockedAttrs(S.coins<200*(S.levels[sp.id]||1)?coinShortageReason(200*(S.levels[sp.id]||1),sp.name+'を育てる'):'')} onclick="grow('${sp.id}')">育てる Lv${S.levels[sp.id]||1}（${(200*(S.levels[sp.id]||1)).toLocaleString()}コイン）</button>`:''}</div>`}).join('')||'<p>見つからなかったよ。</p>'}</div>`)}
+function breed(id){const sp=byId(id);if(!sp)return blockedToast('その生き物が見つからなかったよ。図鑑を開き直してね');
+ if((S.owned[id]||0)<MAX_PER_SPECIES)return blockedToast('繁殖には'+sp.name+'が2匹必要だよ。今は'+(S.owned[id]||0)+'匹だよ');
+ if(breedWaitMs())return blockedToast('繁殖は6時間に1回までだよ。あと'+breedWaitText()+'待ってね');
  const v=duplicateCoinValue(sp);S.lastBreed=Date.now();S.coins+=v;
  S.happy=Math.min(100,S.happy+1);save();spawn();
  toast(sp.name+'の赤ちゃん誕生｜同種2匹上限のため +'+v+'コイン変換');dexUI()}
-function grow(id){const cost=200*((S.levels[id]||1));if(S.coins<cost)return toast('コイン不足');S.coins-=cost;S.levels[id]=(S.levels[id]||1)+1;S.happy=Math.min(100,S.happy+2);save();toast(byId(id).name+' Lv'+S.levels[id]+(S.levels[id]%5===0?' 進化！':''));dexUI()}
-function startFureai(id){if(!id)return;const sp=byId(id);if(!sp)return;
+function grow(id){const sp=byId(id);if(!sp)return blockedToast('その生き物が見つからなかったよ。図鑑を開き直してね');const cost=200*((S.levels[id]||1));if(S.coins<cost)return blockedToast(coinShortageReason(cost,sp.name+'を育てる'));S.coins-=cost;S.levels[id]=(S.levels[id]||1)+1;S.happy=Math.min(100,S.happy+2);save();toast(sp.name+' Lv'+S.levels[id]+(S.levels[id]%5===0?' 進化！':''));dexUI()}
+function startFureai(id){if(!id)return blockedToast('ふれあい散歩できる生き物がまだいないよ。ペンギン・アザラシ・カワウソ・カピバラなどをガチャで迎えてね');const sp=byId(id);if(!sp)return blockedToast('その生き物が見つからなかったよ。ショー画面を開き直してね');
  closeModal();if(sitting)standUp();showAnim=null;syncShowBtns();
  mode='fureai';syncShopBar();setArea(sp.area);yawTarget=0;pitchTarget=-.10;autoZ=null;
  fureai={sp,dist:clamp(sp.size/70,2.2,4.2),side:.70,together:false,
@@ -3894,20 +3936,20 @@ function fureaiTouchRange(){return fureaiMinDist()+.62}
 function syncFureaiBtns(){const b=$('#togetherBtn');if(!b||!fureai)return;
  b.textContent=fureai.together?'並んで歩いてる':'並んで歩く';
  b.classList.toggle('on',!!fureai.together)}
-function touchFureai(){if(!fureai)return;try{audio()}catch(e){}
- if(fureaiDist()>fureaiTouchRange())return toast('もっと近づいてから触ってみよう');
+function touchFureai(){if(!fureai)return blockedToast('ふれあい散歩が始まっていないよ。ショーから入り直してね');try{audio()}catch(e){}
+ if(fureaiDist()>fureaiTouchRange())return blockedToast('まだ手が届かないよ。あと約'+Math.max(.1,fureaiDist()-fureaiTouchRange()).toFixed(1)+'m近づいてね');
  fureai.anim='touch';fureai.animT=performance.now()/1000;
  S.happy=Math.min(100,S.happy+1);save();sfx(980,.18);
  toast(fureai.sp.name+'、気持ちよさそう')}
-function feedFureai(){if(!fureai)return;try{audio()}catch(e){}
- if(fureaiDist()>fureaiTouchRange())return toast('もっと近づいてから餌をあげよう');
- if((S.full[fureai.sp.id]||50)>=97)return toast('もう満腹だよ');
+function feedFureai(){if(!fureai)return blockedToast('ふれあい散歩が始まっていないよ。ショーから入り直してね');try{audio()}catch(e){}
+ if(fureaiDist()>fureaiTouchRange())return blockedToast('まだ餌が届かないよ。あと約'+Math.max(.1,fureaiDist()-fureaiTouchRange()).toFixed(1)+'m近づいてね');
+ if((S.full[fureai.sp.id]||50)>=97)return blockedToast(fureai.sp.name+'は満腹'+Math.round(S.full[fureai.sp.id]||50)+'%で、もう食べられないよ');
  fureai.anim='feed';fureai.animT=performance.now()/1000;
  S.full[fureai.sp.id]=Math.min(100,(S.full[fureai.sp.id]||50)+38);
  S.happy=Math.min(100,S.happy+2);save();sfx(880,.2);
  toast(fureai.sp.name+'に'+fureai.sp.food+'をあげた')}
-function toggleTogether(){if(!fureai)return;try{audio()}catch(e){}
- if(!fureai.together&&fureaiDist()>fureaiTouchRange()+.55)return toast('近づいてから並んで歩こう');
+function toggleTogether(){if(!fureai)return blockedToast('ふれあい散歩が始まっていないよ。ショーから入り直してね');try{audio()}catch(e){}
+ if(!fureai.together&&fureaiDist()>fureaiTouchRange()+.55)return blockedToast('まだ並んで歩ける距離じゃないよ。あと約'+Math.max(.1,fureaiDist()-fureaiTouchRange()-.55).toFixed(1)+'m近づいてね');
  fureai.together=!fureai.together;syncFureaiBtns();
  toast(fureai.together?fureai.sp.name+'と並んで歩くよ。スティックで進んでね':'並んで歩くのをやめた')}
 function drawFureai(W,H,t,bob){
@@ -4059,14 +4101,16 @@ function drawFureai(W,H,t,bob){
 function showUI(){if(window.preloadTrainers)preloadTrainers();const dolphin=SPECIES.find(s=>s.name==='バンドウイルカ'),orca=SPECIES.find(s=>s.name==='シャチ');
 const cap=SPECIES.filter(s=>S.owned[s.id]&&['seal','penguin','otter','capybara','turtle','bear','fox','bird'].includes(s.type));
 const oma=cap.length?cap[Math.floor(Math.random()*cap.length)]:null;
+const needReason=sp=>S.owned[sp.id]?'':sp.name+'がまだいないから開催できないよ。'+areaById(sp.area).name+'エリア指定ガチャ・通常ガチャ・プレミアムガチャで迎えてね';
+const omaReason=oma?'':'出演できる生き物がまだいないよ。ペンギン・アザラシ・カワウソ・カピバラ・カメなどをガチャで迎えてね';
 openModal(`<h2>ショー</h2>
-<button class="btn" ${S.owned[dolphin.id]?'':'disabled'} onclick="startShow('${dolphin.id}','ドルフィンスタディアム',false)">ドルフィンスタディアム｜イルカパフォーマンス ${S.owned[dolphin.id]?'':'（バンドウイルカが必要）'}</button>
-<button class="btn" ${S.owned[orca.id]?'':'disabled'} onclick="startShow('${orca.id}','オルカスタディアム',true)">オルカスタディアム｜シャチパフォーマンス ${S.owned[orca.id]?'':'（シャチが必要）'}</button>
-<button class="btn alt" ${oma?'':'disabled'} onclick="startShow('${oma?oma.id:''}','おまかせパフォーマンス',false)">おまかせパフォーマンス（餌やり・お散歩・ふれあい）${oma?'｜'+oma.name:'（ペンギン・アザラシ・カワウソ・カピバラなどが必要）'}</button>
-<button class="btn alt" ${oma?'':'disabled'} onclick="startFureai('${oma?oma.id:''}')">自分もふれあい散歩（一人称）${oma?'｜'+oma.name:''}</button>
-<button class="btn premiumShow" ${S.manpukuShow?'':'disabled'} onclick="startManpukuShow()">満腹シャチ プレミアムショー${S.manpukuShow?'｜合言葉解放済み':'（設定の合言葉で解放）'}</button>
+<button type="button" class="btn"${blockedAttrs(needReason(dolphin))} onclick="startShow('${dolphin.id}','ドルフィンスタディアム',false)">ドルフィンスタディアム｜イルカパフォーマンス ${S.owned[dolphin.id]?'':'（バンドウイルカが必要）'}</button>
+<button type="button" class="btn"${blockedAttrs(needReason(orca))} onclick="startShow('${orca.id}','オルカスタディアム',true)">オルカスタディアム｜シャチパフォーマンス ${S.owned[orca.id]?'':'（シャチが必要）'}</button>
+<button type="button" class="btn alt"${blockedAttrs(omaReason)} onclick="startShow('${oma?oma.id:''}','おまかせパフォーマンス',false)">おまかせパフォーマンス（餌やり・お散歩・ふれあい）${oma?'｜'+oma.name:'（ペンギン・アザラシ・カワウソ・カピバラなどが必要）'}</button>
+<button type="button" class="btn alt"${blockedAttrs(omaReason)} onclick="startFureai('${oma?oma.id:''}')">自分もふれあい散歩（一人称）${oma?'｜'+oma.name:'（出演できる生き物が必要）'}</button>
+<button type="button" class="btn premiumShow"${blockedAttrs(S.manpukuShow?'':'満腹シャチ プレミアムショーはまだ解放されていないよ。設定の「合言葉入力」で解放してね')} onclick="startManpukuShow()">満腹シャチ プレミアムショー${S.manpukuShow?'｜合言葉解放済み':'（設定の合言葉で解放）'}</button>
 `)}
-function startShow(id,title,big,premium){if(!id)return;closeModal();enterView('pacific');approach=.3;approachTarget=.3;
+function startShow(id,title,big,premium){if(!id)return blockedToast('出演できる生き物がまだいないよ。ガチャで迎えてから開催してね');const sp0=byId(id);if(!sp0)return blockedToast('出演する生き物が見つからなかったよ。ショー画面を開き直してね');if(!premium&&!S.owned[id])return blockedToast(sp0.name+'がまだいないから開催できないよ。ガチャで迎えてね');closeModal();enterView('pacific');approach=.3;approachTarget=.3;
  clearCrowdTimers();
  showAnim={sp:byId(id),t:performance.now()/1000,title,big,premium:!!premium,actIdx:-1,
   omakase:title.includes('おまかせ'),hype:0};syncShowBtns();
@@ -4076,8 +4120,8 @@ function startShow(id,title,big,premium){if(!id)return;closeModal();enterView('p
  save();try{audio()}catch(e){}
  crowdCheer(showAnim.omakase?.55:premium?1.15:big?.95:.8,'murmur');
  toast(rewarded?title+'！ +'+reward+'コイン':title+'！')}
-function startManpukuShow(){if(!S.manpukuShow)return toast('設定の合言葉で解放してね');
- const orca=SPECIES.find(s=>s.name==='シャチ');if(!orca)return;
+function startManpukuShow(){if(!S.manpukuShow)return blockedToast('満腹シャチ プレミアムショーはまだ解放されていないよ。設定の「合言葉入力」で解放してね');
+ const orca=SPECIES.find(s=>s.name==='シャチ');if(!orca)return blockedToast('満腹シャチの出演データが見つからなかったよ。画面を再読み込みしてね');
  if(window.preloadTrainers)preloadTrainers();
  startShow(orca.id,'満腹シャチ プレミアムショー',true,true)}
 const DECOR_AREAS={'氷山':['arctic','antarctic'],'雪だるま':['arctic','antarctic'],
@@ -4088,10 +4132,15 @@ const DECOR_AREAS={'氷山':['arctic','antarctic'],'雪だるま':['arctic','ant
  '光の柱':['deep','coral','pacific']};
 const decorFits=(name,area)=>!DECOR_AREAS[name]||DECOR_AREAS[name].includes(area);
 function decorUI(){openModal(`<h2>飾り（22種）</h2><div class="grid">${DECOR.map(d=>{const fit=decorFits(d.name,cur);
- return `<div class="card"><div class="decorThumb">${decorIcon(d.name)}</div><b>${d.name}</b><span class="small">${d.price}コイン${fit?'':'｜このエリアには合わない'}</span><button class="btn" ${fit?'':'disabled'} onclick="buyDecor('${d.id}')">${areaById(cur).name}に置く</button></div>`}).join('')}</div>
-<h3>配置済み</h3>${S.decor.map((d,i)=>{const m=DECOR.find(x=>x.id===d.id);return `<div class="card"><span class="decorMini">${decorIcon(m.name)}</span> ${m.name}（${areaById(d.area).name}）<div class="row"><button class="btn" onclick="decorOp(${i},'area')">エリア移動</button><button class="btn" onclick="decorOp(${i},'big')">大きく</button><button class="btn" onclick="decorOp(${i},'small')">小さく</button><button class="btn" onclick="decorOp(${i},'rot')">回転</button><button class="btn" onclick="decorOp(${i},'del')">しまう</button></div></div>`}).join('')||'<p>まだないよ</p>'}`)}
-function buyDecor(id){const d=DECOR.find(x=>x.id===id);if(!decorFits(d.name,cur))return toast('このエリアには合わないよ');if(S.coins<d.price)return toast('コイン不足');S.coins-=d.price;S.decor.push({id,area:cur,x:.5,y:.78,scale:1,rot:0});S.happy=Math.min(100,S.happy+2);save();toast(d.name+'を置いた');decorUI()}
-function decorOp(i,op){const d=S.decor[i];const m=DECOR.find(x=>x.id===d.id);
+ const areas=(DECOR_AREAS[d.name]||AREAS.map(a=>a.id)).map(id=>areaById(id).name).join('・');
+ const reason=!fit?d.name+'は'+areaById(cur).name+'には置けないよ。置けるのは'+areas+'だよ。エリアを移動してから置いてね':S.coins<d.price?coinShortageReason(d.price,d.name):'';
+ return `<div class="card"><div class="decorThumb">${decorIcon(d.name)}</div><b>${d.name}</b><span class="small">${d.price}コイン${fit?'':'｜このエリアには合わない'}</span><button type="button" class="btn"${blockedAttrs(reason)} onclick="buyDecor('${d.id}')">${areaById(cur).name}に置く${fit&&S.coins<d.price?'（あと'+Math.ceil(d.price-S.coins).toLocaleString()+'不足）':''}</button></div>`}).join('')}</div>
+<h3>配置済み</h3>${S.decor.map((d,i)=>{const m=DECOR.find(x=>x.id===d.id);return `<div class="card"><span class="decorMini">${decorIcon(m.name)}</span> ${m.name}（${areaById(d.area).name}）<div class="row"><button type="button" class="btn" onclick="decorOp(${i},'area')">エリア移動</button><button type="button" class="btn" onclick="decorOp(${i},'big')">大きく</button><button type="button" class="btn" onclick="decorOp(${i},'small')">小さく</button><button type="button" class="btn" onclick="decorOp(${i},'rot')">回転</button><button type="button" class="btn" onclick="decorOp(${i},'del')">しまう</button></div></div>`}).join('')||'<p>まだないよ</p>'}`)}
+function buyDecor(id){const d=DECOR.find(x=>x.id===id);if(!d)return blockedToast('その飾りが見つからなかったよ。飾り画面を開き直してね');
+ if(!decorFits(d.name,cur)){const areas=(DECOR_AREAS[d.name]||AREAS.map(a=>a.id)).map(x=>areaById(x).name).join('・');return blockedToast(d.name+'は'+areaById(cur).name+'には置けないよ。置けるのは'+areas+'だよ')}
+ if(S.coins<d.price)return blockedToast(coinShortageReason(d.price,d.name));
+ S.coins-=d.price;S.decor.push({id,area:cur,x:.5,y:.78,scale:1,rot:0});S.happy=Math.min(100,S.happy+2);save();toast(d.name+'を置いた');decorUI()}
+function decorOp(i,op){const d=S.decor[i];if(!d)return blockedToast('その飾りはもう配置されていないよ。飾り画面を開き直してね');const m=DECOR.find(x=>x.id===d.id);if(!m)return blockedToast('その飾りのデータが見つからなかったよ。飾り画面を開き直してね');
  if(op==='area'){const ok=AREAS.filter(a=>decorFits(m?m.name:'',a.id));
   const nx=ok[(ok.findIndex(a=>a.id===d.area)+1)%ok.length];d.area=nx.id;save();toast(nx.name+'へ移した');decorUI();return}if(op==='big')d.scale=Math.min(2,(d.scale||1)*1.2);if(op==='small')d.scale=Math.max(.4,(d.scale||1)*.85);if(op==='rot')d.rot=(d.rot||0)+.3;if(op==='del')S.decor.splice(i,1);save();decorUI()}
 const MANPUKU_PLUSH_PRICE=1800;
@@ -4111,9 +4160,12 @@ function syncShopBar(){const bar=$('#shopBar');if(!bar)return;
  const owned=S.shop.manpukuPlush||0;
  $('#shopMeta').textContent='1,800コイン｜所持 '+owned+'個｜幸福+2';
  const btn=$('#shopBuyBtn');
- if(S.coins<1800){btn.disabled=true;
-  btn.textContent='コイン不足（あと'+(1800-Math.floor(S.coins)).toLocaleString()+'）'}
- else{btn.disabled=false;btn.textContent='満腹シャチを買う'}}
+ btn.disabled=false;
+ if(S.coins<1800){const reason=coinShortageReason(1800,'満腹シャチ ぬいぐるみ');
+  btn.setAttribute('aria-disabled','true');btn.dataset.blockedReason=reason;btn.title=reason;
+  btn.textContent='コイン不足（あと'+Math.ceil(1800-S.coins).toLocaleString()+'）'}
+ else{btn.removeAttribute('aria-disabled');delete btn.dataset.blockedReason;btn.removeAttribute('title');
+  btn.textContent='満腹シャチを買う'}}
 function enterShop(){if(mode==='shop'){syncShopBar();return}
  closeModal();
  shopReturn={mode,pos,lat,yawTarget,pitchTarget,approach,approachTarget,cur};
@@ -4132,7 +4184,7 @@ function exitShop(){if(mode!=='shop')return;
  const bb=$('#backBtn');if(bb)bb.hidden=mode!=='view';
  syncShopBar();sfx(440)}
 function shopUI(){enterShop()}
-function buyManpukuPlush(){if(S.coins<1800){toast('コインが足りない');syncShopBar();return}
+function buyManpukuPlush(){if(S.coins<1800){blockedToast(coinShortageReason(1800,'満腹シャチ ぬいぐるみ'));syncShopBar();return}
  S.coins-=1800;S.shop.manpukuPlush=(S.shop.manpukuPlush||0)+1;
  S.happy=Math.min(100,S.happy+2);save();cheer();shopBuyAt=performance.now()/1000;
  toast('満腹シャチぬいぐるみを買った（'+S.shop.manpukuPlush+'個目）');
@@ -4237,17 +4289,28 @@ function drawShopTank(W,H,t,bob){
    const vx=W*(.14+i*.24)+Math.sin(i*5)*10;
    drawPersonSprite('visitor-back-'+(i%4),vx,H*.97,H*.34,i%2===0,.95)}
   ctx.globalAlpha=1}}
+const MISSIONS=[
+ {name:'図鑑30種',cur:()=>S.discovered.length,target:30,unit:'種',reward:1000},
+ {name:'図鑑80種',cur:()=>S.discovered.length,target:80,unit:'種',reward:3000},
+ {name:'図鑑143種',cur:()=>S.discovered.length,target:143,unit:'種',reward:10000},
+ {name:'飾り5個',cur:()=>S.decor.length,target:5,unit:'個',reward:1000},
+ {name:'来館1000人',cur:()=>S.visitors,target:1000,unit:'人',reward:2000}];
+function missionReason(m,i){if(S.claimed.includes(i))return m.name+'の報酬はすでに受け取り済みだよ。同じ報酬は2回受け取れないよ';
+ const cur=m.cur();if(cur<m.target)return m.name+'はまだ未達成だよ。今は'+cur.toLocaleString()+'/'+m.target.toLocaleString()+m.unit+'で、あと'+(m.target-cur).toLocaleString()+m.unit+'必要だよ';return ''}
 function manageUI(){const score=S.discovered.length*100+totalCount()*10+Math.floor(S.coins/100);
-openModal(`<h2>経営</h2><p>来館者 ${S.visitors}｜幸福 ${Math.round(S.happy)}%｜水質 ${Math.round(S.water)}%<br>容量 ${totalCount()}/${capacity()}匹｜スコア ${score.toLocaleString()}</p>
-<label>入館料（円）<input id="adm" type="number" value="${S.admission}" min="0" max="5000" step="100"></label><button class="btn" onclick="setAdmission()">入館料を設定</button>
-<button class="btn" onclick="hire()">スタッフを増やす（3,000コイン）現在${S.staff}人・容量+10</button>
-<button class="btn alt" onclick="clean()">掃除・水質回復（200コイン）</button>
-<h3>ミッション</h3>${[['図鑑30種',S.discovered.length>=30,1000],['図鑑80種',S.discovered.length>=80,3000],['図鑑143種',S.discovered.length>=143,10000],['飾り5個',S.decor.length>=5,1000],['来館1000人',S.visitors>=1000,2000]].map((m,i)=>`<div class="card">${m[0]}：${m[1]?'達成':'未達成'} <button class="btn" ${m[1]&&!S.claimed.includes(i)?'':'disabled'} onclick="claim(${i},${m[2]})">${S.claimed.includes(i)?'受取済':'報酬 '+m[2]}</button></div>`).join('')}
+openModal(`<h2>経営</h2><p>来館者 ${S.visitors}｜幸福 ${Math.round(S.happy)}%｜水質 ${Math.round(S.water)}%<br>容量 ${totalCount()}/${capacity()}匹（表示用でガチャは止まりません）｜スコア ${score.toLocaleString()}</p>
+<label>入館料（円）<input id="adm" type="number" value="${S.admission}" min="0" max="5000" step="100"></label><button type="button" class="btn" onclick="setAdmission()">入館料を設定</button>
+<button type="button" class="btn"${blockedAttrs(S.coins<3000?coinShortageReason(3000,'スタッフを増やす'):'')} onclick="hire()">スタッフを増やす（3,000コイン）現在${S.staff}人・容量+10${S.coins<3000?'（あと'+Math.ceil(3000-S.coins).toLocaleString()+'不足）':''}</button>
+<button type="button" class="btn alt"${blockedAttrs(S.coins<200?coinShortageReason(200,'掃除・水質回復'):'')} onclick="clean()">掃除・水質回復（200コイン）${S.coins<200?'（あと'+Math.ceil(200-S.coins).toLocaleString()+'不足）':''}</button>
+<h3>ミッション</h3>${MISSIONS.map((m,i)=>{const done=m.cur()>=m.target,reason=missionReason(m,i);return `<div class="card">${m.name}：${done?'達成':'未達成'}（${m.cur().toLocaleString()}/${m.target.toLocaleString()}${m.unit}） <button type="button" class="btn"${blockedAttrs(reason)} onclick="claim(${i})">${S.claimed.includes(i)?'受取済':'報酬 '+m.reward.toLocaleString()}</button></div>`}).join('')}
 <h3>自分の記録</h3><p>${escHtml(S.name)}｜図鑑 ${S.discovered.length}/143｜${totalCount()}匹｜${Math.floor(S.coins).toLocaleString()}コイン｜${score.toLocaleString()}点｜満腹シャチぬいぐるみ ${S.shop.manpukuPlush||0}個</p>`)}
-function setAdmission(){S.admission=Math.max(0,Math.min(5000,+$('#adm').value||0));save();toast('入館料 '+S.admission+'円')}
-function hire(){if(S.coins<3000)return toast('コイン不足');S.coins-=3000;S.staff++;save();manageUI()}
-function clean(){if(S.coins<200)return toast('コイン不足');S.coins-=200;S.water=100;S.happy=Math.min(100,S.happy+3);save();manageUI()}
-function claim(i,v){S.claimed.push(i);S.coins+=v;save();manageUI()}
+function setAdmission(){const v=+$('#adm').value;if(!isFinite(v))return blockedToast('入館料が数字になっていないよ。0〜5,000円の数字を入れてね');
+ S.admission=Math.max(0,Math.min(5000,v));save();toast('入館料 '+S.admission+'円')}
+function hire(){if(S.coins<3000)return blockedToast(coinShortageReason(3000,'スタッフを増やす'));S.coins-=3000;S.staff++;save();manageUI()}
+function clean(){if(S.coins<200)return blockedToast(coinShortageReason(200,'掃除・水質回復'));S.coins-=200;S.water=100;S.happy=Math.min(100,S.happy+3);save();manageUI()}
+function claim(i){const m=MISSIONS[i];if(!m)return blockedToast('そのミッションが見つからなかったよ。経営画面を開き直してね');
+ const reason=missionReason(m,i);if(reason)return blockedToast(reason);
+ S.claimed.push(i);S.coins+=m.reward;save();toast(m.name+'の報酬 +'+m.reward.toLocaleString()+'コイン');manageUI()}
 function photoUI(){openModal(`<h2>写真モード</h2><button class="btn" onclick="takePhoto()">写真を撮る</button>`)}
 async function takePhoto(){closeModal();await new Promise(r=>setTimeout(r,140));
  sfx(1320,.06);setTimeout(()=>sfx(880,.08),70);
@@ -4263,7 +4326,7 @@ async function takePhoto(){closeModal();await new Promise(r=>setTimeout(r,140));
  octx.fillText(S.name,18*d,out.height-20*d);
  octx.textAlign='right';octx.font=`${13*d}px sans-serif`;octx.fillStyle='#c9a35c';
  octx.fillText(areaById(cur).name+'　'+new Date().toLocaleDateString('ja-JP'),out.width-18*d,out.height-20*d);
- out.toBlob(async b=>{if(!b)return toast('写真を撮れなかった');
+ out.toBlob(async b=>{if(!b)return blockedToast('ブラウザが写真画像を作れなかったよ。もう一度撮ってみてね');
   const name='aquarium-'+new Date().toISOString().slice(0,10)+'.png';
   const f=new File([b],name,{type:'image/png'});
   if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:S.name});return}catch(e){if(e&&e.name==='AbortError')return}}
@@ -4279,11 +4342,12 @@ function settingsUI(){openModal(`<h2>設定</h2>
 <button class="btn alt" onclick="toggleCalm()">${S.calm?'動きを通常に戻す':'動きを穏やかにする'}</button>
 <button class="btn" onclick="tutorial(0)">チュートリアルを見る</button>
 <button class="btn" style="background:#c0392b" onclick="resetGame()">セーブをリセット</button>`)}
-function addShowStars(){const code=($('#showCode')?.value||'').trim().toLowerCase().replace(/[\s_-]+/g,'');
+function addShowStars(){const raw=($('#showCode')?.value||'').trim();if(!raw)return blockedToast('合言葉が入力されていないよ。入力してから「使う」を押してね');
+ const code=raw.toLowerCase().replace(/[\s_-]+/g,'');
  let h=5381;for(let i=0;i<code.length;i++)h=((h*33)+code.charCodeAt(i))>>>0;
  // hayato-show / manpuku-orca / manpuku (hashes of the normalized codes)
  const manpukuCode=(h===3601032587||h===3029717606||h===363962198);
- if(h!==3921554220&&!manpukuCode)return toast('合言葉が違うよ');
+ if(h!==3921554220&&!manpukuCode)return blockedToast('入力した合言葉が合っていないよ。スペルを確認してね');
  const wasUnlocked=!!S.manpukuShow;S.manpukuShow=true;
  const added=[];
  ['バンドウイルカ','シャチ'].forEach(name=>{const sp=SPECIES.find(s=>s.name===name);if(!sp)return;
@@ -4296,7 +4360,8 @@ function addShowStars(){const code=($('#showCode')?.value||'').trim().toLowerCas
   startManpukuShow();return}
  toast((added.length?added.join('と')+'を追加したよ':'もう両方いるよ')+'｜満腹シャチ解放');
  showUI()}
-function setName(){S.name=($('#aqname').value.trim()||S.name).slice(0,24);save();toast('名前を変更した')}
+function setName(){const name=$('#aqname').value.trim();if(!name)return blockedToast('水族館名が空欄だよ。名前を入れてから押してね');
+ S.name=name.slice(0,24);save();toast('名前を変更した')}
 function setVol(){S.volume=$('#vol').value/100;if(master)master.gain.value=S.muted?0:S.volume;save()}
 function toggleCalm(){S.calm=!S.calm;save();settingsUI();toast(S.calm?'動きを穏やかにした':'動きを通常に戻した')}
 function toggleMute(){S.muted=!S.muted;if(master)master.gain.value=S.muted?0:S.volume;save();settingsUI()}
