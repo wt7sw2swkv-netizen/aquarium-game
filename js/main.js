@@ -3918,7 +3918,7 @@ function decorOp(i,op){const d=S.decor[i];const m=DECOR.find(x=>x.id===d.id);
 const MANPUKU_PLUSH_PRICE=1800;
 function shopUI(){const owned=S.shop.manpukuPlush||0;
 openModal(`<h2>売店</h2><p>コイン ${Math.floor(S.coins).toLocaleString()}｜おみやげを持ち帰ろう</p>
-<figure class="shopHero"><img src="assets/shop/manpuku-orca-plush.jpg?v=25" alt="丸いお腹で満足げな満腹シャチのぬいぐるみ"><figcaption><b>満腹シャチ ぬいぐるみ</b><span>丸いお腹・満足げな表情・背びれ後ろのハート模様</span></figcaption></figure>
+<figure class="shopHero"><img src="assets/shop/manpuku-orca-plush.jpg?v=28" alt="座って丸く膨らんだ白いお腹を見せる、ふわふわした満腹シャチのぬいぐるみ"><figcaption><b>満腹シャチ ぬいぐるみ</b><span>座って見せる丸い白いお腹・白い目の横の模様・ふわふわの毛並み</span></figcaption></figure>
 <div class="shopFacts"><div><b>${MANPUKU_PLUSH_PRICE.toLocaleString()}</b>コイン</div><div><b>${owned}個</b>所持中</div><div><b>幸福 +2</b>購入時</div></div>
 <p class="small">お腹いっぱいでごきげんなシャチのぬいぐるみ。背びれの後ろのピンクのハートが目印です。何個でも買えます。</p>
 <button class="btn alt" ${S.coins>=MANPUKU_PLUSH_PRICE?'':'disabled'} onclick="buyManpukuPlush()">満腹シャチを買う（${MANPUKU_PLUSH_PRICE.toLocaleString()}コイン）</button>

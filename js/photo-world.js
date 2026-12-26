@@ -91,7 +91,7 @@ window.preloadTrainers=function(){['trainer-signal','trainer-swim','trainer-ride
  .forEach(n=>img('assets/sprites/'+n+'.webp'))};
 window.drawPhotoSprite=function(e,w,h,t){
  const name=e.manpuku?'manpuku-orca':spriteFor(e.sp,e.mode);if(!name)return false;
- const im=img('assets/sprites/'+name+'.webp'+(e.manpuku?'?v=25':''));
+ const im=img('assets/sprites/'+name+'.webp'+(e.manpuku?'?v=28':''));
  if(!im.complete||!im.naturalWidth)return false;
  const exact=!!e.manpuku||EXACT_SET.has(e.sp.id)||e.sp.type==='penguin';
  const ar=im.naturalWidth/im.naturalHeight;
@@ -99,7 +99,7 @@ window.drawPhotoSprite=function(e,w,h,t){
  // species to a minimum. Only shrink if the sprite is far taller than the
  // species' real body height.
  let dw=w,dh=dw/ar;
- const maxH=e.manpuku?Math.max(h*1.5,w*0.46):Math.max(h*1.3,w*0.34);if(dh>maxH){dh=maxH;dw=dh*ar}
+ const maxH=e.manpuku?Math.max(h*2.1,w*0.75):Math.max(h*1.3,w*0.34);if(dh>maxH){dh=maxH;dw=dh*ar}
  // Corridor projection: w is the foreshortened body length along the
  // tank axis and h the true body height. A side-profile plane seen
  // obliquely compresses in length only, so draw exactly w x h instead
@@ -108,9 +108,9 @@ window.drawPhotoSprite=function(e,w,h,t){
  ctx.save();ctx.scale(e.dir,1);
  // Undulation matched to the animal: giants sway slowly, small fish flick.
  const wf=e.sp.size>300?1.1:e.sp.size>80?1.7:e.sp.size>25?2.4:3.2;
- ctx.rotate(Math.sin(t*wf*.7+e.ph)*0.035);
+ ctx.rotate(Math.sin(t*wf*.7+e.ph)*(e.manpuku?0.014:0.035));
  const wag=Math.sin(t*wf+e.ph);
- ctx.transform(1,0,wag*(e.sp.size>150?.018:.032),1,0,0);
+ ctx.transform(1,0,wag*(e.manpuku?.006:e.sp.size>150?.018:.032),1,0,0);
  const depth=e.depth||0.75;
  // Water attenuation quantized to 4 depth buckets and baked into a cached
  // offscreen sprite once, instead of ctx.filter+blur on every fish/frame.
@@ -121,23 +121,11 @@ window.drawPhotoSprite=function(e,w,h,t){
  f+='saturate('+(1.12-att*.5).toFixed(2)+') brightness('+(1.02+att*.10).toFixed(2)+') contrast('+(1.04-att*.14).toFixed(2)+')';
  if(bucket===0)f+=' blur(1.2px)'; else if(bucket===1)f+=' blur(.5px)';
  const src=tintedSprite(name,im,f);
- if(e.manpuku){ // round full belly protruding below the body line
-  const bg=ctx.createRadialGradient(dw*.10,dh*.20,2,dw*.10,dh*.24,dw*.30);
-  bg.addColorStop(0,'#ffffff');bg.addColorStop(.72,'#eef6fa');bg.addColorStop(1,'rgba(210,228,238,.92)');
-  ctx.fillStyle=bg;ctx.beginPath();
-  ctx.ellipse(dw*.10,dh*.24,dw*.255,dh*.30,-.08,0,7);ctx.fill();
-  ctx.strokeStyle='rgba(90,120,140,.28)';ctx.lineWidth=Math.max(1,dw*.006);ctx.stroke()}
+ // manpuku sprite itself carries the seated round-belly plush form
  ctx.drawImage(src,-dw/2,-dh/2,dw,dh);
- if(e.manpuku){ // satisfied closed eye + rosy cheek (heart is in the sprite)
-  ctx.strokeStyle='rgba(8,18,28,.92)';ctx.lineWidth=Math.max(1.6,dw*.009);ctx.lineCap='round';
-  ctx.beginPath();ctx.arc(dw*.345,-dh*.035,dw*.030,Math.PI*1.08,Math.PI*1.92);ctx.stroke();
-  ctx.fillStyle='rgba(255,150,175,.42)';ctx.beginPath();
-  ctx.ellipse(dw*.315,dh*.075,dw*.045,dh*.075,-.2,0,7);ctx.fill();
-  ctx.strokeStyle='rgba(8,18,28,.55)';ctx.lineWidth=Math.max(1.2,dw*.006);
-  ctx.beginPath();ctx.arc(dw*.405,dh*.045,dw*.045,Math.PI*.15,Math.PI*.72);ctx.stroke()}
  ctx.restore();return true;
 };
-const BG={river:'assets/bg/river.jpg',fresh:'assets/bg/fresh.jpg',coral:'assets/bg/coral.jpg',pacific:'assets/bg/pacific.jpg',deep:'assets/bg/deep.jpg',arctic:'assets/bg/arctic.jpg',antarctic:'assets/bg/antarctic.jpg'};
+const BG={river:'assets/bg/river.jpg',fresh:'assets/bg/fresh.jpg',coral:'assets/bg/coral.jpg',pacific:'assets/bg/pacific.jpg?v=28',deep:'assets/bg/deep.jpg',arctic:'assets/bg/arctic.jpg',antarctic:'assets/bg/antarctic.jpg'};
 window.drawPhotoBg=function(W,H,waterY,t,cur,a,walkFrac,par){
  const im=img(BG[cur]);if(!im.complete||!im.naturalWidth)return false;
  // back wall plane: oversized so gaze/approach parallax never shows an edge;
@@ -198,7 +186,7 @@ window.decorIcon=function(name){
  return origDecorIcon?origDecorIcon(name):'';
 };
 window.tutorialArt=function(i){
- const src=['assets/bg/coral.jpg','assets/bg/pacific.jpg','assets/bg/antarctic.jpg','assets/bg/fresh.jpg'][i]||'assets/bg/coral.jpg';
+ const src=['assets/bg/coral.jpg','assets/bg/pacific.jpg?v=28','assets/bg/antarctic.jpg','assets/bg/fresh.jpg'][i]||'assets/bg/coral.jpg';
  return '<img decoding="async" src="'+src+'" alt="" style="width:100%;height:190px;object-fit:cover;border-radius:16px;display:block;box-shadow:0 8px 24px #0004">';
 };
 // preload current + neighbour backgrounds/sprites lazily
