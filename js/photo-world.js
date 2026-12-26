@@ -138,19 +138,48 @@ window.drawPhotoSprite=function(e,w,h,t){
   const pulse=Math.sin(wp*1.4);
   ctx.scale(1-.05*pulse,1+.07*pulse);
   ctx.drawImage(src,-dw/2,-dh/2,dw,dh);
- }else if(e.manpuku||e.mode==='land'||dw<70||perf>=2){
+ }else if(e.mode==='land'&&!e.manpuku&&(e.gaitAmp||0)>.03&&perf<2){
+  // Walking, not sliding: the body bobs/rolls with weight shift while
+  // the leg band steps alternately front/back. gaitPh is tied to the
+  // distance travelled by the caller, so feet do not skate.
+  const gp=e.gaitPh||0,ga=Math.min(1,e.gaitAmp),kind=e.gaitKind||'quad';
+  const bob=-Math.abs(Math.sin(gp))*(kind==='seal'?dh*.012:dh*.030)*ga;
+  const roll=(kind==='penguin'?Math.sin(gp)*.075:Math.sin(gp)*.028)*ga;
+  const pitch=(kind==='seal'?Math.sin(gp)*.05:Math.sin(gp*2)*.012)*ga;
+  ctx.translate(0,bob);ctx.rotate(roll+pitch);
+  const N=12,sw=src.width/N;
+  const legBand=kind==='penguin'?.80:kind==='seal'?.62:.66;
+  for(let i=0;i<N;i++){
+   const u=(i+.5)/N;              // 0 tail .. 1 head (sprite faces right)
+   const front=u>.5?1:-1;
+   const step=Math.sin(gp+(front>0?0:Math.PI));
+   const lift=Math.max(0,Math.cos(gp+(front>0?0:Math.PI)));
+   const dx=(kind==='seal'?Math.sin(gp-u*3.2)*dw*.020:step*dw*.030)*ga;
+   const dy=-(kind==='seal'?0:lift*dh*.045)*ga;
+   ctx.drawImage(src,i*sw,0,sw+1,src.height*legBand,
+    -dw/2+i*dw/N,-dh/2,dw/N+1,dh*legBand);
+   ctx.drawImage(src,i*sw,src.height*legBand,sw+1,src.height*(1-legBand),
+    -dw/2+i*dw/N+dx,-dh/2+dh*legBand+dy,dw/N+1,dh*(1-legBand));
+  }
+ }else if(e.manpuku||e.mode==='land'||dw<34||perf>=2){
   ctx.drawImage(src,-dw/2,-dh/2,dw,dh);
  }else{
-  const N=perf>=1?7:11;
-  const amp=dh*(giant?.022:e.sp.size>150?.034:.046)
-   *(e.sp.land?.45:1);
+  // Swimming body: vertical slices whose offset grows toward the tail,
+  // so the body bends and the tail fin sweeps/beats; mid-body slices
+  // carry the pectoral-fin flap. Small fish bend too (dw>=34).
+  const N=dw<60?7:(perf>=1?9:13);
+  const amp=dh*(giant?.026:e.sp.size>150?.040:.055)
+   *(e.sp.land?.5:1);
+  const flap=(e.flap||0)*dh*.10*Math.sin(wp*.5);
   const sw=src.width/N;
   for(let i=0;i<N;i++){
    const u=(i+.5)/N;              // 0 tail .. 1 head (sprite faces right)
    const tail=Math.pow(1-u,1.6);
-   const oy=Math.sin(wp-u*2.4)*amp*tail+Math.sin(wp*.7)*amp*.18;
+   const oy=Math.sin(wp-u*2.4)*amp*tail+Math.sin(wp*.7)*amp*.18
+    +flap*Math.sin(Math.PI*u);
+   const hs=1+Math.sin(wp-2.4)*.13*tail*tail; // tail-fin height beat
    ctx.drawImage(src,i*sw,0,sw+1,src.height,
-    -dw/2+i*dw/N,-dh/2+oy,dw/N+1,dh);
+    -dw/2+i*dw/N,oy-dh*hs/2,dw/N+1,dh*hs);
   }
  }
  ctx.restore();return true;

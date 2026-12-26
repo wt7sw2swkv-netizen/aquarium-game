@@ -559,7 +559,9 @@ function resetInputs(){try{pointers.clear()}catch(e){}
  joy.x=0;joy.y=0;joy.mag=0;joy.active=false;
  const knob=$('#joyKnob');if(knob)knob.style.transform='translate(-50%,-50%)';
  keys.clear()}
-function closeModal(){modal.hidden=true;resetInputs()}
+let photoCapturing=false,hideRouteMap=false; // photo: no minimap in frame/photo
+function closeModal(){modal.hidden=true;resetInputs();
+ if(hideRouteMap&&!photoCapturing)hideRouteMap=false}
 window.openModal=openModal;window.closeModal=closeModal;
 // Bind modal dismissal + tutorial paging HERE, before any drawing/audio
 // code can fail, via delegation so re-rendered sheet buttons always work.
@@ -783,6 +785,17 @@ function softTone(fr=880,dur=.2,peak=.008){if(!AC||S.muted)return;try{
 function cheer(){[523,659,784,1046].forEach((f,i)=>setTimeout(()=>sfx(f,.35),i*130))}
 // drawing helpers
 function rr(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r)}
+// Fit sign text inside its board: measure at the intended size and only
+// scale down when the line would cross the frame (boards themselves are
+// sized/split so this is a safety net, not the whole fix).
+function fitFontPx(text,maxW,base,weight,family){
+ let size=Math.max(1,base);const wgt=weight||'700',fam=family||'sans-serif';
+ ctx.font=wgt+' '+size+'px '+fam;
+ const tw=ctx.measureText(text).width;
+ if(tw>maxW&&tw>0)size=Math.max(1,base*maxW/tw);
+ ctx.font=wgt+' '+size+'px '+fam;return size}
+function fittedText(text,x,y,maxW,base,weight,family){
+ fitFontPx(text,maxW,base,weight,family);ctx.fillText(text,x,y)}
 let _glowCv=null;
 function drawGlow(x,y,r,alpha){ // cached radial glow: no gradient alloc per light/frame
  if(!_glowCv){_glowCv=document.createElement('canvas');_glowCv.width=_glowCv.height=128;
@@ -790,6 +803,13 @@ function drawGlow(x,y,r,alpha){ // cached radial glow: no gradient alloc per lig
   gr.addColorStop(0,'rgba(255,220,160,.55)');gr.addColorStop(1,'rgba(255,220,160,0)');
   g.fillStyle=gr;g.fillRect(0,0,128,128)}
  const pa=ctx.globalAlpha;ctx.globalAlpha=alpha;ctx.drawImage(_glowCv,x-r,y-r,r*2,r*2);ctx.globalAlpha=pa}
+function gaitKindOf(sp){
+ if(sp.type==='penguin')return 'penguin';
+ if(sp.type==='seal')return 'seal';
+ return 'quad'}
+function gaitStrideCm(sp){ // one full gait cycle, in cm travelled
+ const k=gaitKindOf(sp);
+ return Math.max(14,sp.size*(k==='penguin'?.62:k==='seal'?.55:.78))}
 function fishShape(e,w,h,t){if(window.drawPhotoSprite&&drawPhotoSprite(e,w,h,t))return;const sp=e.sp,p=palette(sp),depth=e.depth||.75;
 ctx.save();ctx.scale(e.dir,1);const wf=wagFreq(sp,e.mode),wp=e.wagPh!=null?e.wagPh:t*wf+e.ph,wag=Math.sin(wp),wag2=Math.sin(wp-1.1);
 const grad=bodyGrad(p,h,depth);
@@ -826,7 +846,12 @@ if(sp.type==='penguin'){const swim=e.mode==='water';ctx.rotate(swim?-.12:Math.si
  ctx.fillStyle='#f59e0b';ctx.beginPath();ctx.moveTo(hx+h*.16,hy-h*.02);ctx.lineTo(hx+h*.38,hy+h*.05);ctx.lineTo(hx+h*.15,hy+h*.11);ctx.closePath();ctx.fill();
  if(/コウテイ|キング/.test(sp.name)){ctx.fillStyle='#f6c453';ctx.beginPath();ctx.ellipse(hx-h*.10,hy+h*.13,h*.11,h*.17,.4,0,7);ctx.fill()}
  eye(hx+h*.06,hy-h*.05,Math.max(2,h*.045));
- if(!swim){ctx.fillStyle='#e8871e';ctx.beginPath();ctx.ellipse(-w*.20,h*.62,w*.20,h*.055,0,0,7);ctx.ellipse(w*.18,h*.62,w*.20,h*.055,0,0,7);ctx.fill()}}
+ if(!swim){ctx.fillStyle='#e8871e';
+  const pf1=Math.sin(e.gaitPh||0)*(e.gaitAmp||0),pf2=Math.sin((e.gaitPh||0)+Math.PI)*(e.gaitAmp||0);
+  ctx.beginPath();
+  ctx.ellipse(-w*.20+pf2*w*.16,h*.62-Math.max(0,-pf2)*h*.05,w*.20,h*.055,0,0,7);
+  ctx.ellipse(w*.18+pf1*w*.16,h*.62-Math.max(0,-pf1)*h*.05,w*.20,h*.055,0,0,7);
+  ctx.fill()}}
 else if(['seal','otter','capybara','bear','fox'].includes(sp.type)){
  const swim=e.mode==='water';
  // tail / hind flipper
@@ -839,8 +864,12 @@ else if(['seal','otter','capybara','bear','fox'].includes(sp.type)){
  // front leg / flipper
  finShape(w*.18,h*.22,w*.40,h*.24,.85+wag*.15,depthTint(p.mid,depth),.97);
  if(sp.type==='capybara'&&e.mode==='land'){ctx.fillStyle=depthTint(p.mid,depth);
-  rr(-w*.38,h*.28,w*.13,h*.42,5);ctx.fill();rr(w*.22,h*.28,w*.13,h*.42,5);ctx.fill();
-  ctx.fillStyle='rgba(0,0,0,.25)';ctx.fillRect(-w*.38,h*.62,w*.13,h*.08);ctx.fillRect(w*.22,h*.62,w*.13,h*.08)}
+  const cs1=Math.sin(e.gaitPh||0)*(e.gaitAmp||0),cs2=Math.sin((e.gaitPh||0)+Math.PI)*(e.gaitAmp||0);
+  rr(-w*.38+cs2*w*.09,h*.28-Math.max(0,-cs2)*h*.06,w*.13,h*.42,5);ctx.fill();
+  rr(w*.22+cs1*w*.09,h*.28-Math.max(0,-cs1)*h*.06,w*.13,h*.42,5);ctx.fill();
+  ctx.fillStyle='rgba(0,0,0,.25)';
+  ctx.fillRect(-w*.38+cs2*w*.09,h*.62-Math.max(0,-cs2)*h*.06,w*.13,h*.08);
+  ctx.fillRect(w*.22+cs1*w*.09,h*.62-Math.max(0,-cs1)*h*.06,w*.13,h*.08)}
  if(sp.type==='otter'&&swim){ctx.fillStyle=depthTint(p.belly,depth);ctx.beginPath();ctx.ellipse(w*.02,h*.16,w*.40,h*.20,0,0,7);ctx.fill()}
  // head
  const hx=w*.54,hy=-h*.22;ctx.fillStyle=grad;ctx.beginPath();ctx.arc(hx,hy,h*.34,0,7);ctx.fill();
@@ -1339,14 +1368,19 @@ function drawCorridor(W,H,t){
   const lu=Math.hypot(u[0],u[1],u[2]),lv=Math.hypot(v[0],v[1],v[2]);
   const ax=(pu[0]-o[0])/lu,ay=(pu[1]-o[1])/lu,bx=(pv[0]-o[0])/lv,by=(pv[1]-o[1])/lv;
   if(Math.abs(ax*by-ay*bx)<35)return; // too oblique to read
-  ctx.save();ctx.setTransform(ax,ay,bx,by,o[0],o[1]);draw();ctx.restore()};
- function drawRouteMap(){
+  ctx.save();ctx.setTransform(ax,ay,bx,by,o[0],o[1]);ctx.beginPath();ctx.rect(0,0,lu,lv);ctx.clip();draw();ctx.restore()};
+function drawRouteMap(){
  // route minimap: bends + stairs, current position interpolated on the path
  const mapPts=[[-1.95,0],[-1.15,0],[0,0],[1,0],[1,1],[2,1],[2.55,1.55],[2,2],[3,2],[3,3],[3.75,3],[4.45,3]];
  const mapRoute=[ROUTE_MIN,-.92,0,1,1.62,3.25,3.82,4.85,5.85,7.10,7.93,ROUTE_MAX];
  const mapXY=rp=>{let i=0;while(i<mapRoute.length-2&&rp>mapRoute[i+1])i++;
   const f=clamp((rp-mapRoute[i])/Math.max(.01,mapRoute[i+1]-mapRoute[i]),0,1);
   return[lerp(mapPts[i][0],mapPts[i+1][0],f),lerp(mapPts[i][1],mapPts[i+1][1],f)]};
+ if(hideRouteMap){ // photo: vignette only, no minimap panel/labels
+  const vg2=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.36,
+   W/2,H/2,Math.max(W,H)*.78);
+  vg2.addColorStop(0,'rgba(0,0,0,0)');vg2.addColorStop(1,'rgba(0,10,24,.36)');
+  ctx.fillStyle=vg2;ctx.fillRect(0,0,W,H);return}
  ctx.save();ctx.textAlign='center';
  const mx0=W-118,my0=108,ms=15;
  ctx.fillStyle='rgba(5,22,36,.55)';rr(mx0-46,my0-22,128,80,12);ctx.fill();
@@ -1410,12 +1444,19 @@ function drawCorridor(W,H,t){
    // lines: [text, yLocal, sizeLocal, colour]; u runs left-to-right
    // for the intended viewer, v runs down the board.
    const signText=(origin,u,v,lines)=>{
-    const wdt=Math.hypot(u[0],u[1],u[2]);
+    const wdt=Math.hypot(u[0],u[1],u[2]),hgt=Math.hypot(v[0],v[1],v[2]);
     planeText3(origin,u,v,()=>{ctx.textAlign='center';
      lines.forEach(([txt,ly,sz,col])=>{
-      ctx.font='700 '+sz+'px "Hiragino Sans",sans-serif';
-      ctx.fillStyle='rgba(6,14,20,.55)';ctx.fillText(txt,wdt/2+.008,ly+.008);
-      ctx.fillStyle=col||'#fdf6e3';ctx.fillText(txt,wdt/2,ly)})})};
+      if(!txt)return;
+      // keep a real margin inside the frame on both sides and top/bottom
+      let fs=Math.min(sz,hgt*.60);
+      ctx.font='700 '+fs+'px "Hiragino Sans",sans-serif';
+      const tw=ctx.measureText(txt).width,maxW=wdt*.88;
+      if(tw>maxW&&tw>0)fs*=maxW/tw;
+      ctx.font='700 '+fs+'px "Hiragino Sans",sans-serif';
+      const yy=clamp(ly,fs*.85,Math.max(fs*.85,hgt-fs*.16));
+      ctx.fillStyle='rgba(6,14,20,.55)';ctx.fillText(txt,wdt/2+.006,yy+.006);
+      ctx.fillStyle=col||'#fdf6e3';ctx.fillText(txt,wdt/2,yy)})})};
    const box3=(x0,x1,y0,y1,z0,z1,top,front,side)=>{
     poly([[x0,y1,z0],[x1,y1,z0],[x1,y1,z1],[x0,y1,z1]],top);
     poly([[x1,y0,z0],[x1,y0,z1],[x1,y1,z1],[x1,y1,z0]],front);
@@ -1727,7 +1768,7 @@ function drawCorridor(W,H,t){
       pcz=clamp(pz2+(pcz<pz2?-.75:.75),LAGOON.z0+.75,LAGOON.z1-.75)}}
     dolphinPair(pcx,pcz,pdir,scale,.20);
     person3('visitor-3',-16.7,-3.78,168,false); // trainer on far deck
-    person3('visitor-back-4',-13.1,-3.82,116,false);
+    person3('visitor-back-6',-13.1,-3.82,116,false); // watching the dolphins
     [[-16.9],[-15.9]].forEach(([lx])=>{ // loungers with towels
      box3(lx-.32,lx+.32,.16,.34,-4.02,-3.62,mix('#eef1f1','#4a5258'),
       mix('#c7d4da','#39434a'),mix('#d8e2e6','#424c54'));
@@ -1772,10 +1813,12 @@ function drawCorridor(W,H,t){
      mix('#8a9aa2','#2c363c')); // call-button panel
     dot3(ex1+.32,1.30,ez+.06,.035,'#7dff9a',.5);
     dot3(ex1+.32,1.10,ez+.06,.035,'#e8cf96');
-    poly([[ex0-.12,3.10,ez+.03],[ex1+.12,3.10,ez+.03],[ex1+.12,3.44,ez+.03],[ex0-.12,3.44,ez+.03]],
+    poly([[ex0-.16,3.06,ez+.03],[ex1+.16,3.06,ez+.03],[ex1+.16,3.54,ez+.03],[ex0-.16,3.54,ez+.03]],
      mix('#0d3a5c','#061e30'),'rgba(232,207,150,.85)',1.6); // sign board on the wall
-    signText([ex1+.06,3.42,ez+.05],[-(ex1-ex0+.12),0,0],[0,-.32,0],
-     [[label,.235,.185,'#e8cf96']])};
+    const labParts=label.split('｜');
+    signText([ex1+.10,3.52,ez+.05],[-(ex1-ex0+.20),0,0],[0,-.44,0],
+     [[labParts[0],.185,.175,'#e8cf96'],
+      [labParts[1]||'',.385,.145,'#bfe6f7']])};
    if(hotelFloor===1){
     ctx.fillStyle=mix('#2a2018','#120e0a');ctx.fillRect(0,0,W,H);
     // marble floor + carpet runner from the doors to the desk
@@ -1969,14 +2012,14 @@ function drawCorridor(W,H,t){
     [[-15.5,-14.35],[-15.5,-9.65]].forEach(([tx,tz])=>{ // book + cup on tables
      box3(tx-.16,tx+.16,.50,.545,tz-.12,tz+.12,'#14506e','#0d3a5c','#124a66');
      dot3(tx+.34,.56,tz+.1,.055,'#ffffff');dot3(tx+.34,.585,tz+.1,.04,'#6b4a2a')});
-    person3('visitor-back-2',-14.6,-12.6,168,false);
-    person3('visitor-back-4',-14.05,-12.45,116,false);
+    person3('visitor-back-1',-14.6,-12.6,168,false); // photographing the dolphins
+    person3('visitor-back-6',-14.05,-12.45,116,false);
     person3('visitor-back-6',-15.2,-7.85,162,false); // watching the dolphins
-    person3('visitor-back-0',-13.6,-15.6,170,false);
+    person3('visitor-back-7',-13.6,-15.6,170,false);
     [[-14.6,-12.6],[-14.05,-12.45],[-15.2,-7.85],[-13.6,-15.6],[-16.55,-11.2],[-16.15,-11.05]]
      .forEach(([gx,gz])=>shadow3(gx,gz,.34,.20,.24));
     person3('visitor-back-1',-16.55,-11.2,166,false); // checking in
-    person3('visitor-back-5',-16.15,-11.05,112,false);
+    person3('visitor-back-6',-16.15,-11.05,112,false);
     person3('visitor-back-3',-14.35,-7.8,164,false); // watching dolphins together
     box3(-14.15,-13.75,0,.62,-12.15,-11.85,'#7a4a5e','#5e3848','#6b4254'); // suitcase
     box3(-14.1,-13.8,.62,.92,-12.1,-11.9,'#2e6e8c','#1d4a5e','#265e78');
@@ -1997,10 +2040,10 @@ function drawCorridor(W,H,t){
      mix('#0d3a5c','#061e30'));
     line3([-12.78,0,-9.18],[-12.78,1.02,-9.18],'rgba(90,110,120,.95)',2.4);
     line3([-12.78,0,-8.58],[-12.78,1.02,-8.58],'rgba(90,110,120,.95)',2.4);
-    poly([[-12.78,1.02,-9.28],[-12.78,1.02,-8.48],[-12.78,1.36,-8.48],[-12.78,1.36,-9.28]],
+    poly([[-12.78,1.02,-9.44],[-12.78,1.02,-8.32],[-12.78,1.36,-8.32],[-12.78,1.36,-9.44]],
      mix('#0d3a5c','#061e30'),'rgba(232,207,150,.9)',1.6);
-    signText([-12.80,1.34,-8.52],[0,0,-.72],[0,-.30,0],
-     [['コンシェルジュ',.205,.095,'#fdf6e3']]);
+    signText([-12.80,1.34,-8.40],[0,0,-.98],[0,-.30,0],
+     [['コンシェルジュ',.205,.105,'#fdf6e3']]);
     box3(-18.35,-17.85,0,.52,-7.62,-7.18,'#a9744a','#7a5632','#8a653c'); // towel basket
     [[-18.22],[-18.0]].forEach(([tx])=>
      box3(tx-.09,tx+.09,.52,.66,-7.55,-7.25,'#ffffff','#e8e4da','#f2eee4'));
@@ -2031,15 +2074,15 @@ function drawCorridor(W,H,t){
      poly([[-12.57,.35+r2*.38,-15.82+cI*.26],[-12.57,.35+r2*.38,-15.60+cI*.26],
            [-12.57,.66+r2*.38,-15.60+cI*.26],[-12.57,.66+r2*.38,-15.82+cI*.26]],
       ['#e85a6a','#2e9e57','#f2b83a'][(r2+cI)%3]);
-    poly([[-12.58,1.45,-15.90],[-12.58,1.45,-15.10],[-12.58,1.74,-15.10],[-12.58,1.74,-15.90]],
+    poly([[-12.58,1.45,-16.00],[-12.58,1.45,-15.00],[-12.58,1.74,-15.00],[-12.58,1.74,-16.00]],
      mix('#0d3a5c','#061e30'),'rgba(232,207,150,.9)',1.6);
-    signText([-12.60,1.72,-15.14],[0,0,-.72],[0,-.27,0],
-     [['館内ガイド',.19,.13,'#fdf6e3']]);
-    poly([[-12.06,1.15,-16.3],[-12.06,1.15,-14.7],[-12.06,2.35,-14.7],[-12.06,2.35,-16.3]],
+    signText([-12.60,1.72,-15.08],[0,0,-.84],[0,-.27,0],
+     [['館内ガイド',.19,.14,'#fdf6e3']]);
+    poly([[-12.06,1.15,-16.45],[-12.06,1.15,-14.55],[-12.06,2.35,-14.55],[-12.06,2.35,-16.45]],
      mix('#0d3a5c','#061e30'),'rgba(201,163,92,.8)',1.6);
-    signText([-12.08,2.32,-14.76],[0,0,-1.48],[0,-1.14,0],
-     [['フロアガイド',.30,.20,'#bfe6f7'],['4F 客室 412号室',.66,.19,'#fdf6e3'],
-      ['1F ロビー・ラグーン',1.00,.165,'#e8cf96']]);
+    signText([-12.08,2.32,-14.63],[0,0,-1.74],[0,-1.14,0],
+     [['フロアガイド',.27,.19,'#bfe6f7'],['4F 客室 412号室',.55,.175,'#fdf6e3'],
+      ['1F ロビー',.81,.165,'#e8cf96'],['ドルフィンラグーン',1.06,.15,'#e8cf96']]);
     [[-13.9],[-16.0]].forEach(([ez],ei)=>{
      const c=proj([ez,2.86,-16.9]);if(!c)return;
      ctx.fillStyle=ei?'#3a4a52':'#7dff9a';ctx.beginPath();
@@ -2070,34 +2113,34 @@ function drawCorridor(W,H,t){
     const closedDoor=(x,zc,num)=>{
      poly([[x,0,zc-.48],[x,0,zc+.48],[x,2.12,zc+.48],[x,2.12,zc-.48]],
       mix('#7a5632','#3a2c1c'));
-     poly([[x+(x<-13? .02:-.02),1.45,zc-.24],[x+(x<-13? .02:-.02),1.45,zc+.24],
-           [x+(x<-13? .02:-.02),1.95,zc+.24],[x+(x<-13? .02:-.02),1.95,zc-.24]],
+     poly([[x+(x<-13? .02:-.02),1.45,zc-.31],[x+(x<-13? .02:-.02),1.45,zc+.31],
+           [x+(x<-13? .02:-.02),1.95,zc+.31],[x+(x<-13? .02:-.02),1.95,zc-.31]],
       mix('#14506e','#0a2c3e')); // sea-photo room plate
-     if(x<-13)signText([x+.04,1.93,zc-.22],[0,0,.44],[0,-.46,0],
-       [[num,.34,.27,'#ffffff']]);
-     else signText([x-.04,1.93,zc+.22],[0,0,-.44],[0,-.46,0],
-       [[num,.34,.27,'#ffffff']])};
+     if(x<-13)signText([x+.04,1.93,zc-.27],[0,0,.54],[0,-.46,0],
+       [[num,.34,.24,'#ffffff']]);
+     else signText([x-.04,1.93,zc+.27],[0,0,-.54],[0,-.46,0],
+       [[num,.34,.24,'#ffffff']])};
     closedDoor(-13.79,-15.6,'410');closedDoor(-13.79,-14.1,'411');
     closedDoor(-13.79,-8.5,'413');
     closedDoor(-12.01,-14.6,'415');closedDoor(-12.01,-11.6,'416');
     closedDoor(-12.01,-8.6,'417');
     // 412 plate beside the open door
-    poly([[-13.78,1.40,-11.70],[-13.78,1.40,-11.20],[-13.78,2.00,-11.20],[-13.78,2.00,-11.70]],
+    poly([[-13.78,1.40,-11.78],[-13.78,1.40,-11.12],[-13.78,2.00,-11.12],[-13.78,2.00,-11.78]],
      mix('#14506e','#0a2c3e'),'rgba(232,207,150,.85)',1.6);
-    signText([-13.76,1.97,-11.67],[0,0,.44],[0,-.54,0],
-     [['412',.38,.30,'#ffffff']]);
+    signText([-13.76,1.97,-11.74],[0,0,.58],[0,-.54,0],
+     [['412',.38,.27,'#ffffff']]);
     // corridor direction sign + carpet border + wall sconces
-    poly([[-12.06,1.85,-13.1],[-12.06,1.85,-11.9],[-12.06,2.45,-11.9],[-12.06,2.45,-13.1]],
+    poly([[-12.06,1.85,-13.4],[-12.06,1.85,-11.6],[-12.06,2.45,-11.6],[-12.06,2.45,-13.4]],
      mix('#0d3a5c','#061e30'),'rgba(201,163,92,.8)',1.4);
-    signText([-12.08,2.43,-11.94],[0,0,-1.12],[0,-.56,0],
-     [['410・411 北側',.24,.185,'#fdf6e3'],['412・413 南側',.48,.185,'#bfe6f7']]);
+    signText([-12.08,2.43,-11.68],[0,0,-1.64],[0,-.56,0],
+     [['410・411 北側',.24,.17,'#fdf6e3'],['412・413 南側',.48,.17,'#bfe6f7']]);
     // ceiling-hung sign by the elevator, pointing down the corridor
-    line3([-13.45,2.9,-15.95],[-13.45,2.72,-15.95],'rgba(90,110,120,.95)',2.2);
-    line3([-12.55,2.9,-15.95],[-12.55,2.72,-15.95],'rgba(90,110,120,.95)',2.2);
-    poly([[-13.65,2.34,-15.95],[-12.35,2.34,-15.95],[-12.35,2.72,-15.95],[-13.65,2.72,-15.95]],
+    line3([-13.55,2.9,-15.95],[-13.55,2.72,-15.95],'rgba(90,110,120,.95)',2.2);
+    line3([-12.45,2.9,-15.95],[-12.45,2.72,-15.95],'rgba(90,110,120,.95)',2.2);
+    poly([[-13.78,2.34,-15.95],[-12.22,2.34,-15.95],[-12.22,2.72,-15.95],[-13.78,2.72,-15.95]],
      mix('#0d3a5c','#061e30'),'rgba(232,207,150,.9)',1.6);
-    signText([-13.60,2.70,-15.93],[1.20,0,0],[0,-.36,0],
-     [['412号室 奥へ',.25,.19,'#fdf6e3']]);
+    signText([-13.70,2.70,-15.93],[1.40,0,0],[0,-.36,0],
+     [['412号室 奥へ',.25,.18,'#fdf6e3']]);
     line3([-13.68,.035,-16.9],[-13.68,.035,-7.1],'rgba(232,207,150,.55)',1.6);
     line3([-12.32,.035,-16.9],[-12.32,.035,-7.1],'rgba(232,207,150,.55)',1.6);
     [-15.2,-12.2,-9.2].forEach(zz=>{const c=proj([-12.08,2.15,zz]);
@@ -2164,10 +2207,10 @@ function drawCorridor(W,H,t){
      ctx.strokeStyle='#2c363c';ctx.lineWidth=Math.max(1.2,.02*u);
      ctx.beginPath();ctx.moveTo(c[0],c[1]-.55*u);
      ctx.quadraticCurveTo(c[0]+.14*u,c[1]-.48*u,c[0]+.13*u,c[1]-.30*u);ctx.stroke()}}
-    poly([[-12.04,2.42,-16.55],[-12.04,2.42,-15.95],[-12.04,2.72,-15.95],[-12.04,2.72,-16.55]],
+    poly([[-12.04,2.42,-16.75],[-12.04,2.42,-15.83],[-12.04,2.72,-15.83],[-12.04,2.72,-16.75]],
      mix('#1d7a4a','#0d3a24'),'rgba(160,255,200,.6)',1.4);
-    signText([-12.06,2.70,-15.98],[0,0,-.54],[0,-.28,0],
-     [['非常口 →',.20,.155,'#ffffff']]);
+    signText([-12.06,2.70,-15.90],[0,0,-.78],[0,-.28,0],
+     [['非常口 →',.20,.15,'#ffffff']]);
     poly([[-12.03,1.45,-10.55],[-12.03,1.45,-9.55],[-12.03,2.25,-9.55],[-12.03,2.25,-10.55]],
      mix('#1b8ab8','#06304a'),'rgba(232,207,150,.85)',2);
     for(let i=0;i<3;i++){let prev=null;
@@ -2399,12 +2442,12 @@ function drawCorridor(W,H,t){
      box3(-15.25,-14.85,.45,.52,-12.75,-12.35,'#5a3d22','#4a3018','#654626');
      // dresser + TV showing aquarium guide, bathroom door
      box3(-17.6,-16.25,0,.55,-8.15,-7.55,'#8a653c','#6b4a2a','#75522e');
-     poly([[-17.45,.75,-7.58],[-16.45,.75,-7.58],[-16.45,1.65,-7.58],[-17.45,1.65,-7.58]],
+     poly([[-17.55,.75,-7.58],[-16.32,.75,-7.58],[-16.32,1.65,-7.58],[-17.55,1.65,-7.58]],
       mix('#0d3a5c','#061e30'),'rgba(160,200,220,.7)',2);
-     signText([-17.40,1.62,-7.56],[.90,0,0],[0,-.84,0],
-      [['水族館のご案内',.24,.145,'#bfe6f7'],
-       ['ショーの時間・混雑状況',.47,.105,'#e8cf96'],
-       ['ドルフィンラグーン 9:00-18:00',.68,.082,'#fdf6e3']]);
+     signText([-17.48,1.62,-7.56],[1.09,0,0],[0,-.84,0],
+      [['水族館のご案内',.24,.14,'#bfe6f7'],
+       ['ショー時間・混雑状況',.47,.095,'#e8cf96'],
+       ['ラグーン 9:00-18:00',.68,.082,'#fdf6e3']]);
      box3(-18.05,-17.65,0,.6,-8.15,-7.75,'#7a4a5e','#5e3848','#6b4254'); // suitcase
      // large-twin details: cushions, bed runners, headboard panels
      [[-19.3],[-17.0]].forEach(([bx])=>{
@@ -2477,10 +2520,10 @@ function drawCorridor(W,H,t){
       line3([bx-.30,.845,-11.57],[bx+.30,.845,-11.57],'rgba(46,138,184,.8)',1.6);
       shadow3(bx,-12.35,.85,1.15,.16)});
      box3(-18.28,-18.06,.62,.70,-13.28,-13.02,'#2c363c','#1d262c','#242e34'); // phone
-     poly([[-18.26,.78,-13.42],[-18.08,.78,-13.42],[-18.08,.92,-13.42],[-18.26,.92,-13.42]],
+     poly([[-18.30,.78,-13.42],[-18.02,.78,-13.42],[-18.02,.92,-13.42],[-18.30,.92,-13.42]],
       mix('#0d2436','#050f18'));
-     signText([-18.08,.92,-13.40],[-.18,0,0],[0,-.14,0],
-      [['7:00',.105,.075,'#7dff9a']]);
+     signText([-18.04,.92,-13.40],[-.24,0,0],[0,-.14,0],
+      [['7:00',.105,.07,'#7dff9a']]);
      dot3(-18.14,.70,-12.98,.045,'rgba(190,228,250,.9)'); // water glass
      [[-19.85],[-16.5]].forEach(([lx])=>{
       line3([lx,1.55,-13.46],[lx,1.78,-13.30],'#8a6a3a',2);
@@ -2698,10 +2741,10 @@ function drawCorridor(W,H,t){
       poly([[-15.52,0,-8.8],[-15.95,0,-8.35],[-15.95,2.1,-8.35],[-15.52,2.1,-8.8]],
        mix('#a8c8d8','#33444c')); // open door leaf
       line3([-15.88,1.0,-8.42],[-15.80,1.0,-8.50],'#c9a35c',2.6);
-      poly([[-15.54,2.22,-9.55],[-15.54,2.22,-8.85],[-15.54,2.52,-8.85],[-15.54,2.52,-9.55]],
+      poly([[-15.54,2.22,-9.68],[-15.54,2.22,-8.72],[-15.54,2.52,-8.72],[-15.54,2.52,-9.68]],
        mix('#0d4a6e','#07293e'),'rgba(232,207,150,.9)',1.6);
-      signText([-15.56,2.50,-8.88],[0,0,-.64],[0,-.26,0],
-       [['バスルーム',.185,.145,'#ffffff']])}};
+      signText([-15.56,2.50,-8.80],[0,0,-.80],[0,-.26,0],
+       [['バスルーム',.185,.14,'#ffffff']])}};
     if(camX<-13.85)drawRoom412();
     else{ // glimpse through the open 412 door from the corridor
      const dq=[[-13.8,0,-11.2],[-13.8,0,-9.8],[-13.8,2.15,-9.8],[-13.8,2.15,-11.2]];
@@ -2824,11 +2867,11 @@ function drawCorridor(W,H,t){
    faces.forEach(f=>{const c=f.pts.reduce((a,q)=>[a[0]+q[0]/4,a[1]+q[1]/4,a[2]+q[2]/4],[0,0,0]);
     f.d=cam(c)[2]});
    faces.sort((a,b)=>b.d-a.d).forEach(f=>poly(f.pts,f.fill))};
-  const label=(txt,x,y,z,size,col)=>{const c=proj([x,y,z]);if(!c||camZ>z)return;
+  const label=(txt,x,y,z,size,col,maxWm)=>{const c=proj([x,y,z]);if(!c||camZ>z)return;
    ctx.save();ctx.textAlign='center';ctx.fillStyle=col;
-   ctx.font='700 '+Math.max(8,size*c[2])+'px "Hiragino Sans",sans-serif';
    if(nf>.05){ctx.shadowColor='rgba(140,220,255,.9)';ctx.shadowBlur=14*nf}
-   ctx.fillText(txt,c[0],c[1]);ctx.restore()};
+   fittedText(txt,c[0],c[1],(maxWm||9)*c[2],Math.max(8,size*c[2]),
+    '700','"Hiragino Sans",sans-serif');ctx.restore()};
   block(-17,-7.5,-3.8,9,11.5,mix('#dfe6e8','#2a3438')); // orca stadium (east)
   block(7.5,17,-3.8,9,10.5,mix('#dfe6e8','#2a3438'));  // dolphin stadium (west)
   block(17,27,-3.8,8,9,mix('#cfdadd','#242e33'));      // aqua hall
@@ -2841,9 +2884,9 @@ function drawCorridor(W,H,t){
    for(let x=bx0+.8;x<bx1-.6;x+=1.9)
     poly([[x,4.1,-3.83],[x+1.15,4.1,-3.83],[x+1.15,6.0,-3.83],[x,6.0,-3.83]],
      nf>.4?'rgba(255,214,140,.55)':'rgba(90,140,170,.72)','rgba(240,248,250,.5)',1.1)});
-  label('オルカスタジアム',-12.2,7.4,-3.85,.62,mix('#17506e','#bfe6f7'));
-  label('ドルフィンスタジアム',12.2,7.0,-3.85,.58,mix('#17506e','#bfe6f7'));
-  label('アクアホール',21.5,6.6,-3.85,.62,mix('#17506e','#bfe6f7'));
+  label('オルカスタジアム',-12.2,7.4,-3.85,.62,mix('#17506e','#bfe6f7'),8.6);
+  label('ドルフィンスタジアム',12.2,7.0,-3.85,.58,mix('#17506e','#bfe6f7'),8.6);
+  label('アクアホール',21.5,6.6,-3.85,.62,mix('#17506e','#bfe6f7'),9);
   // aquarium hotel (east side of the plaza, fictional name): you can
   // walk in through the glass doors under the canopy
   block(-21.9,-12,-17.5,-6.5,18,mix('#eef1f1','#2c3438'));
@@ -2996,21 +3039,21 @@ function drawCorridor(W,H,t){
   line3([-12.3,.45,LAGOON.gate1],[-12.3,.45,-4.0],'rgba(120,150,160,.6)',1.5);
   [[LAGOON.gate0],[LAGOON.gate1]].forEach(([gz])=>
    line3([-12.3,0,gz],[-12.3,1.05,gz],'rgba(90,110,120,.95)',2.8));
-  poly([[-12.34,.92,LAGOON.gate0-.02],[-12.34,.92,LAGOON.gate1+.02],
-        [-12.34,1.30,LAGOON.gate1+.02],[-12.34,1.30,LAGOON.gate0-.02]],
+  poly([[-12.34,.88,-5.98],[-12.34,.88,-4.42],
+        [-12.34,1.42,-4.42],[-12.34,1.42,-5.98]],
    mix('#0d4a6e','#07293e'),'rgba(232,207,150,.9)',1.8);
   // gate sign readable from BOTH sides (pool side and plaza side):
   // each face's text runs the correct way for its viewer, never mirrored
-  planeText3([-12.38,1.30,LAGOON.gate1],[0,0,LAGOON.gate0-LAGOON.gate1],[0,-.38,0],()=>{
+  planeText3([-12.38,1.40,-4.50],[0,0,-1.40],[0,-.50,0],()=>{
    ctx.textAlign='center';ctx.fillStyle='#ffffff';
-   ctx.font='700 .17px sans-serif';ctx.fillText('ドルフィンラグーン',.35,.17);
-   ctx.fillStyle='#bfe6f7';ctx.font='600 .115px sans-serif';
-   ctx.fillText('ホテル入口は北側の扉',.35,.32)});
-  planeText3([-12.26,1.30,LAGOON.gate0],[0,0,LAGOON.gate1-LAGOON.gate0],[0,-.38,0],()=>{
+   fittedText('ドルフィンラグーン',.70,.22,1.24,.14);
+   ctx.fillStyle='#bfe6f7';
+   fittedText('ホテル入口は北側の扉',.70,.41,1.24,.105,'600')});
+  planeText3([-12.26,1.40,-5.90],[0,0,1.40],[0,-.50,0],()=>{
    ctx.textAlign='center';ctx.fillStyle='#ffffff';
-   ctx.font='700 .17px sans-serif';ctx.fillText('ドルフィンラグーン',.35,.17);
-   ctx.fillStyle='#bfe6f7';ctx.font='600 .115px sans-serif';
-   ctx.fillText('入って泳げます',.35,.32)});
+   fittedText('ドルフィンラグーン',.70,.22,1.24,.14);
+   ctx.fillStyle='#bfe6f7';
+   fittedText('入って泳げます',.70,.41,1.24,.105,'600')});
   // ===== hotel entrance from the lagoon side =====
   // The pool sits against the hotel's south wall, and the lobby door
   // in that wall (x -14.4..-13.2) is the way back inside -- but the
@@ -3070,7 +3113,7 @@ function drawCorridor(W,H,t){
     mix('#0d4a6e','#07293e'),'rgba(232,207,150,.9)',1.8);
    planeText3([-14.76,2.78,fz+.01],[-1.73,0,0],[0,-.38,0],()=>{
     ctx.textAlign='center';ctx.fillStyle='#ffffff';
-    ctx.font='700 .23px sans-serif';ctx.fillText('ホテル入口 →',.865,.27)});
+    fittedText('ホテル入口 →',.865,.27,1.52,.205)});
    // wall direction sign west of the door, arrow pointing east along
    // the north deck strip (the gate sign covers the east approach)
    [[-16.55,'ホテル入口 →']].forEach(([sx,txt])=>{
@@ -3078,7 +3121,7 @@ function drawCorridor(W,H,t){
      mix('#0d4a6e','#07293e'),'rgba(232,207,150,.9)',1.8);
     planeText3([sx+.88,2.20,fz+.01],[-1.76,0,0],[0,-.44,0],()=>{
      ctx.textAlign='center';ctx.fillStyle='#ffffff';
-     ctx.font='700 .24px sans-serif';ctx.fillText(txt,.88,.30)})});
+     fittedText(txt,.88,.30,1.56,.21)})});
    // ground-floor windows + planters along the south facade, so the
    // wall reads as the hotel's ground floor from the water
    for(let i=0;i<3;i++){const wx=-17.9+i*1.55;
@@ -3097,19 +3140,19 @@ function drawCorridor(W,H,t){
    // projecting blade sign beside the door, perpendicular to the wall:
    // readable from the gate and the east deck, where the flat door sign
    // is edge-on and invisible
-   line3([-12.95,3.18,fz],[-12.95,3.18,-5.52],'rgba(90,110,120,.95)',2.6);
-   poly([[-12.95,2.42,fz],[-12.95,2.42,-5.52],[-12.95,3.14,-5.52],[-12.95,3.14,fz]],
+   line3([-12.95,3.22,fz],[-12.95,3.22,-5.30],'rgba(90,110,120,.95)',2.6);
+   poly([[-12.95,2.38,fz],[-12.95,2.38,-5.26],[-12.95,3.18,-5.26],[-12.95,3.18,fz]],
     mix('#0d4a6e','#07293e'),'rgba(232,207,150,.95)',2);
-   planeText3([-12.93,3.10,-6.40],[0,0,.84],[0,-.62,0],()=>{ // east face
+   planeText3([-12.93,3.14,-6.38],[0,0,1.06],[0,-.72,0],()=>{ // east face
     ctx.textAlign='center';ctx.fillStyle='#ffffff';
-    ctx.font='700 .21px sans-serif';ctx.fillText('ホテル入口',.42,.27);
-    ctx.fillStyle='#bfe6f7';ctx.font='700 .17px sans-serif';
-    ctx.fillText('ロビー →',.42,.50)});
-   planeText3([-12.97,3.10,-5.56],[0,0,-.84],[0,-.62,0],()=>{ // west face
+    fittedText('ホテル入口',.53,.30,.94,.19);
+    ctx.fillStyle='#bfe6f7';
+    fittedText('ロビー →',.53,.57,.94,.155)});
+   planeText3([-12.97,3.14,-5.32],[0,0,-1.06],[0,-.72,0],()=>{ // west face
     ctx.textAlign='center';ctx.fillStyle='#ffffff';
-    ctx.font='700 .21px sans-serif';ctx.fillText('ホテル入口',.42,.27);
-    ctx.fillStyle='#bfe6f7';ctx.font='700 .17px sans-serif';
-    ctx.fillText('← ロビー',.42,.50)});
+    fittedText('ホテル入口',.53,.30,.94,.19);
+    ctx.fillStyle='#bfe6f7';
+    fittedText('← ロビー',.53,.57,.94,.155)});
    // tall signpost at the centre of the south deck strip: from the water or the
    // south deck (looking south/east, hotel behind you) this is the cue
    // that turns you back toward the entrance
@@ -3118,14 +3161,14 @@ function drawCorridor(W,H,t){
     mix('#0d4a6e','#07293e'),'rgba(232,207,150,.95)',2);
    planeText3([-14.46,2.62,-4.14],[-1.48,0,0],[0,-.56,0],()=>{ // south face
     ctx.textAlign='center';ctx.fillStyle='#ffffff';
-    ctx.font='700 .24px sans-serif';ctx.fillText('ホテル入口',.74,.26);
-    ctx.fillStyle='#bfe6f7';ctx.font='700 .19px sans-serif';
-    ctx.fillText('北側の扉へ ↑',.74,.50)});
+    fittedText('ホテル入口',.74,.26,1.30,.225);
+    ctx.fillStyle='#bfe6f7';
+    fittedText('北側の扉へ ↑',.74,.50,1.30,.175)});
    planeText3([-15.94,2.62,-4.18],[1.48,0,0],[0,-.56,0],()=>{ // north face
     ctx.textAlign='center';ctx.fillStyle='#ffffff';
-    ctx.font='700 .24px sans-serif';ctx.fillText('ホテル入口',.74,.26);
-    ctx.fillStyle='#bfe6f7';ctx.font='700 .19px sans-serif';
-    ctx.fillText('← 北側の扉',.74,.50)});
+    fittedText('ホテル入口',.74,.26,1.30,.225);
+    ctx.fillStyle='#bfe6f7';
+    fittedText('← 北側の扉',.74,.50,1.30,.175)});
    {const c=proj([-15.2,2.86,-4.18]);
     if(c){drawGlow(c[0],c[1],.55*c[2],.5+.5*nf);
      ctx.fillStyle='#ffe9b8';ctx.beginPath();
@@ -3227,14 +3270,14 @@ function drawCorridor(W,H,t){
     mix('#0d6e8c','#0a3444'));
    poly([[bx-1.1,.5,-4.62],[bx+1.1,.5,-4.62],[bx+1.1,2.1,-4.62],[bx-1.1,2.1,-4.62]],
     nf>.4?'rgba(255,205,130,.8)':mix('#8fc3d6','#1d3d4d'));
-   label(txt,bx,2.55,-4.65,.30,mix('#0d4a6e','#bfe6f7'))});
+   label(txt,bx,2.55,-4.65,.30,mix('#0d4a6e','#bfe6f7'),2.8)});
   // orca monument + AQUA letters (colourful acrylic blocks, lit at night)
   poly([[-4.5,0,-8.6],[-2.3,0,-8.6],[-2.3,.75,-8.6],[-4.5,.75,-8.6]],
    mix('#b9c4c8','#39434a'));
   const oc=proj([-3.4,.75,-8.6]);
   if(oc&&window.drawPersonSprite)drawPersonSprite('pacific-3',oc[0],oc[1]-1.15*oc[2],
    1.5*oc[2],false,.98);
-  label('シャチのモニュメント',-3.4,.42,-8.65,.26,mix('#33505e','#cfe8f2'));
+  label('シャチのモニュメント',-3.4,.42,-8.65,.26,mix('#33505e','#cfe8f2'),2.0);
   const bek=proj([5.6,0,-8.8]);
   if(bek){const u=bek[2],cols=['#e85a6a','#f2b83a','#2e9e57','#1b7fae','#7a4a9e','#e87ab0'];
    ctx.save();ctx.textAlign='center';
@@ -3272,10 +3315,15 @@ function drawCorridor(W,H,t){
    ctx.closePath();ctx.fill()}));
   const sp=proj([-3.9,0,-17.2]);
   if(sp){line3([-3.9,0,-17.2],[-3.9,2.3,-17.2],'#5a6a72',3);
-   ctx.save();ctx.textAlign='center';ctx.fillStyle=mix('#0d4a6e','#bfe6f7');
-   ctx.font='700 '+Math.max(8,.30*sp[2])+'px sans-serif';
-   ctx.fillText('最寄り駅',sp[0],sp[1]-2.05*sp[2]);
-   ctx.fillText('海岸・ひろば',sp[0],sp[1]-1.62*sp[2]);ctx.restore()}
+   ctx.save();ctx.textAlign='center';
+   [['最寄り駅',2.05],['海岸・ひろば',1.62]].forEach(([txt,hy])=>{
+    const bw=1.55*sp[2],bh=.40*sp[2],cy=sp[1]-hy*sp[2];
+    ctx.fillStyle=mix('#0d4a6e','#0a2c3e');
+    rr(sp[0]-bw/2,cy-bh/2,bw,bh,Math.max(3,.06*sp[2]));ctx.fill();
+    ctx.strokeStyle='rgba(232,207,150,.85)';ctx.lineWidth=1.2;ctx.stroke();
+    ctx.fillStyle='#fdf6e3';
+    fittedText(txt,sp[0],cy+.105*sp[2],bw*.86,Math.max(8,.27*sp[2]))});
+   ctx.restore()}
   // wayfinding from the aquarium entrance to the hotel: brass floor
   // ribbon with chevrons, plus signposts, so the route reads at a glance
   {const path=[[0,-6.2],[-2.6,-8.6],[-5.6,-10.6],[-8.6,-11.7],[-11.3,-12]];
@@ -3300,15 +3348,18 @@ function drawCorridor(W,H,t){
   // people: queue at the gates, families on the plaza (backs to camera)
   const dense=crowdLevel(),spots=[];
   for(let i=0;i<Math.round(2+dense*3);i++)
-   spots.push([-.6+(i%2)*1.15,-6.6-Math.floor(i/2)*1.15,166-i*4]);
-  spots.push([1.9,-9.5,170],[2.45,-9.4,118],[-2.1,-12.5,162],[-1.55,-12.4,112],
-   [3.1,-15,168],[-3.3,-15.5,158]);
-  if(dense>.75)spots.push([.4,-13.8,172],[.95,-13.7,120],[-.9,-10.8,160]);
-  spots.sort((a,b)=>a[1]-b[1]).forEach(([x,z,cm],k)=>{
+   spots.push([-.6+(i%2)*1.15,-6.6-Math.floor(i/2)*1.15,166-i*4,
+    [3,4,5,6,7][i%5],i%2===0]);
+  spots.push([1.9,-9.5,170,3,false],[2.45,-9.4,118,2,false], // child -> AQUA letters
+   [-2.1,-12.5,162,1,true],[-1.55,-12.4,112,6,true], // photo of the entrance
+   [3.1,-15,168,5,false],[-3.3,-15.5,158,7,true]);
+  if(dense>.75)spots.push([.4,-13.8,172,4,false],[.95,-13.7,120,6,false],
+   [-.9,-10.8,160,3,true]);
+  spots.sort((a,b)=>a[1]-b[1]).forEach(([x,z,cm,spr,flipO],k)=>{
    const c=proj([x,0,z]);if(!c)return;
    const hop=cm<140?Math.pow(Math.max(0,Math.sin(t*2.6+k*2.1)),3)*.09*c[2]:0;
-   if(window.drawPersonSprite)drawPersonSprite('visitor-back-'+(k%8),
-    c[0]+Math.sin(t*.4+k)*.03*c[2],c[1]-hop,cm/100*c[2],x<0,.97)});
+   if(window.drawPersonSprite)drawPersonSprite('visitor-back-'+spr,
+    c[0]+Math.sin(t*.4+k)*.03*c[2],c[1]-hop,cm/100*c[2],flipO,.97)});
   if(immersion>.03){const wg=ctx.createLinearGradient(0,H*.78,0,H);
    wg.addColorStop(0,'rgba(27,158,196,0)');
    wg.addColorStop(1,'rgba(13,110,158,'+(.42*immersion)+')');
@@ -3684,8 +3735,8 @@ function drawCorridor(W,H,t){
    [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(([sx,sy])=>{ctx.beginPath();
     ctx.arc(ec[0]+sx*(ew/2-6),ec[1]+sy*(eh/2-5),1.5,0,7);ctx.fill()});
    ctx.fillStyle='#eafff2';ctx.textAlign='center';
-   ctx.font='700 '+Math.max(10,eh*.62)+'px sans-serif';
-   ctx.fillText('EXIT →',ec[0],ec[1]+eh*.24);ctx.restore()}}
+   fittedText('EXIT →',ec[0],ec[1]+eh*.24,ew-14,Math.max(10,eh*.62));
+   ctx.restore()}}
  const openSide=zone.stairs?0:(zone.turn||0);
  if(zone.stairs){endWall(z0,0,0,1.75,3.1);endWall(z1,3.2,0,1.75,3.1)}
  else{endWall(z1,fy,openSide*1.05,1.55,3.35);
@@ -3722,10 +3773,13 @@ function drawCorridor(W,H,t){
    C:'2F 深海・北極',D:'2F 南極'}[zone.id]||'';
   const signNext={A:'サンゴ礁・太平洋 →',B:'階段で2Fへ ↑',S:'深海・北極 2F',
    C:'南極ホール →',D:'売店・出口 →'}[zone.id]||'';
-  ctx.fillStyle='#c9a35c';ctx.font='600 '+Math.max(9,Math.min(13,sh*.24))+'px sans-serif';
-  ctx.fillText(signHere,signC[0],signC[1]-sh*.13);
-  ctx.fillStyle='#fdf6e3';ctx.font='600 '+Math.max(13,Math.min(22,sh*.38))+'px "Hiragino Mincho ProN","Yu Mincho",serif';
-  ctx.fillText(signNext,signC[0],signC[1]+sh*.30);
+  ctx.fillStyle='#c9a35c';
+  fittedText(signHere,signC[0],signC[1]-sh*.13,sw-24,
+   Math.max(9,Math.min(13,sh*.24)),'600');
+  ctx.fillStyle='#fdf6e3';
+  fittedText(signNext,signC[0],signC[1]+sh*.30,sw-24,
+   Math.max(13,Math.min(22,sh*.38)),'600',
+   '"Hiragino Mincho ProN","Yu Mincho",serif');
   ctx.restore()}
  // entrance lobby: arch, counter, queue rope, turnstile, directory, clock
  if(zone.id==='A'){
@@ -3749,8 +3803,9 @@ function drawCorridor(W,H,t){
   line3([-2.62,fy+3.35,az-.035],[2.62,fy+3.35,az-.035],'rgba(0,8,18,.62)',2);
   const ec=proj([0,fy+3.65,az]);
   if(ec&&ec[2]>30){ctx.save();ctx.textAlign='center';ctx.fillStyle='#fdf6e3';
-   ctx.font='600 '+Math.max(14,Math.min(30,.42*ec[2]))+'px "Hiragino Mincho ProN","Yu Mincho",serif';
-   ctx.fillText(S.name,ec[0],ec[1]+8);ctx.restore()}
+   fittedText(S.name,ec[0],ec[1]+8,Math.min(W*.92,4.85*ec[2]),
+    Math.max(14,Math.min(30,.42*ec[2])),'600',
+    '"Hiragino Mincho ProN","Yu Mincho",serif');ctx.restore()}
   // ticket counter with glass screen + queue rope + turnstile
   poly([[1.55,fy,-3.1],[2.75,fy,-3.1],[2.75,fy+1.08,-3.1],[1.55,fy+1.08,-3.1]],'#16405f','rgba(201,163,92,.6)',1.5);
   // counter front panels + kick plate; stone top with a lit front edge
@@ -3814,13 +3869,15 @@ function drawCorridor(W,H,t){
   const dc=proj([-2.72,fy+1.95,-2.0]);
   if(dc&&dc[2]>34){ctx.save();ctx.textAlign='center';
    // floor directory: follow the brass floor line, tanks in order
-   ctx.fillStyle='#c9a35c';ctx.font='700 '+Math.max(10,Math.min(15,.22*dc[2]))+'px sans-serif';
-   ctx.fillText('館内案内',dc[0],dc[1]-.30*dc[2]);
-   ctx.fillStyle='#fdf6e3';ctx.font='600 '+Math.max(9,Math.min(14,.20*dc[2]))+'px sans-serif';
-   ctx.fillText('1F 日本の川・淡水',dc[0],dc[1]-.02*dc[2]);
-   ctx.fillText('1F サンゴ礁・太平洋',dc[0],dc[1]+.26*dc[2]);
-   ctx.fillText('2F 深海・北極',dc[0],dc[1]+.54*dc[2]);
-   ctx.fillText('2F 南極・売店 →',dc[0],dc[1]+.82*dc[2]);
+   ctx.fillStyle='#c9a35c';
+   fittedText('館内案内',dc[0],dc[1]-.30*dc[2],1.42*dc[2],
+    Math.max(10,Math.min(15,.22*dc[2])));
+   ctx.fillStyle='#fdf6e3';
+   const dirFs=Math.max(9,Math.min(14,.20*dc[2]));
+   fittedText('1F 日本の川・淡水',dc[0],dc[1]-.02*dc[2],1.42*dc[2],dirFs,'600');
+   fittedText('1F サンゴ礁・太平洋',dc[0],dc[1]+.26*dc[2],1.42*dc[2],dirFs,'600');
+   fittedText('2F 深海・北極',dc[0],dc[1]+.54*dc[2],1.42*dc[2],dirFs,'600');
+   fittedText('2F 南極・売店 →',dc[0],dc[1]+.82*dc[2],1.42*dc[2],dirFs,'600');
    ['#7fd4a8','#4ab8e8','#f2b83a','#b48ce8'].forEach((c2,k)=>{
     ctx.fillStyle=c2;ctx.beginPath();
     ctx.arc(dc[0]-.78*dc[2],dc[1]+(-.08+k*.28)*dc[2],Math.max(2.2,.05*dc[2]),0,7);ctx.fill()});
@@ -3962,8 +4019,9 @@ function drawCorridor(W,H,t){
    ctx.fillStyle='rgba(232,207,150,.92)';
    [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(([sx,sy])=>{ctx.beginPath();
     ctx.arc(fs[0]+sx*.54*fs[2],fs[1]+sy*.34*fs[2],1.7,0,7);ctx.fill()});
-   ctx.fillStyle='#fdf6e3';ctx.font='700 '+Math.max(18,.52*fs[2])+'px sans-serif';
-   ctx.fillText('2F',fs[0],fs[1]+.19*fs[2]);ctx.restore()}
+   ctx.fillStyle='#fdf6e3';
+   fittedText('2F',fs[0],fs[1]+.19*fs[2],1.02*fs[2],Math.max(18,.52*fs[2]));
+   ctx.restore()}
   // plant on the top landing corner
   const pl=proj([-2.15,3.2,sz1+.1]);
   if(pl&&pl[2]>26){const s2=pl[2];ctx.save();
@@ -4035,8 +4093,9 @@ function drawCorridor(W,H,t){
    ctx.fillStyle='rgba(6,26,44,.88)';
    rr(np[0]-.52*np[2],np[1]-.17*np[2],1.04*np[2],.34*np[2],6);ctx.fill();
    ctx.strokeStyle='rgba(201,163,92,.9)';ctx.lineWidth=1.3;ctx.stroke();
-   ctx.fillStyle='#fdf6e3';ctx.font='700 '+Math.max(10,.21*np[2])+'px sans-serif';
-   ctx.fillText('満腹シャチ',np[0],np[1]+.075*np[2]);ctx.restore()}
+   ctx.fillStyle='#fdf6e3';
+   fittedText('満腹シャチ',np[0],np[1]+.075*np[2],.90*np[2],Math.max(10,.21*np[2]));
+   ctx.restore()}
  }
  // ===== tanks recessed into both walls (bay glass, deep interior) =====
  // The interior is ONE rectangular volume in hall metres: a glass plane
@@ -4331,7 +4390,8 @@ function drawCorridor(W,H,t){
     const u=clamp(u0+Math.sin(thetaW)*amp,.02,.98);
     const velRaw=Math.cos(thetaW)*(1+2*warpAmp*Math.cos(2*theta+phase));
     const vel=clamp(velRaw/1.44,-1,1),dir=velRaw>=0?1:-1;
-    const turnScale=landMode?1:giant?.55+.45*Math.abs(vel):.30+.70*Math.abs(vel);
+    const turnScale=landMode?.34+.66*Math.abs(vel)
+     :giant?.55+.45*Math.abs(vel):.30+.70*Math.abs(vel);
     if(!sp.land&&!bottomTypes.includes(sp.type)){
      // glide arc: rises a touch at speed, settles as it turns; and the
      // turn itself swings a little toward the glass, like a real fish
@@ -4340,8 +4400,14 @@ function drawCorridor(W,H,t){
      const loV=surfF+halfHV+.015,hiV=1-halfHV-.015;
      if(hiV>loV)v=clamp(v+arc,loV,hiV);
      f=clamp(f+(1-Math.abs(vel))*.030,fMin,fMax)}
-    // tail-beat phase speeds up with the surge, eases in the glide
-    const wagPhC=phase*3+t*wagFreq(sp,mode)+1.1*Math.sin(theta);
+    // tail-beat phase tied to distance travelled along the tank, so it
+    // speeds up in the surge and eases in the glide/turn
+    const wagPhC=phase*3+u*winCm/Math.max(16,sp.size*.55)*Math.PI*2
+     +t*wagFreq(sp,mode)*.22;
+    const gaitPhC=u*winCm/gaitStrideCm(sp)*Math.PI*2;
+    const gaitAmpC=landMode
+     ?clamp(Math.abs(vel)*pace*winCm/(sp.size*.20),0,1)
+      *clamp(turnScale*1.7,0,1):0;
     items.push({f,draw:()=>{
      const P=planePt(u,v,f),c=cam(P);if(c[2]<.30)return;
      const s=projC(c),pxPerCm=s[2]/100;
@@ -4384,7 +4450,9 @@ function drawCorridor(W,H,t){
       ctx.beginPath();
       ctx.ellipse(fl[0],fl[1],Math.max(2,bodyW*.44),
        Math.max(1.2,len*.038),0,0,7);ctx.fill()}
-     const e={sp,dir:1,ph:phase,mode,depth:f,flat:true,wagPh:wagPhC};
+     const e={sp,dir:1,ph:phase,mode,depth:f,flat:true,wagPh:wagPhC,
+      gaitPh:gaitPhC,gaitAmp:gaitAmpC,gaitKind:gaitKindOf(sp),
+      flap:(sp.type==='ray'||sp.type==='turtle')?1:0};
      ctx.save();ctx.translate(s[0],s[1]);
      ctx.rotate(flip*tilt);ctx.scale(flip,1);
      fishShape(e,bodyW,bodyH,t);ctx.restore()}});
@@ -4547,10 +4615,12 @@ function drawCorridor(W,H,t){
    [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(([sx,sy])=>{ctx.beginPath();
     ctx.arc(plate[0]+sx*(pw2/2-8),plate[1]+sy*(ph/2-7),1.6,0,7);ctx.fill()});
    ctx.fillStyle='#fdf6e3';
-   ctx.font='600 '+Math.max(11,Math.min(20,.20*plate[2]))+'px "Hiragino Mincho ProN","Yu Mincho",serif';
-   ctx.fillText(a.name+(a.id==='pacific'?' ・ ショープール':''),plate[0],plate[1]+2);
-   ctx.font=Math.max(9,Math.min(12,.12*plate[2]))+'px sans-serif';ctx.fillStyle='#e8cf96';
-   ctx.fillText(a.desc,plate[0],plate[1]+ph*.32);
+   fittedText(a.name+(a.id==='pacific'?' ・ ショープール':''),plate[0],plate[1]+2,
+    pw2-20,Math.max(11,Math.min(20,.20*plate[2])),'600',
+    '"Hiragino Mincho ProN","Yu Mincho",serif');
+   ctx.fillStyle='#e8cf96';
+   fittedText(a.desc,plate[0],plate[1]+ph*.32,pw2-20,
+    Math.max(9,Math.min(12,.12*plate[2])),'400');
    ctx.restore()}
   if(Math.abs(pos-AREA_POS[i])<1.15||pendingTank===a.id){
    const pulse=.55+.45*Math.sin(t*4.2);
@@ -4592,22 +4662,27 @@ function drawCorridor(W,H,t){
     ctx.drawImage(img,base[0]-pw/2,base[1]-ph,pw,ph);
     // small cream price tag at the feet
     ctx.fillStyle='#fff6df';ctx.strokeStyle='rgba(150,110,55,.8)';ctx.lineWidth=1;
-    const tw=Math.max(22,ph*.30),th=Math.max(11,ph*.15);
+    const th=Math.max(11,ph*.15);
+    ctx.font='700 '+Math.max(8,th*.52)+'px sans-serif';
+    const tw=Math.max(26,ph*.30,ctx.measureText(price).width+10);
     rr(base[0]+pw*.20,base[1]-th*.72,tw,th,3);ctx.fill();ctx.stroke();
     if(tw>30){ctx.fillStyle='#6b4a18';ctx.textAlign='center';
-     ctx.font='700 '+Math.max(8,th*.58)+'px sans-serif';
-     ctx.fillText(price,base[0]+pw*.20+tw/2,base[1]-th*.72+th*.72)}}
+     fittedText(price,base[0]+pw*.20+tw/2,base[1]-th*.72+th*.72,tw-8,
+      Math.max(8,th*.52))}}
    ctx.restore()};
   const plush=(x,y,z,hgt)=>productSprite(
    'assets/sprites/manpuku-orca.webp?v=28',x,y,z,hgt,'1,980');
   const shelfLabel=(x,y,z,text)=>{
    const c=proj([x,y,z]);if(!c||c[2]<48)return;
    ctx.save();ctx.textAlign='center';
-   const lw=Math.min(170,Math.max(54,text.length*.34*c[2])),lh=Math.max(15,.20*c[2]);
+   const lh=Math.max(15,.20*c[2]);
+   const baseFs=Math.max(8,Math.min(13,lh*.62));
+   ctx.font='700 '+baseFs+'px sans-serif';
+   const lw=Math.min(252,Math.max(54,ctx.measureText(text).width+18));
    ctx.fillStyle='rgba(255,246,223,.96)';rr(c[0]-lw/2,c[1]-lh/2,lw,lh,4);ctx.fill();
    ctx.strokeStyle='rgba(150,110,55,.85)';ctx.lineWidth=1;ctx.stroke();
-   ctx.fillStyle='#6b4a18';ctx.font='700 '+Math.max(8,Math.min(13,lh*.62))+'px sans-serif';
-   ctx.fillText(text,c[0],c[1]+lh*.23);ctx.restore()};
+   ctx.fillStyle='#6b4a18';
+   fittedText(text,c[0],c[1]+lh*.23,lw-14,baseFs);ctx.restore()};
   const giftBox=(x,y,z,w,h,d,c1,c2)=>box(x-w/2,x+w/2,y,y+h,z-d/2,z+d/2,c1,c2,c1);
   const paperBag=(x,y,z,w,h,d)=>{
    box(x-w/2,x+w/2,y,y+h,z-d/2,z+d/2,'#e8dcc2','#cbb98f','#f4ead2');
@@ -4693,8 +4768,8 @@ function drawCorridor(W,H,t){
    'rgba(150,220,240,.88)');
   const reg=proj([2.08,fy+1.38,39.02]);
   if(reg&&reg[2]>42){ctx.save();ctx.textAlign='center';ctx.fillStyle='#0d2a3c';
-   ctx.font='800 '+Math.max(9,.16*reg[2])+'px sans-serif';
-   ctx.fillText(shopProduct(shopSel).price.toLocaleString(),reg[0],reg[1]);ctx.restore()}
+   fittedText(shopProduct(shopSel).price.toLocaleString(),reg[0],reg[1],
+    .25*reg[2],Math.max(9,.16*reg[2]),'800');ctx.restore()}
   paperBag(1.78,fy+1.07,38.72,.30,.42,.22);
   giftBox(2.34,fy+1.07,38.70,.34,.26,.30,'#b84a5e','#9c3c4e');
   // central display island with the hero plushie
@@ -4722,8 +4797,8 @@ function drawCorridor(W,H,t){
    const selP=shopProduct(shopSel);
    const plaqueTxt=selP.name.replace('ぬいぐるみ','')+' '+selP.price.toLocaleString();
    ctx.fillStyle='#fdf6e3';
-   ctx.font='700 '+Math.max(10,Math.min(.145*plaque[2],pw2/(plaqueTxt.length*.60)))+'px sans-serif';
-   ctx.fillText(plaqueTxt,plaque[0],plaque[1]+.05*plaque[2]);ctx.restore()}
+   fittedText(plaqueTxt,plaque[0],plaque[1]+.05*plaque[2],pw2-18,
+    Math.max(10,.145*plaque[2]));ctx.restore()}
   const buyAge=t-shopBuyAt;
   if(buyAge>=0&&buyAge<1.6){const hc=proj([0,fy+1.28,38.05]);
    if(hc)for(let i=0;i<12;i++){const a=i/12*Math.PI*2,
@@ -4767,8 +4842,8 @@ function drawCorridor(W,H,t){
    ctx.fillStyle='rgba(24,42,60,.97)';rr(sign[0]-sw2/2,sign[1]-sh2/2,sw2,sh2,10);ctx.fill();
    ctx.strokeStyle='rgba(232,207,150,.95)';ctx.lineWidth=2;ctx.stroke();
    ctx.fillStyle='#fdf6e3';
-   ctx.font='700 '+Math.max(20,.34*sign[2])+'px "Hiragino Mincho ProN","Yu Mincho",serif';
-   ctx.fillText('売　店',sign[0],sign[1]+.12*sign[2]);ctx.restore()}
+   fittedText('売　店',sign[0],sign[1]+.12*sign[2],sw2-24,.34*sign[2],
+    '700','"Hiragino Mincho ProN","Yu Mincho",serif');ctx.restore()}
   if(pos<SHOP_ENTER_POS){
    const opening=[[-1.72,fy,az],[1.72,fy,az],[1.72,fy+3.02,az],[-1.72,fy+3.02,az]];
    const os=clipCam(opening).map(projC);
@@ -4871,7 +4946,7 @@ function drawCorridor(W,H,t){
     const lu=Math.hypot(u[0],u[1],u[2]),lv=Math.hypot(v[0],v[1],v[2]);
     const ax=(pu[0]-o[0])/lu,ay=(pu[1]-o[1])/lu,bx=(pv[0]-o[0])/lv,by=(pv[1]-o[1])/lv;
     if(Math.abs(ax*by-ay*bx)<45)return; // too oblique / too far to read
-    ctx.save();ctx.setTransform(ax,ay,bx,by,o[0],o[1]);draw();ctx.restore()};
+    ctx.save();ctx.setTransform(ax,ay,bx,by,o[0],o[1]);ctx.beginPath();ctx.rect(0,0,lu,lv);ctx.clip();draw();ctx.restore()};
    // Menu boards on BOTH side walls, physically mounted ON the wall
    // plane: a framed board with real thickness (front face 7cm off the
    // wall, edge returns running back to the wall), a contact shadow on
@@ -4963,14 +5038,15 @@ function drawCorridor(W,H,t){
     const tc=proj([tx,fy+.74,tz]);if(!tc)return;const u=tc[2];
     ctx.save();ctx.translate(tc[0]+.02*u,tc[1]-.02*u);
     ctx.fillStyle='rgba(18,34,52,.97)';
-    ctx.beginPath();ctx.moveTo(-.11*u,0);ctx.lineTo(0,-.20*u);
-    ctx.lineTo(.11*u,0);ctx.closePath();ctx.fill();
+    rr(-.17*u,-.27*u,.34*u,.27*u,Math.max(2,.02*u));ctx.fill();
     ctx.strokeStyle='rgba(201,163,92,.9)';ctx.lineWidth=1.2;ctx.stroke();
+    ctx.strokeStyle='rgba(201,163,92,.45)';
+    ctx.beginPath();ctx.moveTo(-.17*u,-.135*u);ctx.lineTo(.17*u,-.135*u);ctx.stroke();
     ctx.fillStyle='#fdf6e3';ctx.textAlign='center';
-    ctx.font='700 '+Math.max(7,.055*u)+'px sans-serif';
-    ctx.fillText('メニュー',0,-.075*u);
-    ctx.fillStyle='#ffd98a';ctx.font='600 '+Math.max(6,.042*u)+'px sans-serif';
-    ctx.fillText('シャチプレート 1,480',0,-.025*u);
+    fittedText('メニュー',0,-.185*u,.29*u,Math.max(7,.055*u));
+    ctx.fillStyle='#ffd98a';
+    fittedText('シャチプレート',0,-.085*u,.29*u,Math.max(6,.040*u),'600');
+    fittedText('1,480',0,-.028*u,.29*u,Math.max(6,.042*u),'600');
     ctx.restore()});
    // two round tables with chairs, cups and a small cake
    [[3.75,32.15],[3.75,33.05]].forEach(([tx,tz],ti)=>{
@@ -5013,13 +5089,13 @@ function drawCorridor(W,H,t){
    box(4.42,4.78,fy+.16,fy+.52,31.15,34.25,'#2e6e8c','#1d4a5e','#265e78');
    box(4.62,4.80,fy+.52,fy+1.02,31.15,34.25,'#2e6e8c','#1d4a5e','#265e78');
    box(2.32,2.62,fy,fy+1.12,30.98,31.30,'#5a3d22','#4a3018','#6b4a2a');
-   poly([[2.31,fy+.62,31.02],[2.31,fy+.62,31.26],[2.31,fy+1.02,31.26],[2.31,fy+1.02,31.02]],
+   poly([[2.31,fy+.62,30.88],[2.31,fy+.62,31.40],[2.31,fy+1.02,31.40],[2.31,fy+1.02,30.88]],
     'rgba(24,42,60,.97)','rgba(201,163,92,.9)',1.6);
-   planeText([2.30,fy+1.02,31.26],[0,0,-.24],[0,-.40,0],()=>{
+   planeText([2.30,fy+1.02,31.40],[0,0,-.52],[0,-.40,0],()=>{
     ctx.textAlign='center';ctx.fillStyle='#fdf6e3';
-    ctx.font='700 .13px sans-serif';ctx.fillText('ご案内',.13,.17);
-    ctx.font='.062px sans-serif';ctx.fillStyle='#bfe6f7';
-    ctx.fillText('お席へご案内します',.13,.29)});
+    fittedText('ご案内',.26,.17,.44,.12);
+    ctx.fillStyle='#bfe6f7';
+    fittedText('お席へご案内します',.26,.30,.44,.052,'400')});
    {const wc=proj([4.15,fy,32.75]);
     if(wc&&window.drawPersonSprite){drawPersonSprite('visitor-6',wc[0],wc[1],
      1.68*wc[2],true,.97);
@@ -5031,15 +5107,15 @@ function drawCorridor(W,H,t){
      ctx.fill()}}
    line3([4.80,fy+3.30,31.62],[4.80,fy+2.06,31.62],'rgba(60,45,25,.85)',1.8);
    line3([4.80,fy+3.30,32.38],[4.80,fy+2.06,32.38],'rgba(60,45,25,.85)',1.8);
-   poly([[4.80,fy+1.68,31.55],[4.80,fy+1.68,32.45],[4.80,fy+2.06,32.45],[4.80,fy+2.06,31.55]],
+   poly([[4.80,fy+1.68,31.45],[4.80,fy+1.68,32.55],[4.80,fy+2.06,32.55],[4.80,fy+2.06,31.45]],
     'rgba(90,61,34,.98)','rgba(201,163,92,.9)',1.8);
-   poly([[4.79,fy+1.72,31.59],[4.79,fy+1.72,32.41],[4.79,fy+2.02,32.41],[4.79,fy+2.02,31.59]],
+   poly([[4.79,fy+1.72,31.49],[4.79,fy+1.72,32.51],[4.79,fy+2.02,32.51],[4.79,fy+2.02,31.49]],
     'rgba(24,42,60,.98)');
-   planeText([4.78,fy+2.02,32.41],[0,0,-.82],[0,-.30,0],()=>{
+   planeText([4.78,fy+2.02,32.51],[0,0,-1.02],[0,-.30,0],()=>{
     ctx.textAlign='center';ctx.fillStyle='#fdf6e3';
-    ctx.font='700 .135px sans-serif';ctx.fillText('ドリンクバー',.41,.14);
-    ctx.font='.068px sans-serif';ctx.fillStyle='#e8cf96';
-    ctx.fillText('おかわり自由 380',.41,.245)});
+    fittedText('ドリンクバー',.51,.14,.90,.13);
+    ctx.fillStyle='#e8cf96';
+    fittedText('おかわり自由 380',.51,.245,.90,.065,'400')});
    // diners watching the orca tank from their tables
    [[3.05,32.15,'visitor-back-1'],[4.45,33.05,'visitor-back-5'],
     [3.05,33.05,'visitor-back-7']].forEach(([dx,dz,nm])=>{
@@ -5086,11 +5162,12 @@ function drawCorridor(W,H,t){
       bx=(csV[0]-csO[0])/.52,by=(csV[1]-csO[1])/.52;
      if(Math.abs(ax*by-ay*bx)>=120){ctx.save();
       ctx.setTransform(ax,ay,bx,by,csO[0],csO[1]);
+      ctx.beginPath();ctx.rect(0,0,3.16,.52);ctx.clip();
       ctx.textAlign='center';ctx.fillStyle='#fdf6e3';
-      ctx.font='700 .235px "Hiragino Mincho ProN","Yu Mincho",serif';
-      ctx.fillText('シャチが見えるレストラン',1.58,.25);
-      ctx.font='600 .105px sans-serif';ctx.fillStyle='#e8cf96';
-      ctx.fillText('食事しながらシャチを眺められます',1.58,.425);
+      fittedText('シャチが見えるレストラン',1.58,.25,2.92,.225,
+       '700','"Hiragino Mincho ProN","Yu Mincho",serif');
+      ctx.fillStyle='#e8cf96';
+      fittedText('食事しながらシャチを眺められます',1.58,.425,2.92,.10,'600');
       ctx.restore()}}}
   }
  }
@@ -5290,39 +5367,51 @@ function drawCorridor(W,H,t){
      ctx.textAlign='center';ctx.fillStyle='#fdf6e3';
      const title=area.name;
      const nameFs=title.length>9?11.5:title.length>6?13.5:16;
-     ctx.font='600 '+nameFs+'px "Hiragino Mincho ProN","Yu Mincho",serif';
-     ctx.fillText(title,52,82);
-     ctx.font='8.5px sans-serif';ctx.fillStyle='#e8cf96';
-     ctx.fillText('生き物一覧・説明｜全'+total+'種',52,94);
+     fittedText(title,52,82,88,nameFs,'600',
+      '"Hiragino Mincho ProN","Yu Mincho",serif');
+     ctx.fillStyle='#e8cf96';
+     fittedText('生き物一覧・説明｜全'+total+'種',52,94,88,8.5,'400');
      ctx.fillStyle='rgba(201,163,92,.92)';
      rr(31,98.5,42,9.5,4.5);ctx.fill();
-     ctx.fillStyle='#12283c';ctx.font='700 7.5px sans-serif';
-     ctx.fillText('説明を見る',52,105.6);
+     ctx.fillStyle='#12283c';
+     fittedText('説明を見る',52,105.6,37,7.5);
      ctx.restore()}}}
   ctx.restore()});
  // other visitors ahead of you (back view, same linear scale as creatures)
  const dense=crowdLevel();
- const visitorSpots=zone.stairs?[[.35,-.55,168,'#315a7a'],[.68,.5,152,'#e85a6a']]
-   .concat(dense>.6?[[.52,-.42,118,'#f2b83a']]:[])
+ // Pointing sprites (back-0 adult, back-2 child) are used ONLY at the
+ // glass of a tank that actually holds creatures, arm toward that tank.
+ // Everywhere else: natural standing/walking/phone poses, backs to camera.
+ const visitorSpots=zone.stairs?[[.35,-.55,168,'#315a7a',0,0,5],
+    [.68,.5,152,'#e85a6a',0,0,4]]
+   .concat(dense>.6?[[.52,-.42,118,'#f2b83a',0,0,2,false]]:[]) // at the stair tank
   :zone.areas.flatMap((ai,k)=>{
-    const side=slotSide(ai),arr=[
-     [AREA_POS[ai]+.55,side*.52,170-k*6,['#315a7a','#e85a6a','#2e7d6b'][k%3]],
-     [AREA_POS[ai]-.72,-side*.48,148+k*8,['#f2b83a','#5a4a7a','#315a8a'][k%3]]];
+    const side=slotSide(ai);
+    const hasFish=ownedInArea(AREAS[ai].id).length>0;
+    const natural=[3,4,5,6,7][k%5];
+    const arr=[
+     [AREA_POS[ai]+.55,side*.52,170-k*6,['#315a7a','#e85a6a','#2e7d6b'][k%3],
+      0,0,hasFish?0:natural,side<0],
+     [AREA_POS[ai]-.72,-side*.48,148+k*8,['#f2b83a','#5a4a7a','#315a8a'][k%3],
+      0,0,hasFish&&k%2===0?1:[4,6,3,7,5][k%5],side>0]];
     // a child next to the adult at the glass (family cluster), and one
     // more adult when the hall is busy: groups, not an even picket line
-    if(dense>.5)arr.push([AREA_POS[ai]+.86,side*.50,116+k*5,'#e85a6a']);
-    if(dense>.85)arr.push([AREA_POS[ai]-.05,-side*.54,164,'#2e7d6b']);
+    if(dense>.5)arr.push([AREA_POS[ai]+.86,side*.50,116+k*5,'#e85a6a',
+     0,0,hasFish?2:6,side<0]);
+    if(dense>.85)arr.push([AREA_POS[ai]-.05,-side*.54,164,'#2e7d6b',
+     0,0,[7,3,5,4,6][k%5],side>0]);
     return arr})
-   .concat(zone.id==='D'?[[8.28,-.78,162,'#8a2e3e'],[8.52,.72,156,'#2e7d6b']]:[]);
+   .concat(zone.id==='D'?[[8.28,-.78,162,'#8a2e3e',0,0,4],
+    [8.52,.72,156,'#2e7d6b',0,0,7]]:[]);
  // one visitor strolling the route ahead of you, back to camera
  if(!zone.stairs&&dense>.45){
   const ph=(t*.026+zone.id.charCodeAt(0)*.37)%1;
-  visitorSpots.push([lerp(zone.from,zone.to,ph),.34,166,'#315a8a',1,ph])}
- visitorSpots.map(([rp,vx2,cm,top2,walk,ph],k)=>{
+  visitorSpots.push([lerp(zone.from,zone.to,ph),.34,166,'#315a8a',1,ph,5,false])}
+ visitorSpots.map(([rp,vx2,cm,top2,walk,ph,spr,flipO],k)=>{
    const z=zone.stairs?routeZ(lerp(zone.from,zone.to,rp)):routeZ(rp);
-   return{z,x:vx2*1.9,cm,top2,k,rp,walk,ph}})
+   return{z,x:vx2*1.9,cm,top2,k,rp,walk,ph,spr,flipO}})
   .sort((a,b)=>Math.abs(b.z-camZ)-Math.abs(a.z-camZ))
-  .forEach(({z,x,cm,top2,k,rp,walk,ph})=>{
+  .forEach(({z,x,cm,top2,k,rp,walk,ph,spr,flipO})=>{
    const floorHere=zone.stairs?stairFootHeight(lerp(zone.from,zone.to,rp)):fy;
    // standing visitors shuffle slowly along the glass; the stroller walks
    const shuffle=walk?0:Math.sin(t*.11+k*2.3)*.16;
@@ -5335,8 +5424,8 @@ function drawCorridor(W,H,t){
    const hop=cm<140?Math.pow(Math.max(0,Math.sin(t*2.6+k*2.1)),3)*h*.028:0;
    const bobY=walk?Math.abs(Math.sin(t*4.6+k))*h*.014
     :Math.sin(t*1.15+k*1.9)*h*.008-hop;
-   if(window.drawPersonSprite&&drawPersonSprite('visitor-back-'+(k%8),px+Math.sin(t*.5+k*1.7)*h*.012,py+bobY,h,x<0,.97,{rot:walk?Math.sin(t*4.6+k)*.035:Math.sin(t*.85+k*1.9)*.012})){
-    if(nightF>.05&&k%3===0)drawGlow(px+h*.20,py-h*.60,h*.17,.38*nightF); // phone glow
+   if(window.drawPersonSprite&&drawPersonSprite('visitor-back-'+(spr??3),px+Math.sin(t*.5+k*1.7)*h*.012,py+bobY,h,flipO??(x<0),.97,{rot:walk?Math.sin(t*4.6+k)*.035:Math.sin(t*.85+k*1.9)*.012})){
+    if(nightF>.05&&spr===1)drawGlow(px+h*.20,py-h*.60,h*.17,.38*nightF); // phone glow
     ctx.restore();return}
    ctx.strokeStyle=['#26313c','#3a3f4a','#4a3a30'][k%3];ctx.lineWidth=h*.105;ctx.lineCap='round';
    const sway=Math.sin(t*1.15+k*1.9)*h*.022;
@@ -5688,10 +5777,15 @@ if(sp.land){if(e.timer<0){e.mode=e.mode==='land'?'water':'land';e.timer=6+Math.r
  // landF eases 0..1 so animals climb in/out instead of popping between poses
  e.landF+=(((e.mode==='land')?1:0)-e.landF)*Math.min(1,dt*1.6);
  const turnMul=stepTurn();
+  // steps pulse the speed (push, then settle) instead of a time sine
  const want=e.dir*speed*(e.mode==='land'?.5:1)*turnMul
-  *(e.mode==='land'?.8+.35*Math.sin(t*2.2+e.glidePh):glideMul());
+  *(e.mode==='land'?.78+.42*Math.sin((e.gaitPh||0)*2):glideMul());
  e.vx+=(want-e.vx)*Math.min(1,dt*2.4);
  e.x+=e.vx*dt;
+ if(e.mode==='land'){
+  e.gaitPh=(e.gaitPh||e.ph)+Math.abs(e.vx)*dim.w/gaitStrideCm(sp)*Math.PI*2*dt;
+  e.gaitAmp=clamp(Math.abs(e.vx)*dim.w/(sp.size*.20),0,1)*e.landF;
+  e.gaitKind=gaitKindOf(sp)}else e.gaitAmp=0;
  if(e.x<=xLo){e.x=xLo;startTurn(1)}
  if(e.x>=xHi){e.x=xHi;startTurn(-1)}
  e.pitch+=(0-e.pitch)*Math.min(1,dt*3);
@@ -5784,6 +5878,7 @@ if(x<-w||x>W+w||y<-h||y>H+h)return; // off-glass cull
 ctx.save();ctx.translate(x,y);ctx.scale(1,yComp);ctx.globalAlpha=1; // never translucent
 ctx.rotate(-e.dir*(e.pitch||0)+(e.turn>0?Math.sin(Math.PI*e.turn)*.045*(e.turnTo||e.dir):0));
 ctx.scale(e.turnF==null?1:e.turnF,1);
+e.flap=(sp.type==='ray'||sp.type==='turtle')?1:0;
 fishShape(e,w,h,t);ctx.restore()});
 // caustic light dancing on the floor in FRONT of the back animals +
 // a sparse front layer of marine snow (strongest parallax specks)
@@ -6094,9 +6189,10 @@ function drawCrowd(W,H,t,excite){
  // their legs/feet must never dangle below it over the pool deck.
  if(window.drawPersonSprite){ctx.save();ctx.beginPath();
   ctx.rect(0,0,W,H*.435);ctx.clip();
+  const crowdSpr=[3,4,1,5,6,7,3]; // watching / photographing the show
   for(let i=0;i<7;i++){const x=W*(i+.5)/7+Math.sin(i*7)*8;
    const bob=Math.abs(Math.sin(t*(1.6+excite*1.8)+i*2.1))*(3+excite*7);
-   drawPersonSprite('visitor-'+(i%8),x,H*.455-bob,H*.30,i%2===0,.96)}
+   drawPersonSprite('visitor-'+crowdSpr[i],x,H*.455-bob,H*.30,i%2===0,.96)}
   ctx.restore()}
  // tiered stands wrapping the pool: rows of people, arms up when excited
  const skins=['#f2c49b','#e8b88a','#d99e6a','#f7cf9f'],tops=['#315a7a','#e85a6a','#2e7d6b','#f2b83a','#5a4a7a','#e8ecee','#c0392b','#1b7fae'];
@@ -6720,12 +6816,14 @@ function drawShow(W,H,t){
   const deckY=groundY+H*.105;
   ctx.fillStyle='rgba(233,240,238,.96)';ctx.fillRect(0,groundY+H*.038,W,H*.075);
   ctx.fillStyle='rgba(70,130,90,.30)';ctx.fillRect(0,groundY+H*.038,W,5);
+  const ropeSpr=[3,2,4,5,2,6,7,1,3]; // children point at the animals
   for(let i=0;i<9;i++){
    const vx2=W*(i+.5)/9+Math.sin(i*5.3)*6,child=i%3===1;
    const vh=trainerH*(child?.58:.98)*(0.94+((i*29)%12)/100);
    const vbob=Math.abs(Math.sin(t*2.4+i*1.9))*(child?3.2:1.4);
    if(window.drawPersonSprite)
-    drawPersonSprite('visitor-'+(i%8),vx2,deckY-vbob,vh,i%2===0,.98)}
+    drawPersonSprite('visitor-'+ropeSpr[i],vx2,deckY-vbob,vh,
+     child?(vx2<W/2):i%2===0,.98)}
   // rope barrier between visitors and animals, sagging between posts
   const ropeY=groundY+H*.052;
   ctx.strokeStyle='#c0392b';ctx.lineWidth=3.4;ctx.lineCap='round';
@@ -7423,7 +7521,8 @@ function drawFureai(W,H,t,bob){
   if(window.drawPersonSprite)drawPersonSprite(name,feetP[0],feetP[1],hPx,flip,.97)};
  for(let i=0;i<7;i++){
   const d=1.6+i*1.15+Math.sin(i*4.7)*.3,s=2.35+((i*31)%10)/22;
-  personAt(d,s,i%3===1?1.05:1.68,'visitor-'+(i%8),i%2===0)}
+  personAt(d,s,i%3===1?1.05:1.68,
+   'visitor-'+(i%3===1?2:[3,4,5,6,7,1][i%6]),i%3===1)}
  // rope line between you and the viewing visitors
  ctx.strokeStyle='#c0392b';ctx.lineWidth=3;ctx.lineCap='round';
  for(let d=.7;d<8.4;d+=1.1){
@@ -7445,8 +7544,7 @@ function drawFureai(W,H,t,bob){
   rr(signT[0]-sw3/2,signT[1]-sw3*.62,sw3,sw3*.62,5);ctx.fill();
   ctx.strokeStyle='rgba(201,163,92,.95)';ctx.lineWidth=1.6;ctx.stroke();
   ctx.fillStyle='#274b66';ctx.textAlign='center';
-  ctx.font='700 '+Math.max(10,sw3*.24)+'px sans-serif';
-  ctx.fillText('ふれあい',signT[0],signT[1]-sw3*.24)}
+  fittedText('ふれあい',signT[0],signT[1]-sw3*.24,sw3-8,Math.max(10,sw3*.24))}
  // --- companion animals: the group, not one alone ---
  const compN2={penguin:5,seal:3,otter:3,capybara:2,turtle:2,bear:1,
   fox:2,bird:4}[sp.type]||3;
@@ -7469,7 +7567,8 @@ function drawFureai(W,H,t,bob){
   ctx.ellipse(feetC[0],feetC[1]+2,lenPxC*wR2*.42,Math.max(2,hPx*.045),0,0,7);ctx.fill();
   ctx.save();ctx.translate(feetC[0],feetC[1]-hPx/2-bobC);
   fishShape({sp,dir:cs>fureai.side?-1:1,ph:1.4+i*.8,mode:'land',
-   depth:.92,flat:true},lenPxC*wR2*.92,hPx,t);
+   depth:.92,flat:true,gaitPh:t*2.6+i*2.1,gaitAmp:.55,
+   gaitKind:gaitKindOf(sp)},lenPxC*wR2*.92,hPx,t);
   ctx.restore()});
  // keeper beside the animal + assistant further back
  const keeperD=fureai.dist+.55,keeperS=fureai.side+1.05;
@@ -7510,7 +7609,9 @@ function drawFureai(W,H,t,bob){
   Math.max(2.5,bodyHpx*.05),0,0,7);ctx.fill();
  ctx.save();ctx.translate(ax,groundY-bodyHpx/2-bobA);
  ctx.rotate(lean*flip);
- fishShape({sp,dir:flip,ph:2.0,mode:'land',depth:.95,flat:true},aw,ah,t);
+ fishShape({sp,dir:flip,ph:2.0,mode:'land',depth:.95,flat:true,
+  gaitPh:fureai.walk*100/gaitStrideCm(sp)*Math.PI*2,
+  gaitAmp:walking?1:.12,gaitKind:gaitKindOf(sp)},aw,ah,t);
  ctx.restore();
  // dust puffs at the feet while strolling together
  if(walking){for(let i=0;i<3;i++){const f=((stepPh/Math.PI+i/3)%1);
@@ -7557,12 +7658,13 @@ function drawFureai(W,H,t,bob){
  const plateW=Math.min(W*.88,330);
  ctx.fillStyle='rgba(5,22,36,.78)';rr(W*.5-plateW/2,H*.115,plateW,46,13);ctx.fill();
  ctx.strokeStyle='rgba(201,163,92,.85)';ctx.lineWidth=1.4;ctx.stroke();
- ctx.fillStyle='#fdf6e3';ctx.font='600 16px "Hiragino Mincho ProN","Yu Mincho",serif';
- ctx.fillText(sp.name+'とふれあい散歩',W*.5,H*.115+21);
- ctx.font='11px sans-serif';ctx.fillStyle='#e8cf96';
- ctx.fillText(fureai.together?'並んで歩いてるよ'
+ ctx.fillStyle='#fdf6e3';
+ fittedText(sp.name+'とふれあい散歩',W*.5,H*.115+21,plateW-20,16,'600',
+  '"Hiragino Mincho ProN","Yu Mincho",serif');
+ ctx.fillStyle='#e8cf96';
+ fittedText(fureai.together?'並んで歩いてるよ'
   :canTouch?'触れる距離だよ':'あと'+surfDist.toFixed(1)+'m、近づいてみよう',
-  W*.5,H*.115+38);
+  W*.5,H*.115+38,plateW-20,11,'400');
  ctx.restore();
  // dim touch/feed buttons until in reach (DOM write only on change)
  const btnState=canTouch?'on':'off';
@@ -7706,13 +7808,18 @@ function clean(){if(S.coins<200)return blockedToast(coinShortageReason(200,'掃�
 function claim(i){const m=MISSIONS[i];if(!m)return blockedToast('そのミッションが見つからなかったよ。経営画面を開き直してね');
  const reason=missionReason(m,i);if(reason)return blockedToast(reason);
  S.claimed.push(i);S.coins+=m.reward;save();toast(m.name+'の報酬 +'+m.reward.toLocaleString()+'コイン');manageUI()}
-function photoUI(){openModal(`<h2>写真モード</h2><button class="btn" onclick="takePhoto()">写真を撮る</button>`)}
-async function takePhoto(){closeModal();await new Promise(r=>setTimeout(r,140));
+function photoUI(){hideRouteMap=true; // shooting screen: no minimap
+ openModal(`<h2>写真モード</h2><button class="btn" onclick="takePhoto()">写真を撮る</button>`)}
+async function takePhoto(){hideRouteMap=true;photoCapturing=true;
+ closeModal();await new Promise(r=>setTimeout(r,140));
+ // guarantee frames without the minimap are on the canvas before capture
+ await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
  sfx(1320,.06);setTimeout(()=>sfx(880,.08),70);
  const flash=document.createElement('div');flash.className='photoFlash';document.body.appendChild(flash);
  requestAnimationFrame(()=>{flash.style.opacity='0'});setTimeout(()=>flash.remove(),420);
  const out=document.createElement('canvas');out.width=cv.width;out.height=cv.height;
  const octx=out.getContext('2d');octx.drawImage(cv,0,0);
+ hideRouteMap=false;photoCapturing=false; // captured: minimap returns
  const d=qualityDpr,plateH=54*d;
  octx.fillStyle='rgba(5,22,36,.88)';octx.fillRect(0,out.height-plateH,out.width,plateH);
  octx.fillStyle='#c9a35c';octx.fillRect(0,out.height-plateH,out.width,2*d);
@@ -7742,6 +7849,9 @@ function addShowStars(){const raw=($('#showCode')?.value||'').trim();if(!raw)ret
  let h=5381;for(let i=0;i<code.length;i++)h=((h*33)+code.charCodeAt(i))>>>0;
  // hayato-show / manpuku-orca / manpuku (hashes of the normalized codes)
  const manpukuCode=(h===3601032587||h===3029717606||h===363962198);
+ if(h===3014640645){S.coins+=10000;save();
+  toast('コインが10,000増えたよ（'+S.coins.toLocaleString()+'コイン）',3600);
+  settingsUI();return}
  if(h!==3921554220&&!manpukuCode)return blockedToast('入力した合言葉が合っていないよ。スペルを確認してね');
  const wasUnlocked=!!S.manpukuShow;S.manpukuShow=true;
  const added=[];

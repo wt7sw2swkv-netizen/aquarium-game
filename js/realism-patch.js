@@ -249,14 +249,18 @@ function drawVisitorsReal(W,H,t,pxPerCm){
  const n=Math.max(4,Math.min(8,Math.round(3+density*5)));
  const people=slots.slice(0,n).sort((a,b)=>b.row-a.row||a.x-b.x);
  const scale=pxPerCm||.55;
- const backSprites=[0,2,1,4,6,3,5,7];
+ // sprite follows the slot's action: pointing children point INTO the
+ // tank (arm toward tank centre), phone slot photographs it, the rest
+ // stand naturally. Backs to camera, facing the tank.
+ const naturalSpr=[3,4,5,6,7,3,4,5];
  people.forEach((p,i)=>{
   const rowScale=p.row?0.84:1, base=H+(p.row?-7:5);
   const hop=p.child?Math.pow(Math.max(0,Math.sin(t*2.7+i*2.3)),3)*7:0;
   const x=W*p.x+Math.sin(t*.42+i*1.7)*4,h=p.cm*scale*rowScale;
   const bob=Math.sin(t*1.6+i)*1.2-hop;
-  // visitors face the tank (backs to the camera), never camera-facing
-  if(window.drawPersonSprite&&drawPersonSprite('visitor-back-'+backSprites[i%backSprites.length],x,base+bob,h,i%2===0,p.row?.93:.97)){
+  const spr=p.point?2:p.phone?1:naturalSpr[i%naturalSpr.length];
+  const flip=p.point?p.x>.5:i%2===0;
+  if(window.drawPersonSprite&&drawPersonSprite('visitor-back-'+spr,x,base+bob,h,flip,p.row?.93:.97)){
    if(night>.05&&p.phone&&window.drawGlow)drawGlow(x+h*.20,base-h*.62,h*.17,.42*night);
    return}
   ctx.save();ctx.translate(x,base+bob);ctx.globalAlpha=p.row?.93:.96;
