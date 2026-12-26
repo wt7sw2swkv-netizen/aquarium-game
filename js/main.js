@@ -238,9 +238,10 @@ const areaIndex=id=>AREAS.findIndex(a=>a.id===id);
 // so sitting faces the glass front-on with the fish in view. (It used to
 // sit 2.75m past the tank, so you faced the wall and the name plate.)
 const BENCHES=AREA_POS.map((rp,i)=>({area:i,rp,
- // Antarctic (i=6): the seat is a cafe chair across from the tank, in
- // the rest cafe on the opposite (left) side; others are corridor benches
- x:i===6?-3.15:-slotSide(i)*1.85,
+ // Antarctic (i=6): its tank is on the LEFT (slotSide(6)=-1), so the
+ // seat is a cafe chair across from it in the rest cafe on the opposite
+ // (right, +x) side; others are corridor benches
+ x:i===6?4.35:-slotSide(i)*1.85,
  z:i===6?routeZ(rp)-.77:routeZ(rp),side:slotSide(i),
  tx:slotSide(i)*2.1,tz:routeZ(rp)})); // target: centre of that tank's glass
 // ===== Free-walk geometry: move sideways everywhere, not just up/down =====
@@ -257,17 +258,20 @@ function latLimitAt(p){
  if(p<-.92)return lerp(7.60,.82,smooth01((p+1.70)/.78)); // funnel to the doors
  if(p<-.30)return lerp(.82,WALK_LAT_MAX,smooth01((p+.92)/.62)); // lobby opens up
  return WALK_LAT_MAX}                 // corridors, stairs, shop alike
-// Rest cafe opposite the Antarctic tank: an alcove through the left
-// wall (opening z 31.3..34.1, room x -5.35..-2.65, z 30.7..34.7), so
-// the leftward limit opens up only while you are in front of / inside it.
-const CAFE={x0:-5.35,x1:-2.65,z0:30.70,z1:34.70,open0:31.30,open1:34.10};
-function latMinAt(p){
- const base=-latLimitAt(p);
+// Rest cafe opposite the Antarctic tank. The Antarctic tank occupies
+// the LEFT wall (slotSide(6)=-1, glass x=-1.82..-2.65, interior behind
+// it), so the cafe must be an alcove through the RIGHT wall (opening
+// z 31.3..34.1, room x 2.65..5.35, z 30.7..34.7); putting it on the
+// left placed it inside the Antarctic tank volume. The rightward
+// limit opens up only while you are in front of / inside it.
+const CAFE={x0:2.65,x1:5.35,z0:30.70,z1:34.70,open0:31.30,open1:34.10};
+const latMinAt=p=>-latLimitAt(p);
+function latMaxAt(p){
+ const base=latLimitAt(p);
  if(p<6.60||p>7.57)return base;
- if(p<6.82)return lerp(base,-3.15,smooth01((p-6.60)/.22));
- if(p>7.36)return lerp(-3.15,base,smooth01((p-7.36)/.21));
- return -3.15}                        // camX -4.88m, at the cafe counter
-const latMaxAt=p=>latLimitAt(p);
+ if(p<6.82)return lerp(base,3.15,smooth01((p-6.60)/.22));
+ if(p>7.36)return lerp(3.15,base,smooth01((p-7.36)/.21));
+ return 3.15}                         // camX +4.88m, at the cafe counter
 const routeDeriv=p=>(p>3.82&&p<4.48)?STAIR_RUN/.66:4.2; // world metres per route unit
 function routeZInv(z){const zA=3.82*4.2,zB=4.48*4.2+STAIR_EXTRA;
  if(z<=zA)return z/4.2;if(z>=zB)return (z-STAIR_EXTRA)/4.2;
@@ -286,11 +290,12 @@ function walkInputVector(fwd,strafe,yawA){
 const WALK_OBSTACLES=[
  ...BENCHES.filter(b=>b.area!==6).map(b=>{const sd=b.x<0?-1:1;
   return [Math.min(sd*1.52,sd*2.22),Math.max(sd*1.52,sd*2.22),b.z-.88,b.z+.88]}),
- // rest cafe: counter, two tables, side walls, and the solid left-wall
- // segments either side of the cafe opening (slide round the corners)
- [-5.35,-4.85,31.05,34.35],[-4.13,-3.37,31.57,32.33],[-4.13,-3.37,33.17,33.93],
- [-5.35,-2.65,30.55,30.85],[-5.35,-2.65,34.55,34.85],
- [-5.35,-2.60,29.50,31.30],[-5.35,-2.60,34.10,36.20],
+ // rest cafe (right wall, opposite the Antarctic tank): counter, two
+ // tables, side walls, and the solid right-wall segments either side
+ // of the cafe opening (slide round the corners)
+ [4.85,5.35,31.05,34.35],[3.37,4.13,31.57,32.33],[3.37,4.13,33.17,33.93],
+ [2.65,5.35,30.55,30.85],[2.65,5.35,34.55,34.85],
+ [2.60,5.35,29.50,31.30],[2.60,5.35,34.10,36.20],
  [-2.22,-1.52,-4.18,-2.42],                       // lobby bench
  ...AREA_POS.flatMap((rp,i)=>{const sd=slotSide(i),z=routeZ(rp);return [
   [sd*2.25-.30,sd*2.25+.30,z-2.85,z-2.25],        // planters
@@ -1468,14 +1473,14 @@ function drawCorridor(W,H,t){
   floorTexture(z0,z1,fy);
   // route ribbon stops at the shop threshold; inside, wood floor takes over
   routeGuide(z0,zone.id==='D'?SHOP_ARCH_Z-.15:z1,fy);
-  const wallSegs=side=>(zone.id==='D'&&side<0)
-   ?[[z0,CAFE.open0],[CAFE.open1,z1]]:[[z0,z1]]; // cafe opening, left wall
-  const inCafeOpen=(side,za,zb)=>zone.id==='D'&&side<0&&za<CAFE.open1&&zb>CAFE.open0;
+  const wallSegs=side=>(zone.id==='D'&&side>0)
+   ?[[z0,CAFE.open0],[CAFE.open1,z1]]:[[z0,z1]]; // cafe opening, right wall
+  const inCafeOpen=(side,za,zb)=>zone.id==='D'&&side>0&&za<CAFE.open1&&zb>CAFE.open0;
   [-1,1].forEach(side=>{
    const wg=ctx.createLinearGradient(side<0?0:W,0,vx,0);
    wg.addColorStop(0,'#071a2c');wg.addColorStop(1,'#184263');
    wallSegs(side).forEach(([za,zb])=>wallPanel(side,za,zb,fy,ceilY,wg));
-   if(zone.id==='D'&&side<0)wallPanel(side,CAFE.open0,CAFE.open1,fy+3.05,ceilY,wg);
+   if(zone.id==='D'&&side>0)wallPanel(side,CAFE.open0,CAFE.open1,fy+3.05,ceilY,wg);
    // recessed upper panels with bevel light/shadow, alternating very
    // slightly so the wall reads as fitted stone/metal panels, not paint
    for(let z=Math.floor(z0/2.1)*2.1,bay=0;z<z1;z+=2.1,bay++){
@@ -2693,17 +2698,18 @@ function drawCorridor(W,H,t){
    if(os.length>=3)shopQuads.push({pts:os.map(q=>[q[0],q[1]])})}
 
   // ===== 休憩カフェ: rest cafe opposite the Antarctic tank =====
-  // Alcove through the left wall: warm wood floor, counter with cake
+  // Alcove through the RIGHT wall (tank is on the left): warm wood
+  // floor, counter with cake
   // display and menu board, two round tables with chairs (the near
   // chair is sittable, facing the penguins), pendant lights, a manpuku
   // plush on the counter. From the corridor the interior is clipped to
   // the opening so the back wall never paints over the hall wall; from
   // inside, the opening is a real hole and the tank shows through it.
   {
-   const cOpen=[[-2.65,fy,CAFE.open0],[-2.65,fy,CAFE.open1],
-                [-2.65,fy+3.05,CAFE.open1],[-2.65,fy+3.05,CAFE.open0]];
+   const cOpen=[[2.65,fy,CAFE.open0],[2.65,fy,CAFE.open1],
+                [2.65,fy+3.05,CAFE.open1],[2.65,fy+3.05,CAFE.open0]];
    const cOs=clipCam(cOpen).map(projC);
-   const fromCorridor=camX>-2.55;
+   const fromCorridor=camX<2.55;
    ctx.save();
    if(fromCorridor&&cOs.length>=3){ctx.beginPath();
     cOs.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));
@@ -2711,35 +2717,35 @@ function drawCorridor(W,H,t){
    // shell: wood floor, warm walls, ceiling
    poly([[CAFE.x0,fy+.012,CAFE.z0],[CAFE.x1,fy+.012,CAFE.z0],
          [CAFE.x1,fy+.012,CAFE.z1],[CAFE.x0,fy+.012,CAFE.z1]],'rgba(158,116,72,.98)');
-   for(let x=-5.1;x<-2.65;x+=.42)
+   for(let x=2.9;x<5.35;x+=.42)
     line3([x,fy+.016,CAFE.z0],[x,fy+.016,CAFE.z1],'rgba(96,64,32,.40)',1.1);
-   poly([[CAFE.x0,fy,CAFE.z0],[CAFE.x0,fy,CAFE.z1],
-         [CAFE.x0,fy+3.30,CAFE.z1],[CAFE.x0,fy+3.30,CAFE.z0]],'rgba(240,228,206,.98)');
+   poly([[CAFE.x1,fy,CAFE.z0],[CAFE.x1,fy,CAFE.z1],
+         [CAFE.x1,fy+3.30,CAFE.z1],[CAFE.x1,fy+3.30,CAFE.z0]],'rgba(240,228,206,.98)');
    [CAFE.z0,CAFE.z1].forEach(zz=>poly(
     [[CAFE.x0,fy,zz],[CAFE.x1,fy,zz],[CAFE.x1,fy+3.30,zz],[CAFE.x0,fy+3.30,zz]],
     'rgba(232,216,190,.98)'));
    poly([[CAFE.x0,fy+3.30,CAFE.z0],[CAFE.x1,fy+3.30,CAFE.z0],
          [CAFE.x1,fy+3.30,CAFE.z1],[CAFE.x0,fy+3.30,CAFE.z1]],'rgba(250,244,230,.98)');
    // wainscot + picture rail on the back wall
-   poly([[CAFE.x0+.02,fy,CAFE.z0],[CAFE.x0+.02,fy,CAFE.z1],
-         [CAFE.x0+.02,fy+.92,CAFE.z1],[CAFE.x0+.02,fy+.92,CAFE.z0]],'rgba(122,86,50,.95)');
-   line3([CAFE.x0+.03,fy+.94,CAFE.z0],[CAFE.x0+.03,fy+.94,CAFE.z1],'rgba(201,163,92,.8)',2.2);
+   poly([[CAFE.x1-.02,fy,CAFE.z0],[CAFE.x1-.02,fy,CAFE.z1],
+         [CAFE.x1-.02,fy+.92,CAFE.z1],[CAFE.x1-.02,fy+.92,CAFE.z0]],'rgba(122,86,50,.95)');
+   line3([CAFE.x1-.03,fy+.94,CAFE.z0],[CAFE.x1-.03,fy+.94,CAFE.z1],'rgba(201,163,92,.8)',2.2);
    // counter along the back wall + top slab + cake display case
-   box(-5.35,-4.85,fy,fy+1.02,31.05,34.35,'#5a3d22','#4a3018','#6b4a2a');
-   box(-5.40,-4.78,fy+1.02,fy+1.09,30.98,34.42,'#8a653c','#75522e','#a37a48');
-   [.45,.72].forEach(hy=>line3([-4.83,fy+hy,31.15],[-4.83,fy+hy,34.25],
+   box(4.85,5.35,fy,fy+1.02,31.05,34.35,'#5a3d22','#4a3018','#6b4a2a');
+   box(4.78,5.40,fy+1.02,fy+1.09,30.98,34.42,'#8a653c','#75522e','#a37a48');
+   [.45,.72].forEach(hy=>line3([4.83,fy+hy,31.15],[4.83,fy+hy,34.25],
     'rgba(232,207,150,.45)',1.6));
-   box(-5.28,-4.92,fy+1.09,fy+1.62,32.15,33.25,'rgba(190,228,250,.30)',
+   box(4.92,5.28,fy+1.09,fy+1.62,32.15,33.25,'rgba(190,228,250,.30)',
     'rgba(160,210,240,.22)','rgba(220,245,255,.35)');
    [[32.38,'#f2c4ce'],[32.70,'#f6d9a8'],[33.02,'#cde8d8']].forEach(([zz,c])=>
-    giftBox(-5.10,fy+1.12,zz,.26,.20,.24,c,c));
-   plush(-5.08,fy+1.09,33.85,.40); // manpuku plush watching the counter
-   paperBag(-5.08,fy+1.09,31.45,.28,.38,.22);
+    giftBox(5.10,fy+1.12,zz,.26,.20,.24,c,c));
+   plush(5.08,fy+1.09,33.85,.40); // manpuku plush watching the counter
+   paperBag(5.08,fy+1.09,31.45,.28,.38,.22);
    // menu board on the back wall
-   poly([[CAFE.x0+.04,fy+1.78,31.55],[CAFE.x0+.04,fy+1.78,33.85],
-         [CAFE.x0+.04,fy+2.78,33.85],[CAFE.x0+.04,fy+2.78,31.55]],
+   poly([[CAFE.x1-.04,fy+1.78,31.55],[CAFE.x1-.04,fy+1.78,33.85],
+         [CAFE.x1-.04,fy+2.78,33.85],[CAFE.x1-.04,fy+2.78,31.55]],
     'rgba(24,42,60,.97)','rgba(201,163,92,.9)',2);
-   const menuC=proj([CAFE.x0+.06,fy+2.28,32.70]);
+   const menuC=proj([CAFE.x1-.06,fy+2.28,32.70]);
    if(menuC&&menuC[2]>34){ctx.save();ctx.textAlign='center';
     ctx.fillStyle='#fdf6e3';ctx.font='700 '+Math.max(10,.30*menuC[2])+'px sans-serif';
     ctx.fillText('カフェメニュー',menuC[0],menuC[1]-.34*menuC[2]);
@@ -2748,7 +2754,7 @@ function drawCorridor(W,H,t){
     ctx.fillText('満腹シャチケーキ 780',menuC[0],menuC[1]+.34*menuC[2]);
     ctx.restore()}
    // two round tables with chairs, cups and a small cake
-   [[-3.75,31.95],[-3.75,33.55]].forEach(([tx,tz],ti)=>{
+   [[3.75,31.95],[3.75,33.55]].forEach(([tx,tz],ti)=>{
     const tc=proj([tx,fy+.74,tz]);
     line3([tx,fy,tz],[tx,fy+.72,tz],'#3a2c1c',3.4);
     if(tc){ctx.save();ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();
@@ -2766,7 +2772,8 @@ function drawCorridor(W,H,t){
      ctx.lineTo(tc[0]+.22*tc[2],tc[1]-.01*tc[2]);
      ctx.lineTo(tc[0]+.15*tc[2],tc[1]-.13*tc[2]);ctx.closePath();ctx.fill();
      ctx.restore()}
-    // chairs east (sittable side) and west of each table
+    // chairs east (near table's east chair is the sittable one, facing
+    // the penguins across the corridor) and west of each table
     [[tx+.60,tz,1],[tx-.60,tz,-1]].forEach(([cx,cz,dir])=>{
      box(cx-.21,cx+.21,fy+.44,fy+.50,cz-.21,cz+.21,'#7a5632','#654626','#8a653c');
      box(cx+dir*.17,cx+dir*.23,fy+.50,fy+1.02,cz-.21,cz+.21,
@@ -2774,7 +2781,7 @@ function drawCorridor(W,H,t){
      [[-.17,-.17],[.17,-.17],[-.17,.17],[.17,.17]].forEach(([ox,oz])=>
       line3([cx+ox,fy,cz+oz],[cx+ox,fy+.44,cz+oz],'#3a2c1c',2.4))})});
    // pendant lights over the tables + counter
-   [[-3.75,31.95],[-3.75,33.55],[-5.0,32.70]].forEach(([x,z])=>{
+   [[3.75,31.95],[3.75,33.55],[5.0,32.70]].forEach(([x,z])=>{
     line3([x,fy+3.30,z],[x,fy+2.42,z],'rgba(60,45,25,.85)',2);
     const lp=proj([x,fy+2.34,z]);
     if(lp){drawGlow(lp[0],lp[1],.66*lp[2],.95);
@@ -2784,7 +2791,7 @@ function drawCorridor(W,H,t){
      ctx.closePath();ctx.fill();ctx.fillStyle='#ffe9b8';ctx.beginPath();
      ctx.ellipse(lp[0],lp[1]+1,.14*lp[2],.033*lp[2],0,0,7);ctx.fill();ctx.restore()}});
    // plant in the far corner
-   const cpl=proj([-3.05,fy,34.35]);
+   const cpl=proj([3.05,fy,34.35]);
    if(cpl&&cpl[2]>24){const s2=cpl[2];ctx.save();
     ctx.fillStyle='#546a78';ctx.beginPath();
     ctx.moveTo(cpl[0]-.20*s2,cpl[1]-.40*s2);ctx.lineTo(cpl[0]+.20*s2,cpl[1]-.40*s2);
@@ -2799,12 +2806,12 @@ function drawCorridor(W,H,t){
     ctx.restore()}
    ctx.restore();
    // opening frame + sign (corridor side)
-   [CAFE.open0,CAFE.open1].forEach(zz=>box(-2.78,-2.58,fy,fy+3.05,zz-.09,zz+.09,
+   [CAFE.open0,CAFE.open1].forEach(zz=>box(2.58,2.78,fy,fy+3.05,zz-.09,zz+.09,
     '#5a3d22','#4a3018','#6b4a2a'));
-   box(-2.78,-2.58,fy+3.05,fy+3.30,CAFE.open0-.09,CAFE.open1+.09,
+   box(2.58,2.78,fy+3.05,fy+3.30,CAFE.open0-.09,CAFE.open1+.09,
     '#5a3d22','#4a3018','#6b4a2a');
    if(fromCorridor){
-    const cs=proj([-2.56,fy+3.42,32.70]);
+    const cs=proj([2.56,fy+3.42,32.70]);
     if(cs&&cs[2]>24){ctx.save();ctx.textAlign='center';
      const sw2=Math.min(280,1.45*cs[2]),sh2=Math.max(32,.48*cs[2]);
      ctx.fillStyle='rgba(58,38,20,.97)';rr(cs[0]-sw2/2,cs[1]-sh2/2,sw2,sh2,10);ctx.fill();
@@ -2818,7 +2825,7 @@ function drawCorridor(W,H,t){
  for(let z=Math.ceil((camZ-11)/2.1)*2.1;z<Math.min(z1,camZ+11);z+=2.1){
   if(z<z0||zone.stairs||(zone.id==='D'&&z>SHOP_ARCH_Z-.4))continue;
   [-1,1].forEach(side=>{
-   if(zone.id==='D'&&side<0&&z>30.9&&z<34.5)return; // cafe opening
+   if(zone.id==='D'&&side>0&&z>30.9&&z<34.5)return; // cafe opening
    const cx=side*(wallX-.30);
    // side faces first, then the corridor-facing front: a real pilaster
    poly([[cx,fy,z-.16],[side*wallX,fy,z-.16],[side*wallX,ceilY,z-.16],[cx,ceilY,z-.16]],
