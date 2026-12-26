@@ -8,7 +8,7 @@ const EXACT=['coral-0','coral-1','coral-11','coral-12','coral-13','coral-14','co
 'antarctic-17','river-4','river-18',
 'river-0','river-1','river-2','river-3','river-6','river-7','river-14','river-20','fresh-5','fresh-9','fresh-11','fresh-15','fresh-18',
 'coral-2','coral-3','coral-6','coral-9','coral-10','coral-21','pacific-6','pacific-8','pacific-9','pacific-10','pacific-11','pacific-19',
-'arctic-3','arctic-10','arctic-11','arctic-12','arctic-14','antarctic-7','antarctic-14','antarctic-15'];
+'arctic-2','arctic-3','arctic-7','arctic-8','arctic-10','arctic-11','arctic-12','arctic-14','antarctic-6','antarctic-7','antarctic-8','antarctic-9','antarctic-14','antarctic-15'];
 const imgCache={};
 const EXACT_SET=new Set(EXACT);
 const spriteMemo=new Map();
@@ -31,7 +31,7 @@ function spriteFor(sp,mode){
  const r=spriteForRaw(sp,mode); spriteMemo.set(mk,r); return r}
 function spriteForRaw(sp,mode){
  if(sp.area==='deep')return sp.id; // all 20 deep species have dedicated photoreal sprites
- if(sp.type==='penguin')return mode==='land'?(sp.id==='antarctic-1'?'antarctic-1-land':'antarctic-0-land'):'antarctic-0-swim';
+ if(sp.type==='penguin')return sp.id+(mode==='land'?'-land':'-swim'); // all 6 penguins: dedicated land+swim sprites
  if(EXACT_SET.has(sp.id))return sp.id;
  const t=sp.type;
  if(t==='seal')return 'arctic-9';
@@ -91,7 +91,7 @@ window.preloadTrainers=function(){['trainer-signal','trainer-swim','trainer-ride
  .forEach(n=>img('assets/sprites/'+n+'.webp'))};
 window.drawPhotoSprite=function(e,w,h,t){
  const name=e.manpuku?'manpuku-orca':spriteFor(e.sp,e.mode);if(!name)return false;
- const im=img('assets/sprites/'+name+'.webp'+(e.manpuku?'?v=28':''));
+ const im=img('assets/sprites/'+name+'.webp?v=33');
  if(!im.complete||!im.naturalWidth)return false;
  const exact=!!e.manpuku||EXACT_SET.has(e.sp.id)||e.sp.type==='penguin';
  const ar=im.naturalWidth/im.naturalHeight;
@@ -175,8 +175,8 @@ window.drawPhotoDecor=function(name,t){
 const origSpeciesArt=window.speciesArt;
 window.speciesArt=function(sp,got){
  const name=spriteFor(sp,'water');
- if(name&&got)return '<img loading="lazy" decoding="async" src="assets/sprites/'+name+'.webp" alt="" style="width:100%;height:74px;object-fit:contain;background:linear-gradient(#7fd0ee,#146b9c);border-radius:11px;display:block">';
- if(name&&!got)return '<img loading="lazy" decoding="async" src="assets/sprites/'+name+'.webp" alt="" style="width:100%;height:74px;object-fit:contain;background:linear-gradient(#7fd0ee,#146b9c);border-radius:11px;display:block;filter:brightness(0) opacity(.55)">';
+ if(name&&got)return '<img loading="lazy" decoding="async" src="assets/sprites/'+name+'.webp?v=33" alt="" style="width:100%;height:74px;object-fit:contain;background:linear-gradient(#7fd0ee,#146b9c);border-radius:11px;display:block">';
+ if(name&&!got)return '<img loading="lazy" decoding="async" src="assets/sprites/'+name+'.webp?v=33" alt="" style="width:100%;height:74px;object-fit:contain;background:linear-gradient(#7fd0ee,#146b9c);border-radius:11px;display:block;filter:brightness(0) opacity(.55)">';
  return origSpeciesArt?origSpeciesArt(sp,got):'';
 };
 const origDecorIcon=window.decorIcon;
@@ -198,7 +198,7 @@ window.preloadArea=function(areaId){window.preloadPeople();
  if(BG[areaId])img(BG[areaId]);
  let owned=window.__ownedForPreload||{};
  (window.SPECIES||[]).filter(s=>s.area===areaId&&owned[s.id]>0).forEach(s=>{
-  const n=spriteFor(s,'water');if(n)img('assets/sprites/'+n+'.webp');
-  const n2=spriteFor(s,'land');if(n2&&n2!==n)img('assets/sprites/'+n2+'.webp')});
+  const n=spriteFor(s,'water');if(n)img('assets/sprites/'+n+'.webp?v=33');
+  const n2=spriteFor(s,'land');if(n2&&n2!==n)img('assets/sprites/'+n2+'.webp?v=33')});
 };
 })();
