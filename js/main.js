@@ -269,7 +269,7 @@ function setArea(id,saveIt=true){if(cur===id)return;cur=id;S.area=cur;spawn();
  const nx=AREAS[areaIndex(cur)+1],pv=AREAS[areaIndex(cur)-1];
  const idle=window.requestIdleCallback||(f=>setTimeout(f,600));
  idle(()=>{if(nx&&window.preloadArea)preloadArea(nx.id);if(pv&&window.preloadArea)preloadArea(pv.id)},{timeout:2500});
- if(saveIt)save();renderHead()}
+ if(saveIt)save();renderHead();setTimeout(()=>{if(cur===id)showVisitorSpeech()},900)}
 let _ownedCache=null,_ownedByArea=null,_decorCache=null;
 function invalidateOwned(){_ownedCache=null;_ownedByArea=null;_decorCache=null;
  window.__ownedForPreload=S.owned}
@@ -3945,7 +3945,30 @@ function tutorial(i){S.tutorial=1;save();openModal(`<h2>${tut[i][0]}（${i+1}/4�
 $('#nameBtn').onclick=settingsUI;$('#dayBtn').onclick=()=>{S.night=!S.night;save()};
 $('#soundBtn').onclick=()=>{audio();toggleMute();closeModal()};
 // visitors / economy tick + speech
-const speeches=['ペンギンかわいい！','ジンベエザメ大きい！','チンアナゴいた！','また来たいね','ショー楽しみ！'];
+// Visitor comments matched to the area the player is in: atmosphere lines
+// per area, plus lines naming a creature that is actually in that tank.
+const AREA_SPEECHES={
+ river:['清流の音、落ち着くね','水が透き通ってる！','川の魚って、すばやいね','石の陰に何かいるかも','森の匂いがしそう','渓流みたいで涼しいね','小さい魚、群れてる！','ここ、ずっと見てられる'],
+ fresh:['熱帯の水辺みたい！','水草の緑がきれいだね','カラフルな魚が多いね','ゆったり泳いでるね','岸辺で休んでる子がいる','暖かい国の川みたい','小さい魚がきらきらしてる','流木の陰、落ち着くのかな'],
+ coral:['サンゴ礁、色がすごい！','海の中にいるみたい','小さい魚がたくさん！','イソギンチャク、ゆらゆらしてる','青い海、気持ちいいね','砂の上にも何かいるかも','隠れてる子を探そう','写真撮りたくなるね'],
+ pacific:['大きな海だね…！','青が深くて吸い込まれそう','大きい魚、迫力あるね','群れで泳ぐとすごいね','水面の光がきれい','こんなに広い水槽、初めて','遠くまで見渡せるね','ゆったり回遊してる'],
+ deep:['真っ暗でドキドキする…','光ってる！発光してるね','深海の生き物、形が不思議','静かで神秘的だね','目が光って見えた！','こんな深い海に住んでるんだ','ゆっくり漂ってるね','ちょっと怖いけど見ちゃう'],
+ arctic:['流氷の海だ、寒そう！','氷の上でのんびりしてる','白い世界がまぶしいね','冷たい海の生き物だね','氷の割れ目から顔出してる','北極ってこんな感じなんだ','もふもふで暖かそう','水の中、冷たそう…'],
+ antarctic:['氷棚が大きくて圧倒される','雪山まで見えるね','白と青のコントラストがきれい','氷の上でくつろいでるね','泳ぐとすごく速いね','南極の海は冷たそう','ぽてぽて歩いてる、かわいい','ここだけ冬みたいだね']};
+let _lastSpeech='',_lastSpeechAt=0;
+function visitorSpeech(){const pool=[...(AREA_SPEECHES[cur]||[])];
+ const owned=ownedInArea(cur);
+ if(owned.length){const sp=owned[Math.floor(Math.random()*owned.length)];
+  pool.push('あ、'+sp.name+'だ！',sp.name+'見つけた！',sp.name+'、こっち来た！',sp.name+'、かわいいね')}
+ else pool.push('この水槽、次は何が来るのかな','早く生き物が見たいね');
+ if(S.night)pool.push('夜の水槽、雰囲気あるね');
+ let i=Math.floor(Math.random()*pool.length);
+ if(pool[i]===_lastSpeech&&pool.length>1)i=(i+1)%pool.length;
+ _lastSpeech=pool[i];return _lastSpeech}
+function showVisitorSpeech(){const bb=$('#bubble');if(!bb||showAnim||fureai)return;
+ if(Date.now()-_lastSpeechAt<8000)return;_lastSpeechAt=Date.now();
+ bb.textContent=visitorSpeech();bb.style.opacity=1;
+ clearTimeout(showVisitorSpeech._t);showVisitorSpeech._t=setTimeout(()=>bb.style.opacity=0,4200)}
 setInterval(()=>{if(document.hidden)return;
  const gain=Math.round((S.admission/100)*(1+S.decor.length*.08)*(S.happy/70));
  S.coins+=gain;S.visitors+=Math.max(1,Math.round(gain/3));
@@ -3953,8 +3976,7 @@ setInterval(()=>{if(document.hidden)return;
  Object.keys(S.full).forEach(id=>{S.full[id]=Math.max(0,(S.full[id]||50)-1.2)});
  const avgFull=ownedList().length?ownedList().reduce((a,sp)=>a+(S.full[sp.id]||50),0)/ownedList().length:70;
  S.happy=Math.max(30,Math.min(100,S.happy+(S.water>70?.2:-.4)+(avgFull>60?.15:avgFull<35?-.3:0)));
- const bb=$('#bubble');if(Math.random()<.4){bb.textContent=speeches[Math.floor(Math.random()*speeches.length)];
-  bb.style.opacity=1;setTimeout(()=>bb.style.opacity=0,4200)}save()},15000);
+ if(Math.random()<.4)showVisitorSpeech();save()},15000);
 resize();renderHead();
 if(_capTrimmed)setTimeout(()=>toast('同種2匹上限：超過'+_capTrimmed+'匹を +'+_capRefund+'コイン変換'),1400);
 if(!S.tutorial)setTimeout(()=>tutorial(0),500);
