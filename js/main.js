@@ -145,7 +145,7 @@ function hash01(str){let h=2166136261;for(let i=0;i<str.length;i++){h^=str.charC
 function creatureDims(sp,mode){
  const ty=sp.type;
  if(sp.id==='pacific-20')return[1,.10]; // oarfish: long, ribbon-thin
- if(sp.id==='deep-1')return[1,.44]; // giant squid: 5m fin-to-arm envelope, ~2m mantle
+ if(sp.id==='deep-1')return[1,.44]; // giant squid (young): 3m fin-to-arm envelope, ~1.2m mantle
  if(sp.id==='pacific-4')return[.82,1.00]; // ocean sunfish: taller than long
  if(sp.id==='pacific-1')return[1,.38]; // manta: size is disc width, wings rise/fall
  if(ty==='penguin')return mode==='land'?[.58,1]:[1,.30];
@@ -376,7 +376,7 @@ list.forEach((sp,i)=>{const n=Math.min(S.owned[sp.id]||0,MAX_PER_SPECIES);
   _surf+_halfH+.015,Math.max(_surf+_halfH+.015,1-_halfH-.015));
  const schoolDir=Math.random()<.5?-1:1,schoolDepth=.45+Math.random()*.45,schoolX=.25+Math.random()*.5;
  for(let k=0;k<n;k++){const schooling=sp.size<25&&n>1;
-  const depthBase=sp.size>=500?.16+Math.random()*.22
+  const depthBase=(sp.size>=500||sp.id==='deep-1')?.16+Math.random()*.22
    :sp.size>250?.28+Math.random()*.24
    :sp.size>70?.40+Math.random()*.40:.45+Math.random()*.55;
   const _dir=schooling?schoolDir:(Math.random()<.5?-1:1);
@@ -1698,7 +1698,7 @@ function drawCorridor(W,H,t){
     const thickCm=sp.size*clamp(hRatio*.6,.08,.6);
     const fMin=clamp(thickCm/(2*dim.d)+.04,.05,.5),
           fMax=clamp(1-thickCm/(2*dim.d)-.04,.5,.95);
-    let fBase=sp.size>=500?.26+h2*.16:sp.size>250?.34+h2*.20:sp.size>70?.44+h2*.30:.54+h2*.34;
+    let fBase=(sp.size>=500||sp.id==='deep-1')?.26+h2*.16:sp.size>250?.34+h2*.20:sp.size>70?.44+h2*.30:.54+h2*.34;
     if(bottomTypes.includes(sp.type))fBase=.34+h2*.44;
     // Shore is the back strip (f<shoreF), open water in front of it.
     // Cross the bank edge only around the middle of the land/water
@@ -3473,9 +3473,9 @@ function drawShow(W,H,t){
   skyrocket:'スカイロケット',tailsplash:'前列ずぶ濡れテールスプラッシュ！',highjump:'ハイジャンプ',
   greet:'お散歩で登場',feeding:'餌やりタイム',stroll:'のんびりお散歩',
   touch:'観客とふれあい',photo:'記念撮影タイム',bye:'おやつでお別れ',
-  mpGreet:'満腹シャチ登場！（あくび）',mpSnack:'おやつキャッチ＆げっぷハート',mpBelly:'ごはんタイム＆ちょこっとお腹ライド',
+  mpGreet:'満腹シャチ登場！（あくび）',mpSnack:'おやつキャッチ＆げっぷハート',mpBelly:'お腹ライドでごはんタイム',
   mpHeart:'ハート・ハイジャンプ',mpSplash:'しゃっくり・テールスプラッシュ',
-  mpFinale:'回遊＆うたた寝（ちょこっとお腹ライド）'}[act];
+  mpFinale:'お腹ライドで回遊＆うたた寝'}[act];
  if(premium&&act==='mpSnack'&&ai===5)actName='おかわりおやつキャッチ';
  if(premium&&act==='mpSnack'&&ai===8)actName='もう一回おやつキャッチ';
  if(omakase&&act==='stroll'&&ai===5)actName='もうひと回りお散歩';
@@ -3776,8 +3776,9 @@ function drawShow(W,H,t){
     ctx.fillStyle='#d7e6ee';ctx.beginPath();ctx.ellipse(0,0,13,6,0,0,7);ctx.fill();
     ctx.beginPath();ctx.moveTo(-13,0);ctx.lineTo(-20,-7);ctx.lineTo(-20,7);ctx.closePath();ctx.fill();
     ctx.fillStyle='#223';ctx.beginPath();ctx.arc(7,-1,1.8,0,7);ctx.fill();ctx.restore()}
-  }else if(act==='mpBelly'){ // trainer rides the round belly and feeds her
-   const cx=lerp(W*.40,W*.55,ap);
+  }else if(act==='mpBelly'){ // belly ride #1: she swims across the pool
+   // with the trainer on her round white belly, feeding her on the way
+   const cx=lerp(W*.27,W*.61,ap);
    const grow=1+ap*.035; // belly swells a little as she eats
    const chewPhase=(ap*3)%1,chew=chewPhase>.68?Math.sin((chewPhase-.68)/.32*Math.PI):0;
    const sq=Math.sin(t*5.0)*.022+chew*.030; // belly squash under the trainer
@@ -3794,16 +3795,18 @@ function drawShow(W,H,t){
     ctx.strokeStyle=`rgba(255,183,205,${.60*(1-rp)})`;ctx.lineWidth=3;
     ctx.beginPath();ctx.ellipse(cx+showLen*.13,cy+showLen*.10,
      showLen*(.17+rp*.28),showLen*(.11+rp*.17),0,0,7);ctx.stroke()}
-   // Belly ride is only a brief moment (about 0.9s of this 3s act):
-   // hop on at 40%, hop back to the stage at 70%.
-   const rideMix=ap<.40?clamp((ap-.34)/.06,0,1):ap>.70?clamp(1-(ap-.70)/.06,0,1):1;
+   // Belly ride #1 of two: hop on early (about 12% in, from the stage
+   // left where she starts), ride the whole swim across the pool
+   // (about 2s), then hop off onto the stage right at 84%.
+   const rideMix=ap<.12?clamp((ap-.05)/.07,0,1):ap>.84?clamp(1-(ap-.84)/.07,0,1):1;
    const rideEase=rideMix*rideMix*(3-2*rideMix);
+   const stageX=ap<.5?W*.44:W*.72; // waits left (clear of 2nd trainer), lands right
    const [bellyFx,bellyFy]=bellyPoint(cx,cy,rot,1-sq,grow);
-   const fx=lerp(W*.72,bellyFx,rideEase);
+   const fx=lerp(stageX,bellyFx,rideEase);
    const fy=lerp(trainerY,bellyFy,rideEase)-Math.sin(rideEase*Math.PI)*trainerH*.16;
    if(rideEase>=.99)drawBellyTrainer(cx,cy,rot,1-sq,'ride',grow);
    else drawTrainer(fx,fy,trainerH,rideEase>.05?'ride':'signal',t);
-   const bx=lerp(W*.72+trainerH*.58,bellyFx+trainerH*.58,rideEase);
+   const bx=lerp(stageX+trainerH*.58,bellyFx+trainerH*.58,rideEase);
    const by=lerp(trainerY+trainerH*.16,bellyFy+trainerH*.16,rideEase);
    drawSnackBucket(bx,by,.06);
    bellyMeal(bx,by-trainerH*.42,cx+showLen*.02,cy-showLen*.10,3);
@@ -3842,35 +3845,38 @@ function drawShow(W,H,t){
     ctx.strokeStyle=`rgba(255,220,235,${.7*(1-hp)})`;ctx.lineWidth=2.6;
     ctx.beginPath();ctx.ellipse(W*.5,poolY-H*.10,hp*W*.34,hp*H*.10,0,0,7);ctx.stroke()}
    drawTrainer(W*.30,trainerY,trainerH,'wave',t);
-  }else{ // mpFinale: cruise and nap; belly ride only briefly while napping
-   const x=lerp(W*.16,W*.84,ap),y=poolY+Math.sin(t*2.6)*3;
+  }else{ // mpFinale: belly ride #2 -- cruise across the pool on her
+   // belly, nap mid-ride, wake up still riding, then hop off and wave
+   const x=lerp(W*.18,W*.76,ap),y=poolY+Math.sin(t*2.6)*3;
    ctx.strokeStyle='rgba(255,255,255,.78)';ctx.lineWidth=3;ctx.lineCap='round';
    for(let k=0;k<3;k++){ctx.beginPath();
     ctx.moveTo(x-showLen*.45,y+8+k*7);
     ctx.quadraticCurveTo(x-showLen*.85,y+14+k*10,x-showLen*1.25,y+6+k*13);ctx.stroke()}
    splashBurst(x-showLen*.5,poolY+6,.95,.35+Math.sin(t*5)*.12,true);
-   const nap=ap>.60&&ap<.80;
+   const nap=ap>.44&&ap<.66;
    const sq=(nap?.012:.026)*Math.sin(t*(nap?2.2:5.2)); // belly bounce / slow breathing
    const cy=y+showLen*.06,rot=Math.sin(t*1.9)*.025;
    ctx.save();ctx.translate(x,cy);ctx.rotate(rot);ctx.scale(1+sq,1-sq);
    fishShape(e,showLen,showLen*.44,t);ctx.restore();
-   // Short belly ride only for the nap (about 0.6s): hop on at 60%,
-   // hop back to the stage at 80%, then wave from the stage.
-   const rideMix=ap<.60?clamp((ap-.54)/.06,0,1):ap>.80?clamp(1-(ap-.80)/.06,0,1):1;
+   // Belly ride #2 of two: hop on at about 12% (stage left), ride the
+   // cruise across the pool through the nap (about 2s of travel), wake
+   // up on the belly, hop off at 82% and wave from the stage.
+   const rideMix=ap<.12?clamp((ap-.05)/.07,0,1):ap>.82?clamp(1-(ap-.82)/.07,0,1):1;
    const rideEase=rideMix*rideMix*(3-2*rideMix);
+   const stageX=ap<.5?W*.43:W*.72; // waits left (clear of 2nd trainer), lands right
    const [bellyFx,bellyFy]=bellyPoint(x,cy,rot,1-sq);
-   const fx=lerp(W*.72,bellyFx,rideEase);
+   const fx=lerp(stageX,bellyFx,rideEase);
    const fy=lerp(trainerY,bellyFy,rideEase)-Math.sin(rideEase*Math.PI)*trainerH*.16;
    if(rideEase>=.99)drawBellyTrainer(x,cy,rot,1-sq,'ride');
-   else drawTrainer(fx,fy,trainerH,ap>.86?'wave':rideEase>.05?'ride':'signal',t);
+   else drawTrainer(fx,fy,trainerH,ap>.89?'wave':rideEase>.05?'ride':'signal',t);
    heartsAround(x,y-showLen*.34,9,showLen*.6);
-   if(nap){ // food coma: brief nap, trainer still perched on the belly
+   if(nap){ // food coma: nap mid-ride, trainer perched on the belly
     ctx.fillStyle='rgba(253,246,227,.94)';ctx.textAlign='center';
     for(let i=0;i<3;i++){const zp=((t*.5+i/3)%1);
      ctx.globalAlpha=1-zp;ctx.font='700 '+(14+zp*16)+'px sans-serif';
      ctx.fillText('Z',x+showLen*.30+zp*24,y-showLen*.36-zp*50)}
     ctx.globalAlpha=1}
-   if(ap>.86)heart2(x,H*.34,20,.95); // wakes up happy, trainer waves from stage
+   if(ap>.86)heart2(x,H*.34,20,.95); // awake and happy; trainer hops off and waves
   }
  }else if(act==='signal'){
   // animal surfaces in front of the stage, trainer gives the hand signal
