@@ -7,10 +7,10 @@
 - `assets/bg/river.jpg`（river）: 上半分は File:Oirase Mountain stream - panoramio.jpg — Ocavis Leechroot / CC BY 3.0 / https://commons.wikimedia.org/wiki/File:Oirase_Mountain_stream_-_panoramio.jpg 、下半分（水中）は生成AIの淡水背景を合成した分割水面の水槽背景（森だけで水面がなかったため）
 - `assets/bg/fresh.jpg`（fresh）: 生成AIで作成した実写風の淡水水槽背景（水際の草地と水中の水草・砂底。旧Amazonia写真は木だらけで水槽らしくなかったため差し替え）
 - `assets/bg/coral.jpg`（coral）: File:Underwater photo of coral reef.jpg — Jerry Reid, U.S. Fish and Wildlife Service / Public domain / https://commons.wikimedia.org/wiki/File:Underwater_photo_of_coral_reef.jpg
-- `assets/bg/pacific.jpg`（pacific）: 生成AIで作成した実写風の太平洋水槽背景（人影のない開けた青い海、水面からの光、左右へ自然につながる岩礁と砂底。旧写真はダイバーの影が写り、端で切れていたため差し替え）
+- `assets/bg/pacific.jpg`（pacific）: 生成AIで作成した実写風の太平洋水槽背景（v32で再生成: 水面からのゴッドレイ、火山岩の岩礁、コースティクスの砂底、漂うマリンスノー。人・魚・ダイバーなし）
 - `assets/bg/deep.jpg`（deep）: 生成AIで作成した実写風の深海熱水噴出孔背景（旧ファイルがイラストだったため差し替え）
 - `assets/bg/arctic.jpg`（arctic）: File:Iceberg in the Arctic with its underside exposed.jpg — AWeith / CC BY-SA 4.0 / https://commons.wikimedia.org/wiki/File:Iceberg_in_the_Arctic_with_its_underside_exposed.jpg
-- `assets/bg/antarctic.jpg`（antarctic）: File:South Shetland-2016-Deception Island–Chinstrap penguins (Pygoscelis antarctica) 04 on iceberg.jpg — Godot13 / CC BY-SA 4.0 / https://commons.wikimedia.org/wiki/File:South_Shetland-2016-Deception_Island%E2%80%93Chinstrap_penguins_(Pygoscelis_antarctica)_04_on_iceberg.jpg
+- `assets/bg/antarctic.jpg`（antarctic）: 生成AIで作成した実写風の水族館ペンギン展示背景（v32で再生成: 雪と氷の斜面、岩場のプール、氷山の壁画風バック。ペンギン・人なし）
 
 ## 生き物・飾りスプライト（生成画像）
 
