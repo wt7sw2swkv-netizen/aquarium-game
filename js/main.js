@@ -3243,11 +3243,15 @@ function crowdCheer(intensity=1,kind='cheer'){if(!AC||S.muted)return;try{
   crowdVoices(t0,17,.72,.8*k,'gasp')}
  else if(kind==='applause'){crowdSwell(t0,1.8,.038*k,900,.55);
   crowdVoices(t0,12,1.5,.55*k,'cheer');crowdClaps(t0,72,1.55,k)}
- else if(kind==='big'||kind==='finale'){crowdSwell(t0,2.3,.105*k,1050,.5);
+ else if(kind==='finale'){ // closing ovation: three swelling waves, ~4s
+  crowdSwell(t0,3.9,.112*k,1050,.5);
+  crowdSwell(t0+.14,3.1,.058*k,2300,.65);
+  crowdVoices(t0,38,2.35,k,'cheer');crowdClaps(t0+.16,94,2.45,k);
+  crowdVoices(t0+.9,28,2.0,.88*k,'cheer');crowdClaps(t0+.95,80,2.2,.95*k);
+  crowdVoices(t0+1.85,18,1.7,.72*k,'cheer');crowdClaps(t0+1.9,68,1.85,.85*k)}
+ else if(kind==='big'){crowdSwell(t0,2.3,.105*k,1050,.5);
   crowdSwell(t0+.12,1.9,.055*k,2300,.65);
-  crowdVoices(t0,36,1.9,k,'cheer');crowdClaps(t0+.18,88,1.85,k);
-  if(kind==='finale'){crowdVoices(t0+.85,22,1.6,.8*k,'cheer');
-   crowdClaps(t0+.8,64,1.5,.9*k)}}
+  crowdVoices(t0,36,1.9,k,'cheer');crowdClaps(t0+.18,88,1.85,k)}
  else{crowdSwell(t0,1.7,.082*k,980,.5);
   crowdVoices(t0,28,1.45,k,'cheer');crowdClaps(t0+.15,58,1.35,k)}
 }catch(e){}}
@@ -3258,7 +3262,7 @@ function scheduleCrowd(show,delayMs,kind,intensity){
   crowdCheer(intensity,kind)},delayMs);_crowdTimers.push(id)}
 // Crowd arc per act: anticipatory murmur -> gasp as it leaves the water
 // -> cheer at the peak / soak -> applause on the landing. Orca = louder.
-function scheduleShowCrowd(act,big){const show=showAnim,k=big?1.22:1;
+function scheduleShowCrowd(act,big,isLast){const show=showAnim,k=big?1.22:1;
  const S2=(ms,kind,f)=>scheduleCrowd(show,ms,kind,k*f);
  if(act==='signal'){S2(60,'murmur',.8);S2(950,'applause',.55)}
  else if(act==='skyrocket'){S2(80,'murmur',.9);S2(760,'gasp',1.05);
@@ -3268,11 +3272,46 @@ function scheduleShowCrowd(act,big){const show=showAnim,k=big?1.22:1;
  else if(act==='ball'){S2(100,'murmur',.8);S2(700,'gasp',.95);
   S2(1280,'big',1.12);S2(2000,'applause',.9)}
  else if(act==='ride'){S2(80,'cheer',.95);S2(1050,'applause',.95);
-  S2(1980,'finale',1.15)}
+  // the closing ovation follows right after, so peak here without
+  // stacking a second full finale on top of it
+  S2(1900,isLast?'big':'finale',1.12)}
+ else if(act==='mpFinale'){S2(100,'murmur',.85);S2(1350,'cheer',1.05);
+  S2(2250,'applause',1.0)}
  else{ // syncjump / spin / hurdle / highjump
   S2(100,'murmur',.8);S2(620,'gasp',.95);
   S2(1180,act==='highjump'?'big':'cheer',act==='highjump'?1.12:1);
   S2(1920,'applause',.9)}}
+function spawnShowConfetti(n,nowSec){
+ const conf=showAnim.confetti=showAnim.confetti||[];
+ for(let i=0;i<n;i++)conf.push({x:Math.random(),y:.14+Math.random()*.16,
+  vx:(Math.random()-.5)*.22,vy:.10+Math.random()*.22,
+  rot:Math.random()*6.3,vr:(Math.random()-.5)*9,
+  c:['#ffb020','#ff6b8a','#57c8e8','#8fe3b0','#fdf6e3'][i%5],
+  born:nowSec,life:2.2+Math.random()*1.2});
+ if(conf.length>340)conf.splice(0,conf.length-340)}
+// Curtain call after the last act: the stand erupts in waves of cheers
+// and applause (visuals fire even when muted), confetti rains, and the
+// hype button stays live so the player can join in.
+function startShowOvation(t){
+ if(!showAnim||showAnim.ovationStarted)return;
+ showAnim.ovationStarted=true;showAnim.ovationAt=t;
+ showAnim.hype=Math.max(showAnim.hype||0,showAnim.omakase?.95:1.35);
+ showAnim.hypeCombo=Math.max(showAnim.hypeCombo||0,4);
+ showAnim.hypeBurstAt=t;
+ showAnim.hypeText=showAnim.premium?'満腹シャチー！！'
+  :showAnim.omakase?'みんな大喜び！':'大歓声！！';
+ spawnShowConfetti(showAnim.omakase?90:150,t);
+ const show=showAnim;
+ scheduleCrowd(show,0,show.omakase?'cheer':'finale',
+  show.omakase?.9:show.premium?1.38:show.big?1.42:1.22);
+ scheduleCrowd(show,950,'applause',show.omakase?1.0:1.18);
+ scheduleCrowd(show,1950,show.omakase?'applause':'cheer',
+  show.omakase?.92:1.12);
+ scheduleCrowd(show,2700,'applause',show.omakase?.82:1.0);
+ const hb=$('#hypeBtn');
+ if(hb){hb.classList.remove('pop');void hb.offsetWidth;hb.classList.add('pop');
+  const sub=hb.querySelector('.hypeSub');
+  if(sub)sub.textContent='観客が大歓声！'}}
 function syncShowBtns(){
  const hype=$('#hypeBtn'),joyEl=$('#joy');
  if(!showAnim)clearCrowdTimers(); // no stray cheers after leaving the show
@@ -3298,13 +3337,7 @@ function hypeShow(){if(!showAnim)return;
   :showAnim.omakase
   ?(showAnim.hypeCombo>=3?'みんな大喜び！':'拍手！')
   :(showAnim.hypeCombo>=4?'大歓声！！':showAnim.hypeCombo>=2?'わあー！':'拍手・歓声！');
- const conf=showAnim.confetti=showAnim.confetti||[];
- for(let i=0;i<70;i++)conf.push({x:Math.random(),y:.14+Math.random()*.16,
-  vx:(Math.random()-.5)*.22,vy:.10+Math.random()*.22,
-  rot:Math.random()*6.3,vr:(Math.random()-.5)*9,
-  c:['#ffb020','#ff6b8a','#57c8e8','#8fe3b0','#fdf6e3'][i%5],
-  born:now/1000,life:2.2+Math.random()*1.2});
- if(conf.length>260)conf.splice(0,conf.length-260);
+ spawnShowConfetti(70,now/1000);
  const hb=$('#hypeBtn');
  if(hb){hb.classList.remove('pop');void hb.offsetWidth;hb.classList.add('pop');
   const sub=hb.querySelector('.hypeSub');
@@ -3440,9 +3473,12 @@ function drawShow(W,H,t){
  const premium=!!showAnim.premium;
  // Every show runs longer: 10 acts each, keeping the per-act pace
  // (2.5s, premium 3s) so jumps don't turn slow-motion.
- // Dolphin/orca/omakase 25s, manpuku premium 30s.
- const DUR=premium?30:25,p=(t-showAnim.t)/DUR;
- if(p>1){showAnim=null;syncShowBtns();return}
+ // Dolphin/orca/omakase 25s, manpuku premium 30s, then a 4.6s curtain
+ // call of cheers/applause so the ending doesn't cut off abruptly.
+ const ACT_DUR=premium?3:2.5,DUR=ACT_DUR*10,ENCORE=4.6;
+ const elapsed=t-showAnim.t;
+ if(elapsed>DUR+ENCORE){showAnim=null;syncShowBtns();return}
+ const encore=elapsed>=DUR,encoreP=encore?Math.min(1,(elapsed-DUR)/ENCORE):0;
  const sp=showAnim.sp,big=showAnim.big,omakase=!!showAnim.omakase;
  const _dt=Math.min(.1,Math.max(0,t-(showAnim._lastT??t)));showAnim._lastT=t;
  showAnim.hype=(showAnim.hype||0)*Math.exp(-_dt/2.4); // cools over seconds
@@ -3450,8 +3486,21 @@ function drawShow(W,H,t){
   :omakase?['greet','feeding','stroll','touch','feeding','stroll','photo','touch','stroll','bye']
   :sp.type==='orca'?['signal','skyrocket','tailburst','tailsplash','highjump','ball','tailburst','skyrocket','ball','ride']
   :['signal','syncjump','spin','ball','hurdle','highjump','spin','syncjump','ball','ride'];
- const actDur=DUR/acts.length,ai=Math.min(acts.length-1,Math.floor((t-showAnim.t)/actDur));
- const act=acts[ai],ap=((t-showAnim.t)-ai*actDur)/actDur;
+ const actDur=ACT_DUR,ai=encore?acts.length-1
+  :Math.min(acts.length-1,Math.floor(elapsed/actDur));
+ const act=acts[ai];
+ let ap=encore?1:(elapsed-ai*actDur)/actDur;
+ if(encore){startShowOvation(t);
+  // second confetti/caption wave halfway through the ovation
+  if(encoreP>.45&&!showAnim.ovationWave2){showAnim.ovationWave2=true;
+   showAnim.hype=Math.max(showAnim.hype||0,showAnim.omakase?.85:1.15);
+   showAnim.hypeBurstAt=t;
+   showAnim.hypeText=premium?'かわいいー！':showAnim.omakase?'ありがとう！':'拍手喝采！';
+   spawnShowConfetti(showAnim.omakase?70:110,t)}
+  // dolphin/orca ride and the omakase farewell ease back toward centre
+  // stage for the bow; the manpuku tableau already ends centre-right
+  if(!premium){const e=encoreP*encoreP*(3-2*encoreP);
+   ap=1-(showAnim.omakase?.38:.48)*e}}
  if(showAnim.actIdx!==ai){showAnim.actIdx=ai;
   if(omakase){ // gentle audience: applause and soft cheers, no stadium roar
    const S2=(ms,kind,f)=>scheduleCrowd(showAnim,ms,kind,f);
@@ -3461,7 +3510,7 @@ function drawShow(W,H,t){
    else if(act==='touch'){S2(150,'cheer',.55);S2(1500,'applause',.7)}
    else if(act==='photo'){S2(500,'applause',.65);S2(1700,'cheer',.6)}
    else{S2(150,'applause',.7);S2(1400,'cheer',.65)}}
-  else{whistle();scheduleShowCrowd(act,big);
+  else{whistle();scheduleShowCrowd(act,big,ai===acts.length-1);
    const splashAt={skyrocket:1950,tailburst:1050,tailsplash:950,ball:1900,
     syncjump:1850,spin:1850,hurdle:1850,highjump:1900,
     mpBelly:2100,mpHeart:2050,mpSplash:1050,mpFinale:2200}[act];
@@ -3482,7 +3531,11 @@ function drawShow(W,H,t){
  if(omakase&&act==='stroll'&&ai===8)actName='みんなでお散歩';
  if(omakase&&act==='feeding'&&ai===4)actName='おかわり餌やりタイム';
  if(omakase&&act==='touch'&&ai===7)actName='もう一度ふれあい';
- const excite=Math.min(2.1,(omakase?.35:act==='signal'?.25:.55+Math.sin(Math.min(1,ap)*Math.PI)*.45)+(showAnim.hype||0)*1.25);
+ if(encore)actName=premium?'フィナーレ｜満腹シャチに大歓声！'
+  :omakase?'フィナーレ｜みんなで拍手':'フィナーレ｜大歓声と拍手';
+ const encoreBoost=encore?Math.sin(Math.min(1,encoreP*1.12)*Math.PI)
+  *(omakase?.75:1.15):0;
+ const excite=Math.min(2.4,(omakase?.35:act==='signal'?.25:.55+Math.sin(Math.min(1,ap)*Math.PI)*.45)+(showAnim.hype||0)*1.25+encoreBoost);
  // --- stadium: sky, stands, pool ---
  const sky=ctx.createLinearGradient(0,0,0,H*.5);
  sky.addColorStop(0,S.night?'#0a1e38':'#7ec8ee');sky.addColorStop(1,S.night?'#16365a':'#d8f2fd');
@@ -4036,12 +4089,15 @@ function drawShow(W,H,t){
  ctx.fillStyle='#fdf6e3';ctx.font='600 16px "Hiragino Mincho ProN","Yu Mincho",serif';
  ctx.fillText(actName,W*.5,H*.135+21);
  ctx.font='11px sans-serif';ctx.fillStyle='#e8cf96';ctx.fillText(showAnim.title,W*.5,H*.135+38);
- acts.forEach((_,i)=>{ctx.fillStyle=i===ai?'#ffb020':'rgba(255,255,255,.5)';
-  ctx.beginPath();ctx.arc(W*.5+(i-(acts.length-1)/2)*16,H*.135+58,i===ai?5:3.4,0,7);ctx.fill()});
+ acts.forEach((_,i)=>{ctx.fillStyle=(encore||i===ai)?'#ffb020':'rgba(255,255,255,.5)';
+  ctx.beginPath();ctx.arc(W*.5+(i-(acts.length-1)/2)*16,H*.135+58,(encore||i===ai)?5:3.4,0,7);ctx.fill()});
  ctx.restore();
  const vg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.42,W/2,H/2,Math.max(W,H)*.82);
  vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,16,36,.30)');
  ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);
+ if(encore&&encoreP>.84){ // soft curtain fade instead of a hard cut
+  ctx.fillStyle='rgba(4,18,32,'+((encoreP-.84)/.16*.38)+')';
+  ctx.fillRect(0,0,W,H)}
 }
 // pointer: drag = look around (yaw/pitch). Tap a corridor tank = frontal view.
 // Pinch / wheel in frontal view = step to/from the glass.
