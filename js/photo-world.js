@@ -66,7 +66,7 @@ function spriteForRaw(sp,mode){
 }
 window.photoSpriteFor=spriteFor;
 // Photoreal people (AI-generated, chroma-keyed): visitors + show trainer.
-window.drawPersonSprite=function(name,x,baseY,heightPx,flip,alpha){
+window.drawPersonSprite=function(name,x,baseY,heightPx,flip,alpha,opts){
  const im=img('assets/sprites/'+name+'.webp');
  if(!im.complete||!im.naturalWidth)return false;
  const ar=im.naturalWidth/im.naturalHeight,dh=heightPx,dw=dh*ar;
@@ -74,8 +74,10 @@ window.drawPersonSprite=function(name,x,baseY,heightPx,flip,alpha){
  // cheap ellipse contact shadow instead of shadowBlur (very slow on iOS)
  ctx.fillStyle='rgba(0,0,0,.38)';ctx.beginPath();
  ctx.ellipse(x,baseY+dh*.012,dw*.34,Math.max(1.5,dh*.022),0,0,7);ctx.fill();
- if(flip){ctx.translate(x,0);ctx.scale(-1,1);ctx.drawImage(im,-dw/2,baseY-dh,dw,dh)}
- else ctx.drawImage(im,x-dw/2,baseY-dh,dw,dh);
+ const rot=opts&&opts.rot||0;
+ ctx.translate(x,baseY);ctx.rotate(rot);
+ if(flip)ctx.scale(-1,1);
+ ctx.drawImage(im,-dw/2,-dh,dw,dh);
  ctx.restore();return true};
 window.drawTrainerSprite=function(x,baseY,heightPx,pose,t){
  const name=pose==='ride'||pose==='fly'?'trainer-ride':pose==='swim'?'trainer-swim':pose==='kneel'?'trainer-kneel':'trainer-signal';
@@ -101,7 +103,7 @@ window.drawPhotoSprite=function(e,w,h,t){
  let dw=w,dh=dw/ar;
  // w is the real reference length at this distance; do not shrink it just
  // because the sprite's fins/tentacles make it taller than the body core.
- const maxH=e.manpuku?Math.max(h*2.1,w*0.75):Math.max(h*1.45,w*0.62);
+ const maxH=e.manpuku?Math.max(h*2.1,w*0.75):Math.max(h*1.80,w*0.78); // keep real length; only extreme fins shrink it
  if(dh>maxH){dh=maxH;dw=dh*ar}
  // Corridor projection: w is the foreshortened body length along the
  // tank axis and h the true body height. A side-profile plane seen
@@ -114,7 +116,7 @@ window.drawPhotoSprite=function(e,w,h,t){
  const wp=e.wagPh!=null?e.wagPh:t*wf+e.ph; // tail beat follows swim speed
  ctx.rotate(Math.sin(wp*.7)*(e.manpuku?0.014:0.035));
  const wag=Math.sin(wp);
- ctx.transform(1,0,wag*(e.manpuku?.006:e.sp.size>150?.018:.032),1,0,0);
+ ctx.transform(1,0,wag*(e.manpuku?.005:e.sp.size>150?.014:.024),1,0,0);
  const depth=e.depth||0.75;
  // Water attenuation quantized to 4 depth buckets and baked into a cached
  // offscreen sprite once, instead of ctx.filter+blur on every fish/frame.

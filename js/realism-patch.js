@@ -242,8 +242,8 @@ function drawVisitorsReal(W,H,t,pxPerCm){
   {x:.91,cm:171,row:1,skin:'#d99e6a',hair:'#0f1418',top:'#5a4a7a',bottom:'#1e2832'},
   {x:.24,cm:122,row:0,skin:'#f7cf9f',hair:'#17120e',top:'#e85a6a',bottom:'#f2d06b',child:1,point:1},
   {x:.75,cm:164,row:1,skin:'#f2c49b',hair:'#101418',top:'#2e7d6b',bottom:'#222c36',phone:1},
-  {x:.38,cm:176,row:1,skin:'#e8b88a',hair:'#3a2a1c',top:'#e8ecee',bottom:'#3a4a5a'},
-  {x:.60,cm:128,row:0,skin:'#f7cf9f',hair:'#241a12',top:'#f2b83a',bottom:'#315a8a',child:1,point:1},
+  {x:.335,cm:176,row:1,skin:'#e8b88a',hair:'#3a2a1c',top:'#e8ecee',bottom:'#3a4a5a'},
+  {x:.665,cm:128,row:0,skin:'#f7cf9f',hair:'#241a12',top:'#f2b83a',bottom:'#315a8a',child:1,point:1},
   {x:.16,cm:158,row:1,skin:'#f2c49b',hair:'#3a2a1c',top:'#c0392b',bottom:'#26313c'},
   {x:.83,cm:118,row:0,skin:'#f7cf9f',hair:'#17120e',top:'#1b7fae',bottom:'#f2d06b',child:1}];
  const n=Math.max(4,Math.min(8,Math.round(3+density*5)));
@@ -269,12 +269,12 @@ function drawVisitorsReal(W,H,t,pxPerCm){
   ctx.strokeStyle=shade(p.top,-.18);ctx.lineWidth=h*.085;
   ctx.beginPath();ctx.moveTo(-h*.17,-h*.70);ctx.quadraticCurveTo(-h*.27,-h*.52,-h*.22,-h*.36);ctx.stroke();
   ctx.beginPath();ctx.moveTo(h*.17,-h*.70);
-  if(p.point)ctx.quadraticCurveTo(h*.34,-h*.76,h*.42,-h*.88);
+  if(p.point)ctx.quadraticCurveTo(h*.32,-h*.74,h*.40,-h*.86);
   else if(p.phone)ctx.quadraticCurveTo(h*.30,-h*.58,h*.22,-h*.66);
   else ctx.quadraticCurveTo(h*.27,-h*.52,h*.22,-h*.36);
   ctx.stroke();
-  ctx.fillStyle=p.skin;ctx.beginPath();ctx.arc(-h*.22,-h*.35,h*.045,0,7);ctx.fill();
-  ctx.beginPath();ctx.arc(p.point?h*.43:h*.22,p.point?-h*.89:p.phone?-h*.67:-h*.35,h*.045,0,7);ctx.fill();
+  ctx.fillStyle=p.skin;ctx.beginPath();ctx.ellipse(-h*.22,-h*.35,h*.036,h*.05,.3,0,7);ctx.fill();
+  ctx.beginPath();ctx.ellipse(p.point?h*.41:h*.22,p.point?-h*.87:p.phone?-h*.67:-h*.35,h*.036,h*.05,-.3,0,7);ctx.fill();
   if(p.phone){ctx.fillStyle='#10161e';rr(h*.16,-h*.78,h*.13,h*.20,3);ctx.fill();
    ctx.fillStyle='rgba(170,225,255,.9)';rr(h*.175,-h*.765,h*.10,h*.17,2);ctx.fill()}
   ctx.fillStyle=p.skin;ctx.fillRect(-h*.045,-h*.80,h*.09,h*.07);

@@ -41,6 +41,10 @@ S=Object.assign({name:'マイ水族館',coins:8000,area:'coral',admission:800,st
   if(S.shop[o]){S.shop[n]=(S.shop[n]||0)+S.shop[o];delete S.shop[o]}});
 SHOP_PRODUCTS.forEach(p=>{S.shop[p.key]=Math.max(0,Math.min(9999,Math.round(+S.shop[p.key]||0)))});
 S.manpukuShow=!!S.manpukuShow;
+S.meals=Math.max(0,Math.round(+S.meals||0));S.lagoonTouches=Math.max(0,Math.round(+S.lagoonTouches||0));
+S.mornings=Math.max(0,Math.round(+S.mornings||0));
+['lastMealAt','lastLagoonTouchAt','lastMorningBonusAt'].forEach(k=>{
+ const v=+S[k];S[k]=isFinite(v)?Math.max(0,Math.min(Date.now()+864e5,v)):0});
 ['discovered','decor','claimed'].forEach(k=>{if(!Array.isArray(S[k]))S[k]=[]});
 // Sanitize: a corrupted/edited save must never NaN the economy or break a screen.
 const _num=(v,d,a,b)=>{v=+v;return isFinite(v)?Math.max(a,Math.min(b,v)):d};
@@ -316,8 +320,8 @@ const WALK_OBSTACLES=[
  // orca-view restaurant (right wall, opposite the Antarctic tank): counter, two
  // tables, side walls, and the solid right-wall segments either side
  // of the restaurant opening (slide round the corners)
- [4.85,5.35,31.05,34.35],[3.45,4.05,31.65,32.25],[3.45,4.05,33.25,33.85],
- [4.58,4.85,31.15,34.25],[2.95,3.35,30.95,31.35], // booth bench + host stand
+ [4.85,5.35,31.05,34.35],[3.45,4.05,31.85,32.45],[3.45,4.05,32.75,33.35], // tables leave a walkable gap to each menu board
+ [4.58,4.85,31.15,34.25],[2.32,2.62,30.98,31.30], // booth bench + host stand (outside the opening, menu pocket stays reachable)
  [2.65,5.35,30.55,30.85],[2.65,5.35,34.55,34.85],
  [2.60,5.35,29.50,31.30],[2.60,5.35,34.10,36.20],
  [-2.22,-1.52,-4.18,-2.42],                       // lobby bench
@@ -369,7 +373,7 @@ const HOTEL4_OBSTACLES=[
  [-14.05,-13.65,-17.2,-11.2],[-14.05,-13.65,-9.8,-6.8],   // corridor west wall (412 door gap)
  [-19.4,-13.65,-13.7,-13.35],[-19.4,-13.65,-7.7,-7.35],   // room 412 north/south walls
  [-18.75,-17.35,-13.45,-11.2],[-17.0,-15.6,-13.45,-11.2], // large-twin beds
- [-18.85,-17.95,-11.2,-9.0],[-17.6,-16.7,-10.8,-9.9],     // window sofa / table
+ [-18.85,-17.95,-11.2,-9.0],[-17.6,-16.7,-10.35,-9.45],   // window sofa / table (gap at bed foot kept walkable)
  [-16.9,-15.55,-8.15,-7.55],                               // dresser + TV
  [-15.62,-15.38,-10.2,-9.72],[-15.62,-15.38,-8.68,-7.35], // bathroom west wall (door gap, widened)
  [-15.62,-13.65,-10.22,-9.98],                             // bathroom north wall
@@ -384,12 +388,16 @@ const HOTEL4_OBSTACLES=[
 const HOTEL4_TAIL=[
  [-15.6,-14.5,-13.45,-12.9],[-17.28,-16.98,-13.45,-12.9],  // desk / nightstand
  [-14.55,-13.85,-13.45,-12.55],[-14.55,-13.9,-12.35,-11.75], // closet / luggage rack
- [-14.5,-13.95,-11.15,-10.65],[-12.55,-12.05,-9.15,-8.35]]; // safe / housekeeping cart
+ [-12.55,-12.05,-9.15,-8.35]]; // housekeeping cart (safe sits under the luggage rack, out of the doorway)
 HOTEL4_OBSTACLES.push(...HOTEL4_TAIL);
+const _obsHotel1=WALK_OBSTACLES.concat(HOTEL1_OBSTACLES),
+ _obsHotel4=WALK_OBSTACLES.concat(HOTEL4_OBSTACLES);
 function resolveWalkCollisions(x,z,r){
  r=r==null?.22:r;let hitX=0,hitZ=0;
- const list=WALK_OBSTACLES.concat(x<-11.4?(hotelFloor===4?HOTEL4_OBSTACLES:HOTEL1_OBSTACLES):[]);
- for(let pass=0;pass<2;pass++)for(const o of list){
+ const list=x<-11.4?(hotelFloor===4?_obsHotel4:_obsHotel1):WALK_OBSTACLES;
+ // four passes: corners where two pieces meet (door frame + furniture)
+ // used to leave the player wedged inside the second obstacle
+ for(let pass=0;pass<4;pass++)for(const o of list){
   const x0=o[0]-r,x1=o[1]+r,z0=o[2]-r,z1=o[3]+r;
   if(x<=x0||x>=x1||z<=z0||z>=z1)continue;
   const dl=x-x0,dr=x1-x,db=z-z0,df=z1-z,m=Math.min(dl,dr,db,df);
@@ -424,8 +432,12 @@ function wakeUp(){if(!sleeping)return;sleeping=false;sleepBed=null;
  if(sleepReturn){pos=sleepReturn.pos;lat=sleepReturn.lat;
   yawTarget=sleepReturn.yaw;pitchTarget=sleepReturn.pitch}
  sleepReturn=null;velZ=0;velLat=0;sfx(520,.25);
- if(S.night){S.night=false;S.happy=Math.min(100,S.happy+3);save();
-  toast('朝になった。よく寝た')}else toast('起きた');
+ if(S.night){S.night=false;S.happy=Math.min(100,S.happy+3);S.mornings=(S.mornings||0)+1;
+  const bonusReady=Date.now()-(S.lastMorningBonusAt||0)>10*60*1000;
+  if(bonusReady){S.lastMorningBonusAt=Date.now();S.coins+=300;S.visitors+=12;
+   toast('朝になった。ドルフィンラグーンの朝の見学で来館者が増え、300コイン入った',4200)}
+  else toast('朝になった。よく寝た');
+  save();sfx(784,.35)}else toast('起きた');
  const sb=$('#sitBtn');if(sb)sb.textContent='寝る'}
 function nearestBench(){if(mode!=='walk')return null;
  const camX=lat*1.55,camZ=routeZ(pos);let best=null,bd=1e9;
@@ -448,6 +460,63 @@ function standUp(){if(!sitting)return;sitting=false;
  sitReturn=null;sitBench=null;velZ=0;velLat=0;sfx(520,.2);
  const sb=$('#sitBtn');if(sb)sb.textContent='座る'}
 let _sitBtnState='';
+let lagoonTouchFxUntil=0;
+const RESTAURANT_MENU=[
+ {key:'orcaPlate',name:'シャチプレート',price:1480,happy:3,note:'シャチを眺めながら'},
+ {key:'seafoodBowl',name:'海鮮丼',price:1680,happy:3,note:'水族館らしい一杯'},
+ {key:'pasta',name:'パスタ',price:1280,happy:2,note:'ゆっくり食事'},
+ {key:'kidsPlate',name:'キッズプレート',price:880,happy:2,note:'小さめプレート'},
+ {key:'manpukuCake',name:'満腹シャチケーキ',price:780,happy:2,note:'丸いお腹のケーキ'},
+ {key:'drinkBar',name:'ドリンクバー',price:380,happy:1,note:'おかわり自由'}];
+const inRestaurant=()=>mode==='walk'&&lat*1.55>REST.x0&&lat*1.55<REST.x1&&routeZ(pos)>REST.z0&&routeZ(pos)<REST.z1;
+const lagoonDeckNear=()=>mode==='walk'&&lat*1.55>LAGOON.deckX0-1.2&&lat*1.55<LAGOON.deckX1+1.2&&routeZ(pos)>LAGOON.deckZ0-1.2&&routeZ(pos)<LAGOON.deckZ1+1.2;
+function lagoonDolphinCentre(tSec){
+ let pcx=-15+Math.sin(tSec*.17)*1.55,pcz=-5.18+Math.cos(tSec*.11)*.28;
+ const camX=lat*1.55,camZ=routeZ(pos);
+ if(inLagoon&&Math.hypot(pcx-camX,pcz-camZ)<2.3){
+  pcx=clamp(camX+(pcx<camX?-2.3:2.3),LAGOON.x0+1.5,LAGOON.x1-1.5);
+  pcz=clamp(camZ+(pcz<camZ?-.75:.75),LAGOON.z0+.75,LAGOON.z1-.75)}
+ return [pcx,pcz]}
+let _contextState='';
+function syncContextBtn(){const b=$('#contextBtn');if(!b)return;
+ const imm=mode==='walk'?poolImmersion(lat*1.55,routeZ(pos)):0;
+ const st=mode!=='walk'||showAnim||fureai||sleeping?'hide'
+  :inRestaurant()?'order':imm>.18?'dolphin':lagoonDeckNear()?'dolphinDeck':'hide';
+ if(st===_contextState)return;_contextState=st;
+ b.hidden=st==='hide';
+ b.textContent=st==='order'?'注文する':'イルカとふれあう'}
+function contextAction(){try{audio()}catch(e){}
+ if(inRestaurant()){orderRestaurantUI();return}
+ const camX=lat*1.55,camZ=routeZ(pos),imm=poolImmersion(camX,camZ);
+ if(imm<=.18)return blockedToast('イルカとふれあうには、ドルフィンラグーンのプールに入ってね。東側のゲートか、ロビーのプール入口から入れるよ');
+ const waitMs=20000-(Date.now()-(S.lastLagoonTouchAt||0));
+ if(waitMs>0)return blockedToast('イルカが少し休んでいるよ。あと約'+Math.ceil(waitMs/1000)+'秒待ってから、もう一度ふれあってね');
+ const [dx,dz]=lagoonDolphinCentre(performance.now()/1000);
+ const dist=Math.hypot(dx-camX,dz-camZ);
+ if(dist>2.85)return blockedToast('イルカがまだ遠いよ。あと約'+Math.max(.1,dist-2.3).toFixed(1)+'m近づいてから押してね');
+ S.lastLagoonTouchAt=Date.now();S.lagoonTouches=(S.lagoonTouches||0)+1;
+ S.happy=Math.min(100,S.happy+2);save();
+ lagoonTouchFxUntil=performance.now()+2600;
+ try{splashSound(false)}catch(e){} sfx(880,.3);
+ toast('イルカが寄ってきて、鼻先でそっと触れた',3400)}
+function orderRestaurantUI(){
+ if(!inRestaurant())return blockedToast('注文は、シャチが見えるレストランの中に入ってからできるよ');
+ const waitMs=90000-(Date.now()-(S.lastMealAt||0));
+ const waitReason=waitMs>0?'さっき食べたばかりでお腹いっぱいだよ。あと約'+Math.ceil(waitMs/1000)+'秒、館内を歩いてから注文してね':'';
+ openModal('<h2>シャチが見えるレストラン</h2><p class="small">シャチを眺めながら食事できます。所持コイン '+coinText(S.coins)+'</p>'
+  +RESTAURANT_MENU.map(m=>{const reason=waitReason||(S.coins<m.price?coinShortageReason(m.price,m.name):'');
+   return '<button type="button" class="btn alt"'+blockedAttrs(reason)+' onclick="orderRestaurantItem(\''+m.key+'\')">'
+    +escHtml(m.name)+' '+m.price.toLocaleString()+'｜'+escHtml(m.note)+'｜幸福+'+m.happy+'</button>'}).join('')
+  +'<button type="button" class="btn" data-close-modal>閉じる</button>')}
+function orderRestaurantItem(key){const m=RESTAURANT_MENU.find(x=>x.key===key);
+ if(!m)return blockedToast('そのメニューが見つからなかったよ。注文画面を開き直してね');
+ if(!inRestaurant())return blockedToast('注文は、シャチが見えるレストランの中に入ってからできるよ');
+ const waitMs=90000-(Date.now()-(S.lastMealAt||0));
+ if(waitMs>0)return blockedToast('さっき食べたばかりでお腹いっぱいだよ。あと約'+Math.ceil(waitMs/1000)+'秒待ってね');
+ if(S.coins<m.price)return blockedToast(coinShortageReason(m.price,m.name));
+ S.coins-=m.price;S.meals=(S.meals||0)+1;S.lastMealAt=Date.now();
+ S.happy=Math.min(100,S.happy+m.happy);save();closeModal();sfx(784,.3);
+ toast(m.name+'が来た。シャチを眺めながら食べた',3600);syncContextBtn()}
 function syncSitBtn(){const sb=$('#sitBtn');if(!sb)return;
  const st=sleeping?'wake':sitting?'stand':nearestBed()?'sleep':nearestBench()?'sit':'hide';
  if(st===_sitBtnState)return;_sitBtnState=st; // no DOM writes on steady frames
@@ -618,7 +687,21 @@ spawn();if(window.preloadArea)preloadArea(cur);
 // Mix architecture: four buses (bgm / ambience / sfx / crowd) into a
 // master with a compressor, so cheers can duck the music instead of
 // stacking on top of it and nothing clips when everything plays at once.
-let AC,master,bgmBus,ambBus,sfxBus,crowdBus,ambGain,waterGain;
+let AC,master,bgmBus,ambBus,sfxBus,crowdBus,ambGain,waterGain,ambFilter,waterFilter;
+// Place-based ambience: each space has its own murmur / water / BGM
+// balance instead of one hall mix everywhere.
+function ambientScene(){const cx=lat*1.55,cz=routeZ(pos),night=S.night?.55:1;
+ if(mode==='fureai')return{murmur:.004,water:.006,bgm:.55,band:520,low:460};
+ if(mode==='view')return{murmur:.006*crowdLevel()*night,water:.012,bgm:.8,band:480,low:430};
+ const imm=poolImmersion(cx,cz);
+ if(imm>.05||lagoonDeckNear())return{murmur:.0035*night,water:.010+.009*imm,bgm:.5,band:620,low:680};
+ if(hotelInside&&hotelFloor===4)return{murmur:.0011*night,water:.0014,bgm:.38,band:340,low:300};
+ if(hotelInside)return{murmur:.0038*night,water:.0032,bgm:.6,band:390,low:340};
+ if(inRestaurant())return{murmur:.0085*night,water:.0038,bgm:.7,band:660,low:380,clink:1};
+ if(pos>=SHOP_ENTER_POS)return{murmur:.0055*night,water:.002,bgm:.75,band:560,low:360};
+ if(zoneAt(pos).id==='O')return{murmur:.0048*night,water:.0022,bgm:.65,band:720,low:520};
+ if(zoneAt(pos).stairs)return{murmur:.0045*crowdLevel()*night,water:.004,bgm:.7,band:440,low:380};
+ return{murmur:.0075*crowdLevel()*night,water:.0075,bgm:1,band:500,low:420}}
 const BUS_BASE={bgm:.55,amb:.75,sfx:.85,crowd:.9};
 const masterLevel=()=>S.muted?0:Math.pow(S.volume,1.6)*.9; // perceptual taper
 function applyVolume(){if(!AC||!master)return;
@@ -632,7 +715,7 @@ function duckAudio(depth=.35,dur=2.2){if(!AC||!bgmBus)return;const t0=AC.current
 function audio(){if(AC)return;try{AC=new(window.AudioContext||window.webkitAudioContext)();
  master=AC.createGain();master.gain.value=masterLevel();
  const comp=AC.createDynamicsCompressor();
- comp.threshold.value=-18;comp.knee.value=18;comp.ratio.value=4;
+ comp.threshold.value=-20;comp.knee.value=20;comp.ratio.value=6;
  comp.attack.value=.003;comp.release.value=.25;
  master.connect(comp).connect(AC.destination);
  const mkBus=v=>{const g=AC.createGain();g.gain.value=v;g.connect(master);return g};
@@ -642,32 +725,40 @@ function audio(){if(AC)return;try{AC=new(window.AudioContext||window.webkitAudio
  setInterval(()=>{if(!AC||S.muted||document.hidden||showAnim)return;
   // BGM sits well under everything; quieter and sparser at night,
   // and silent during shows so the crowd owns the stadium.
-  const f=notes[i++%notes.length],night=S.night;
+  const f=notes[i++%notes.length],night=S.night,scene=ambientScene();
   const tone=(fr,peak)=>{const o=AC.createOscillator(),g=AC.createGain();
    o.type='sine';o.frequency.value=fr;
    g.gain.setValueAtTime(peak,AC.currentTime);
    g.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+2.4);
    o.connect(g).connect(bgmBus);o.start();o.stop(AC.currentTime+2.5)};
-  tone(f,night?.011:.019);
-  if(i%4===0)tone(f*1.5,night?.003:.005); // soft fifth, now and then
-  // hall murmur follows how busy it is; water rises near the glass
-  if(ambGain)ambGain.gain.setTargetAtTime(
-   .0075*crowdLevel()*(night?.5:1),AC.currentTime,.9);
-  if(waterGain)waterGain.gain.setTargetAtTime(
-   mode==='view'?.011:.0075,AC.currentTime,.9)},2400);
+  tone(f,(night?.011:.019)*scene.bgm);
+  if(i%4===0)tone(f*1.5,(night?.003:.005)*scene.bgm); // soft fifth, now and then
+  // murmur / water / filter colour follow the place you are in
+  if(ambGain)ambGain.gain.setTargetAtTime(scene.murmur,AC.currentTime,.9);
+  if(waterGain)waterGain.gain.setTargetAtTime(scene.water,AC.currentTime,.9);
+  if(ambFilter)ambFilter.frequency.setTargetAtTime(scene.band,AC.currentTime,.9);
+  if(waterFilter)waterFilter.frequency.setTargetAtTime(scene.low,AC.currentTime,.9);
+  if(scene.clink&&Math.random()<.45)softTone(1560+Math.random()*500,.09,.006); // dishes
+  if(scene.water>.014&&Math.random()<.30)softTone(1180+Math.random()*420,.22,.007); // lagoon chirp
+ },2400);
  const len=AC.sampleRate*2,buf=AC.createBuffer(1,len,AC.sampleRate),d=buf.getChannelData(0);
  for(let j=0;j<len;j++)d[j]=(Math.random()*2-1)*.25;
  const src=AC.createBufferSource();src.buffer=buf;src.loop=true;
  const f=AC.createBiquadFilter();f.type='bandpass';f.frequency.value=500;
  ambGain=AC.createGain();ambGain.gain.value=.0075;
- src.connect(f).connect(ambGain).connect(ambBus);src.start();
+ ambFilter=f;src.connect(f).connect(ambGain).connect(ambBus);src.start();
  const wsrc=AC.createBufferSource();wsrc.buffer=buf;wsrc.loop=true;wsrc.playbackRate.value=.42;
  const wf2=AC.createBiquadFilter();wf2.type='lowpass';wf2.frequency.value=420;
  waterGain=AC.createGain();waterGain.gain.value=.0075;
- wsrc.connect(wf2).connect(waterGain).connect(ambBus);wsrc.start();
+ waterFilter=wf2;wsrc.connect(wf2).connect(waterGain).connect(ambBus);wsrc.start();
  }catch(e){AC=null}}
 addEventListener('pointerdown',()=>{try{audio();if(AC&&AC.state==='suspended')AC.resume()}catch(e){}},{once:false});
 function sfx(fr=660,dur=.15){if(!AC||S.muted)return;const o=AC.createOscillator(),g=AC.createGain();o.frequency.value=fr;g.gain.setValueAtTime(.04,AC.currentTime);g.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+dur);o.connect(g).connect(sfxBus||master);o.start();o.stop(AC.currentTime+dur)}
+function softTone(fr=880,dur=.2,peak=.008){if(!AC||S.muted)return;try{
+ const o=AC.createOscillator(),g=AC.createGain();o.type='sine';o.frequency.value=fr;
+ g.gain.setValueAtTime(peak,AC.currentTime);
+ g.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+dur);
+ o.connect(g).connect(ambBus||master);o.start();o.stop(AC.currentTime+dur)}catch(e){}}
 function cheer(){[523,659,784,1046].forEach((f,i)=>setTimeout(()=>sfx(f,.35),i*130))}
 // drawing helpers
 function rr(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r)}
@@ -930,7 +1021,7 @@ const lerp=(x,y,f)=>x+(y-x)*f, clamp01=v=>Math.max(0,Math.min(1,v));
 // Footsteps: heel thump + shoe noise. Stairs sound hollower and alternate
 // pitch left/right; the landing and polished hall floor differ again.
 let stepSide=1, noiseBuf=null;
-function footstep(loud,onStairs,onLanding){
+function footstep(loud,onStairs,onLanding,surface){
  if(!AC||S.muted)return;stepSide*=-1;
  try{const t0=AC.currentTime;
   if(!noiseBuf){noiseBuf=AC.createBuffer(1,AC.sampleRate*.14,AC.sampleRate);
@@ -938,14 +1029,14 @@ function footstep(loud,onStairs,onLanding){
    for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,1.6)}
   const src=AC.createBufferSource();src.buffer=noiseBuf;
   const bp=AC.createBiquadFilter();bp.type='bandpass';bp.Q.value=onStairs?.8:1.15;
-  bp.frequency.value=(onStairs?520:onLanding?760:980)*(stepSide>0?1:.88);
-  const ng=AC.createGain();ng.gain.setValueAtTime(.055,t0);
-  ng.gain.exponentialRampToValueAtTime(.0001,t0+(onStairs?.16:.10));
+  bp.frequency.value=(surface==='water'?900:surface==='carpet'?420:surface==='wood'?720:surface==='marble'?1150:onStairs?520:onLanding?760:980)*(stepSide>0?1:.88);
+  const ng=AC.createGain();ng.gain.setValueAtTime(surface==='carpet'?.026:surface==='water'?.040:.055,t0);
+  ng.gain.exponentialRampToValueAtTime(.0001,t0+(surface==='water'?.22:onStairs?.16:.10));
   src.connect(bp).connect(ng).connect(sfxBus||master);src.start(t0);src.stop(t0+.18);
   const o=AC.createOscillator(),g=AC.createGain();o.type='sine';
   o.frequency.setValueAtTime((onStairs?118:92)*(stepSide>0?1:.94),t0);
   o.frequency.exponentialRampToValueAtTime(46,t0+.10);
-  g.gain.setValueAtTime(loud?.042:.027,t0);
+  g.gain.setValueAtTime(surface==='carpet'||surface==='water'?.012:(loud?.042:.027),t0);
   g.gain.exponentialRampToValueAtTime(.0001,t0+.12);
   o.connect(g).connect(sfxBus||master);o.start(t0);o.stop(t0+.13);
  }catch(e){}}
@@ -975,7 +1066,7 @@ function updateMovement(dt){
  if(keys.has('arrowright')||keys.has('d'))ix+=1;
  if(keys.has('arrowup')||keys.has('w'))iy-=1;
  if(keys.has('arrowdown')||keys.has('s'))iy+=1;
- const mag=(sitting||sleeping)?0:Math.min(1,Math.hypot(ix,iy));
+ const mag=(sitting||sleeping)?0:Math.pow(Math.min(1,Math.hypot(ix,iy)),1.25); // fine control near centre
  if(mag>0){const h=Math.hypot(ix,iy);ix/=h;iy/=h;autoZ=null;autoHotel=null}
  const accel=Math.min(1,dt*6);
  if(mode==='fureai'&&fureai){
@@ -1024,8 +1115,23 @@ function updateMovement(dt){
     yawTarget=Math.atan2(dxw,dzw)}}
   else if(autoZ!=null){const d=autoZ-pos;
    if(Math.abs(d)<.04){autoZ=null;dzM=0;dlM=0}
-    else{const cz=routeZ(pos);
-    if(hotelFloor===4){ // head for the elevator, ride down, then continue
+    else{const cz=routeZ(pos),cx=lat*1.55;
+    // Exit waypoints first: heading straight for a far area from the
+    // balcony / bathroom / restaurant / deep shop used to wedge the
+    // auto-walk against a wall beside the door instead of through it.
+    let wp=null;
+    if(hotelFloor===4){
+     if(cx<-19.0)wp=(cz<-8.95||cz>-7.75)?[-19.55,-8.35]:[-18.45,-8.35]; // balcony -> door
+     else if(cx>-15.38&&cz>-9.98&&cz<-7.52)wp=[-15.95,-9.20];          // bathroom -> door
+     else if(cx<-14.05)wp=[-13.0,-10.55]}                               // room -> corridor
+    else if(cx>REST.x0&&cz>REST.z0&&cz<REST.z1)
+     wp=cx>4.35?[4.32,32.72]:[2.15,32.72];                              // restaurant -> opening
+    else if(cz>SHOP_ARCH_Z&&autoZ<SHOP_ENTER_POS)
+     wp=cz>38.62?[cx<0?-1.55:1.55,37.0]:(Math.abs(cx)>1.66?[0,35.95]:null); // shop -> arch
+    if(wp&&Math.hypot(wp[0]-cx,wp[1]-cz)>.22){
+     dzM=clamp((wp[1]-cz)*1.9,-1.9,1.9);dlM=clamp((wp[0]-cx)*1.9,-1.9,1.9);
+     yawTarget=Math.atan2(wp[0]-cx,wp[1]-cz)}
+    else if(hotelFloor===4){ // head for the elevator, ride down, then continue
      dzM=clamp((-16.9-cz)*1.8,-2.05,2.05);
      dlM=clamp((-13.0-lat*1.55)*1.8,-1.6,1.6)}
     else if(lat*1.55<-12.3&&cz>-6.9){ // in the lagoon/deck: out through the gate first
@@ -1043,10 +1149,15 @@ function updateMovement(dt){
      dlM=clamp((autoLat-lat)*1.55*1.8,-1.4,1.4)}}}
   const deriv=routeDeriv(pos);
   velZ+=(dzM/deriv-velZ)*accel; velLat+=(dlM/1.55-velLat)*accel;
-  pos=clamp(pos+velZ*dt,ROUTE_MIN,ROUTE_MAX);
-  lat+=velLat*dt;
-  if(!sleeping)applyWalkCollision(); // wide latLimitAt + furniture push-out/slide
-  else lat=clamp(lat,latMinAt(pos),latMaxAt(pos)); // on the bed: no push-out
+  // integrate in <=3.5cm steps with collision each step: one big frame
+  // step used to jump into door frames and stick there
+  const stepM=Math.hypot(velZ*deriv,velLat*1.55)*dt;
+  const sub=Math.max(1,Math.min(5,Math.ceil(stepM/.035)));
+  for(let si=0;si<sub;si++){
+   pos=clamp(pos+velZ*dt/sub,ROUTE_MIN,ROUTE_MAX);
+   lat+=velLat*dt/sub;
+   if(!sleeping)applyWalkCollision(); // wide latLimitAt + furniture push-out/slide
+   else lat=clamp(lat,latMinAt(pos),latMaxAt(pos))} // on the bed: no push-out
   const hX=lat*1.55,hZ=routeZ(pos);
   // Hotel footprint only: the lagoon pool/deck south of the lobby
   // (z>-6.85, same x range) is OUTDOORS. Treating every x<-12.05 as
@@ -1091,8 +1202,13 @@ function updateMovement(dt){
   const step=Math.floor(stepPhase/Math.PI);
   if(step!==lastStep){lastStep=step;
    const sd=stairFrac(pos)*STAIR_RUN;
-   footstep(false,onSt,onSt&&sd>2.34&&sd<3.33)}}
- if((updateMovement._f=(updateMovement._f||0)+1)%4===0||sitting||sleeping){syncSitBtn();syncShopBar()}
+   const cx2=lat*1.55,cz2=routeZ(pos);
+   const surface=poolImmersion(cx2,cz2)>.05?'water'
+    :hotelInside?(hotelFloor===4?'carpet':'marble')
+    :inRestaurant()||pos>=SHOP_ENTER_POS?'wood'
+    :zoneAt(pos).id==='O'?'stone':'hall';
+   footstep(false,onSt,onSt&&sd>2.34&&sd<3.33,surface)}}
+ if((updateMovement._f=(updateMovement._f||0)+1)%4===0||sitting||sleeping){syncSitBtn();syncShopBar();syncContextBtn()}
  yaw=wrapYaw(yaw+wrapYaw(yawTarget-yaw)*Math.min(1,dt*9));
  pitch+=(pitchTarget-pitch)*Math.min(1,dt*8);
  turnYaw*=Math.pow(.22,dt); // corner turn settles into the new corridor
@@ -1193,6 +1309,16 @@ function drawCorridor(W,H,t){
   ctx.strokeStyle=style;ctx.lineWidth=lw||1.4;ctx.lineCap='round';
   ctx.beginPath();ctx.moveTo(A[0],A[1]);ctx.lineTo(B[0],B[1]);ctx.stroke()}
  const lerp3=(A,B,f)=>[A[0]+(B[0]-A[0])*f,A[1]+(B[1]-A[1])*f,A[2]+(B[2]-A[2])*f];
+ // Text glued to a 3D plane (affine from its projected corners): signs
+ // foreshorten with their board instead of floating screen-space.
+ const planeText3=(origin,u,v,draw)=>{
+  const o=proj(origin),pu=proj([origin[0]+u[0],origin[1]+u[1],origin[2]+u[2]]),
+   pv=proj([origin[0]+v[0],origin[1]+v[1],origin[2]+v[2]]);
+  if(!o||!pu||!pv)return;
+  const lu=Math.hypot(u[0],u[1],u[2]),lv=Math.hypot(v[0],v[1],v[2]);
+  const ax=(pu[0]-o[0])/lu,ay=(pu[1]-o[1])/lu,bx=(pv[0]-o[0])/lv,by=(pv[1]-o[1])/lv;
+  if(Math.abs(ax*by-ay*bx)<35)return; // too oblique to read
+  ctx.save();ctx.setTransform(ax,ay,bx,by,o[0],o[1]);draw();ctx.restore()};
  function drawRouteMap(){
  // route minimap: bends + stairs, current position interpolated on the path
  const mapPts=[[-1.95,0],[-1.15,0],[0,0],[1,0],[1,1],[2,1],[2.55,1.55],[2,2],[3,2],[3,3],[3.75,3],[4.45,3]];
@@ -2162,7 +2288,7 @@ function drawCorridor(W,H,t){
      // low sofa + table by the window, desk + chair
      box3(-18.85,-17.95,.16,.5,-11.2,-9.0,'#3a7d9e','#265e78','#2e6e8c');
      box3(-18.85,-18.55,.5,.92,-11.2,-9.0,'#3a7d9e','#265e78','#2e6e8c');
-     box3(-17.6,-16.7,.4,.48,-10.8,-9.9,'#e8dfca','#cbbfa4','#d8cbb2');
+     box3(-17.6,-16.7,.4,.48,-10.35,-9.45,'#e8dfca','#cbbfa4','#d8cbb2');
      box3(-15.6,-14.5,.72,.78,-13.45,-12.9,'#8a653c','#6b4a2a','#75522e');
      box3(-15.25,-14.85,.45,.52,-12.75,-12.35,'#5a3d22','#4a3018','#654626');
      // dresser + TV showing aquarium guide, bathroom door
@@ -2198,7 +2324,7 @@ function drawCorridor(W,H,t){
      const kt=proj([-15.0,1.08,-13.15]);
      if(kt){ctx.fillStyle='#dfe9ec';ctx.beginPath();
       ctx.ellipse(kt[0],kt[1],.09*kt[2],.13*kt[2],0,0,7);ctx.fill()}
-     box3(-14.5,-13.95,.25,.62,-11.15,-10.65,'#2c363c','#1d262c','#242e34');
+     box3(-14.45,-14.0,.08,.40,-12.28,-11.82,'#2c363c','#1d262c','#242e34'); // safe under luggage rack, not in the doorway
      box3(-14.55,-13.9,.42,.5,-12.35,-11.75,'#8a653c','#6b4a2a','#75522e');
      [[-12.9],[-12.45]].forEach(([sz])=>{
       poly([[-14.35,.035,sz],[-14.05,.035,sz],[-14.05,.035,sz+.28],[-14.35,.035,sz+.28]],
@@ -2271,8 +2397,8 @@ function drawCorridor(W,H,t){
       box3(-18.52,-18.18,.50,.82,cz-.26,cz+.26,col,col,col));
      poly([[-18.80,.52,-11.15],[-18.05,.52,-11.15],[-18.05,.52,-10.55],[-18.80,.52,-10.55]],
       'rgba(253,246,227,.88)');
-     box3(-17.45,-17.05,.48,.525,-10.55,-10.22,'#8c2f3e','#6e2430','#7c2a38');
-     dot3(-16.92,.55,-10.15,.05,'#ffffff');
+     box3(-17.45,-17.05,.48,.525,-10.10,-9.77,'#8c2f3e','#6e2430','#7c2a38');
+     dot3(-16.92,.55,-9.70,.05,'#ffffff');
      box3(-15.42,-15.02,.78,.80,-13.32,-13.02,'#2c363c','#1d262c','#242e34'); // laptop base
      poly([[-15.42,.80,-13.32],[-15.02,.80,-13.32],[-15.02,1.10,-13.40],[-15.42,1.10,-13.40]],
       'rgba(140,220,250,'+(.5+.3*nf)+')');
@@ -2301,7 +2427,7 @@ function drawCorridor(W,H,t){
      [[-15.18],[-14.88]].forEach(([cx2])=>dot3(cx2,.96,-12.98,.05,'#ffffff'));
      box3(-15.30,-15.02,.92,.97,-13.36,-13.16,'#5a3d22','#4a3018','#654626'); // coffee set tray
      for(let r2=0;r2<3;r2++)for(let cI=0;cI<3;cI++)
-      dot3(-14.36+cI*.13,.50-r2*.11,-10.62,.022,'#bfe6f7');
+      dot3(-14.32+cI*.11,.34-r2*.09,-11.80,.020,'#bfe6f7');
      line3([-14.52,.52,-12.30],[-13.93,.52,-11.80],'#3a2c1c',2.2);
      line3([-14.52,.52,-11.80],[-13.93,.52,-12.30],'#3a2c1c',2.2);
      for(let i=0;i<4;i++)
@@ -2658,7 +2784,9 @@ function drawCorridor(W,H,t){
     if(zb-za<.05)return;
     poly([[-11.92,.06,za],[-11.92,.06,zb],[-11.92,3.14,zb],[-11.92,3.14,za]],
      nf>.4?'rgba(255,224,170,.55)':'rgba(140,205,235,.55)')});
-   if(open>.25)label('自動ドア',-11.85,3.45,-12,.24,mix('#0d4a6e','#bfe6f7'))}
+   if(open>.25)planeText3([-11.82,3.58,-12.85],[0,0,1.7],[0,-.30,0],()=>{
+    ctx.textAlign='center';ctx.fillStyle=mix('#0d4a6e','#bfe6f7');
+    ctx.font='700 .21px sans-serif';ctx.fillText('自動ドア',.85,.22)})}
   // Dolphin lagoon beside the lobby: a big outdoor POOL you can enter
   // through the east gate and wade in with the two dolphins.
   poly([[LAGOON.deckX0,.03,LAGOON.deckZ0],[LAGOON.deckX1,.03,LAGOON.deckZ0],
@@ -2742,8 +2870,11 @@ function drawCorridor(W,H,t){
   poly([[-12.34,.92,LAGOON.gate0-.02],[-12.34,.92,LAGOON.gate1+.02],
         [-12.34,1.30,LAGOON.gate1+.02],[-12.34,1.30,LAGOON.gate0-.02]],
    mix('#0d4a6e','#07293e'),'rgba(232,207,150,.9)',1.8);
-  label('ドルフィンラグーン',-12.38,1.18,-5.2,.24,'#ffffff');
-  label('入って泳げます',-12.38,1.00,-5.2,.15,'#bfe6f7');
+  planeText3([-12.32,1.30,LAGOON.gate1],[0,0,LAGOON.gate0-LAGOON.gate1],[0,-.38,0],()=>{
+   ctx.textAlign='center';ctx.fillStyle='#ffffff';
+   ctx.font='700 .17px sans-serif';ctx.fillText('ドルフィンラグーン',.35,.17);
+   ctx.fillStyle='#bfe6f7';ctx.font='600 .115px sans-serif';
+   ctx.fillText('入って泳げます',.35,.32)});
   {const c=proj([-12.32,.95,-6.25]);if(c){ctx.strokeStyle='#e85a4a';
    ctx.lineWidth=Math.max(2,.09*c[2]);ctx.beginPath();
    ctx.arc(c[0],c[1],.26*c[2],0,7);ctx.stroke();
@@ -2788,8 +2919,12 @@ function drawCorridor(W,H,t){
   line3([0,0,-3.96],[0,3.1,-3.96],'rgba(240,248,250,.8)',2);
   poly([[-5.6,5.9,-3.92],[5.6,5.9,-3.92],[5.6,7.7,-3.92],[-5.6,7.7,-3.92]],
    mix('#0d4a6e','#07293e'));
-  label('うみかぜ水族館',0,6.95,-3.95,.78,'#ffffff');
-  label('UMIKAZE AQUARIUM',0,6.28,-3.95,.30,'#bfe6f7');
+  planeText3([-5.6,7.7,-3.95],[11.2,0,0],[0,-1.8,0],()=>{
+   ctx.textAlign='center';ctx.fillStyle='#ffffff';
+   ctx.font='700 .78px "Hiragino Mincho ProN","Yu Mincho",serif';
+   ctx.fillText('うみかぜ水族館',5.6,.82);
+   ctx.fillStyle='#bfe6f7';ctx.font='600 .30px sans-serif';
+   ctx.fillText('UMIKAZE AQUARIUM',5.6,1.42)});
   // ticket gates, info centre, shop booth
   for(let i=-2;i<=2;i++){const gx=i*1.15;
    poly([[gx-.32,0,-5.6],[gx+.32,0,-5.6],[gx+.32,1.02,-5.6],[gx-.32,1.02,-5.6]],
@@ -3705,6 +3840,10 @@ function drawCorridor(W,H,t){
      const s=proj(P);if(!s)continue;
      const yy=s[1]+Math.sin(u*14+t*2.4+k*1.7+i)*1.4;
      started?ctx.lineTo(s[0],yy):ctx.moveTo(s[0],yy);started=true}ctx.stroke()}}
+  if(a.id!=='deep'){for(let k=0;k<5;k++){const u=.14+k*.18+Math.sin(t*.7+k*2.2+i)*.015;
+   const s=proj(planePt(u,.995,.42+(k%3)*.2));if(!s)continue;
+   ctx.fillStyle='rgba(255,248,210,.13)';ctx.beginPath();
+   ctx.ellipse(s[0],s[1],.34*s[2],.055*s[2],0,0,7);ctx.fill()}}
   // water surface / shore. Land exhibits: shore occupies the BACK of the
   // volume (f<.58), open water in front of it, with a bank edge between.
   const shoreF=.58;
@@ -4438,14 +4577,14 @@ function drawCorridor(W,H,t){
      items.forEach(([name,price],i)=>{
       const y=.76+i*.165;
       ctx.textAlign='left';ctx.fillStyle='#ffffff';
-      ctx.font='700 .125px sans-serif';ctx.fillText(name,.20,y);
+      ctx.font='700 .135px sans-serif';ctx.fillText(name,.18,y);
       const nw=ctx.measureText(name).width;
       ctx.textAlign='right';ctx.fillStyle='#ffd98a';
-      ctx.font='700 .125px sans-serif';ctx.fillText(price,1.90,y);
+      ctx.font='700 .135px sans-serif';ctx.fillText(price,1.92,y);
       const pw=ctx.measureText(price).width;
       ctx.strokeStyle='rgba(253,246,227,.55)';ctx.lineWidth=.010;
       ctx.setLineDash([.02,.02]);ctx.beginPath();
-      ctx.moveTo(.24+nw,y-.035);ctx.lineTo(1.86-pw,y-.035);ctx.stroke();
+      const lx0=.22+nw,lx1=1.88-pw;if(lx1>lx0+.04){ctx.moveTo(lx0,y-.035);ctx.lineTo(lx1,y-.035);ctx.stroke()}
       ctx.setLineDash([])});
      [[.09,.09],[2.01,.09],[.09,1.61],[2.01,1.61]].forEach(([sx,sy])=>{
       ctx.fillStyle='#c9a35c';ctx.beginPath();ctx.arc(sx,sy,.02,0,7);ctx.fill()})});
@@ -4458,7 +4597,7 @@ function drawCorridor(W,H,t){
    menuBoard(REST.z0,false);
    menuBoard(REST.z1,true);
    // table menu cards: readable up close at each table
-   [[3.75,31.95],[3.75,33.55]].forEach(([tx,tz])=>{
+   [[3.75,32.15],[3.75,33.05]].forEach(([tx,tz])=>{
     const tc=proj([tx,fy+.74,tz]);if(!tc)return;const u=tc[2];
     ctx.save();ctx.translate(tc[0]+.02*u,tc[1]-.02*u);
     ctx.fillStyle='rgba(18,34,52,.97)';
@@ -4472,7 +4611,7 @@ function drawCorridor(W,H,t){
     ctx.fillText('シャチプレート 1,480',0,-.025*u);
     ctx.restore()});
    // two round tables with chairs, cups and a small cake
-   [[3.75,31.95],[3.75,33.55]].forEach(([tx,tz],ti)=>{
+   [[3.75,32.15],[3.75,33.05]].forEach(([tx,tz],ti)=>{
     const tc=proj([tx,fy+.74,tz]);
     line3([tx,fy,tz],[tx,fy+.72,tz],'#3a2c1c',3.4);
     if(tc){ctx.save();ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();
@@ -4499,7 +4638,7 @@ function drawCorridor(W,H,t){
      [[-.17,-.17],[.17,-.17],[-.17,.17],[.17,.17]].forEach(([ox,oz])=>
       line3([cx+ox,fy,cz+oz],[cx+ox,fy+.44,cz+oz],'#3a2c1c',2.4))})});
    // place settings: plates, glasses, cutlery on every table
-   [[3.75,31.95],[3.75,33.55]].forEach(([tx,tz])=>{
+   [[3.75,32.15],[3.75,33.05]].forEach(([tx,tz])=>{
     const tc=proj([tx,fy+.74,tz]);if(!tc)return;const u=tc[2];
     [[-.20,-.05],[.20,.06]].forEach(([ox,oy])=>{
      ctx.fillStyle='#ffffff';ctx.beginPath();
@@ -4511,10 +4650,10 @@ function drawCorridor(W,H,t){
    // waiter with a tray, buffet + drink-bar signs over the counter
    box(4.42,4.78,fy+.16,fy+.52,31.15,34.25,'#2e6e8c','#1d4a5e','#265e78');
    box(4.62,4.80,fy+.52,fy+1.02,31.15,34.25,'#2e6e8c','#1d4a5e','#265e78');
-   box(2.95,3.35,fy,fy+1.12,30.95,31.35,'#5a3d22','#4a3018','#6b4a2a');
-   poly([[2.94,fy+.62,31.02],[2.94,fy+.62,31.28],[2.94,fy+1.02,31.28],[2.94,fy+1.02,31.02]],
+   box(2.32,2.62,fy,fy+1.12,30.98,31.30,'#5a3d22','#4a3018','#6b4a2a');
+   poly([[2.31,fy+.62,31.02],[2.31,fy+.62,31.26],[2.31,fy+1.02,31.26],[2.31,fy+1.02,31.02]],
     'rgba(24,42,60,.97)','rgba(201,163,92,.9)',1.6);
-   planeText([2.93,fy+1.02,31.28],[0,0,-.26],[0,-.40,0],()=>{
+   planeText([2.30,fy+1.02,31.26],[0,0,-.24],[0,-.40,0],()=>{
     ctx.textAlign='center';ctx.fillStyle='#fdf6e3';
     ctx.font='700 .13px sans-serif';ctx.fillText('ご案内',.13,.17);
     ctx.font='.062px sans-serif';ctx.fillStyle='#bfe6f7';
@@ -4540,8 +4679,8 @@ function drawCorridor(W,H,t){
     ctx.font='.068px sans-serif';ctx.fillStyle='#e8cf96';
     ctx.fillText('おかわり自由 380',.41,.245)});
    // diners watching the orca tank from their tables
-   [[3.05,31.95,'visitor-back-1'],[4.45,33.55,'visitor-back-5'],
-    [3.05,33.55,'visitor-back-7']].forEach(([dx,dz,nm])=>{
+   [[3.05,32.15,'visitor-back-1'],[4.45,33.05,'visitor-back-5'],
+    [3.05,33.05,'visitor-back-7']].forEach(([dx,dz,nm])=>{
     const dc=proj([dx,fy,dz]);
     if(dc&&window.drawPersonSprite)drawPersonSprite(nm,dc[0],dc[1],1.22*dc[2],dx>3.75,.97)});
    // pendant lights over the tables + counter
@@ -4834,7 +4973,7 @@ function drawCorridor(W,H,t){
    const hop=cm<140?Math.pow(Math.max(0,Math.sin(t*2.6+k*2.1)),3)*h*.028:0;
    const bobY=walk?Math.abs(Math.sin(t*4.6+k))*h*.014
     :Math.sin(t*1.15+k*1.9)*h*.008-hop;
-   if(window.drawPersonSprite&&drawPersonSprite('visitor-back-'+(k%8),px+Math.sin(t*.5+k*1.7)*h*.012,py+bobY,h,x<0,.97)){
+   if(window.drawPersonSprite&&drawPersonSprite('visitor-back-'+(k%8),px+Math.sin(t*.5+k*1.7)*h*.012,py+bobY,h,x<0,.97,{rot:walk?Math.sin(t*4.6+k)*.035:Math.sin(t*.85+k*1.9)*.012})){
     if(nightF>.05&&k%3===0)drawGlow(px+h*.20,py-h*.60,h*.17,.38*nightF); // phone glow
     ctx.restore();return}
    ctx.strokeStyle=['#26313c','#3a3f4a','#4a3a30'][k%3];ctx.lineWidth=h*.105;ctx.lineCap='round';
@@ -5037,7 +5176,21 @@ const bob=(calmMotion()?0:(moving?Math.sin(stepPhase)*bobAmp*(.4+speedNorm):Math
 const roll=(moving&&!calmMotion())?Math.sin(stepPhase*.5)*.006:0;
 if(mode==='fureai'&&fureai){drawFureai(W,H,t,bob);adaptQuality(performance.now()-drawStart,intervalMs);return}
 if(mode==='walk'){ctx.save();ctx.translate(W/2,H/2+bob);ctx.rotate(roll);ctx.translate(-W/2,-H/2);
- drawCorridor(W,H,t);ctx.restore();adaptQuality(performance.now()-drawStart,intervalMs);return}
+ drawCorridor(W,H,t);ctx.restore();
+ if(performance.now()<lagoonTouchFxUntil){ // dolphin touch: reaching hand + hearts
+  const f=1-(lagoonTouchFxUntil-performance.now())/2600;
+  const hx=W*.72,hy=H*.78-Math.sin(Math.min(1,f*1.6)*Math.PI)*H*.10;
+  drawHand(hx,hy,Math.min(86,W*.22),-2.25,'#315a7a',
+   {originX:W*1.04,originY:H*1.02,maxArm:Math.min(300,W*.72),spread:.25,curl:.42});
+  ctx.save();ctx.fillStyle='rgba(255,140,170,.92)';
+  for(let i=0;i<6;i++){const px2=hx-40+i*17+Math.sin(t*3+i*2.1)*7,
+    py2=hy-54-((f*90+i*23)%90),r=5+((i*7)%5);
+   ctx.beginPath();ctx.moveTo(px2,py2+r*.9);
+   ctx.bezierCurveTo(px2-r*1.3,py2-r*.2,px2-r*.55,py2-r*1.25,px2,py2-r*.35);
+   ctx.bezierCurveTo(px2+r*.55,py2-r*1.25,px2+r*1.3,py2-r*.2,px2,py2+r*.9);
+   ctx.fill()}
+  ctx.restore()}
+ adaptQuality(performance.now()-drawStart,intervalMs);return}
 const a=areaById(cur),landH=a.land?H*a.land:0,waterY=landH;
 const ap=approach;
 // Frontal tank at strict linear real scale. pxPerCm is the SAME for every
@@ -5074,6 +5227,12 @@ else{const dn=(window.__perfLevel||0)>=1?26:50;for(let i=0;i<dn;i++){ctx.fillSty
 if(!photoBg){ctx.fillStyle=cur==='coral'?'#d9b77c':a.ground;ctx.beginPath();ctx.ellipse(W/2,H+30,W*.75,90,0,Math.PI,0);ctx.fill();}
 if(cur==='coral'&&!photoBg){['#ff7f9e','#ff9f43','#c56cf0'].forEach((c,i)=>{ctx.strokeStyle=c;ctx.lineWidth=7;for(let k=0;k<6;k++){const x=W*(.08+i*.35+k*.035);ctx.beginPath();ctx.moveTo(x,H);ctx.quadraticCurveTo(x+18,H-55,x-8,H-95-k*7);ctx.stroke()}})}
 drawBackdropDetails(W,H,waterY,t,cur,a);
+// caustic light dancing on the tank floor (moves, so the volume reads)
+if(cur!=='deep'){ctx.save();ctx.strokeStyle='rgba(255,248,210,.20)';ctx.lineWidth=1.6;
+ for(let i=0;i<7;i++){const cy2=H*.90+((i*37)%Math.max(20,H*.09));
+  ctx.beginPath();for(let x=-20;x<=W+20;x+=22){
+   const yy=cy2+Math.sin(x*.045+t*2.2+i*1.9)*3;
+   x<=-20?ctx.moveTo(x,yy):ctx.lineTo(x,yy)}ctx.stroke()}ctx.restore()}
 // night in the tank: deeper blue water, one pale shaft from above;
 // creatures are drawn after this, lit like a night-aquarium exhibit
 if(nightF>.01){ctx.fillStyle='rgba(3,16,44,'+(.17*nightF)+')';
@@ -5120,7 +5279,7 @@ const stepTurn=()=>{ // returns speed multiplier while turning
  if(!(e.turn>0)){e.turnF+=(1-e.turnF)*Math.min(1,dt*6);return 1}
  e.turn+=dt/(e.turnDur||.6);
  if(e.turn>=.5&&e.dir!==e.turnTo)e.dir=e.turnTo;
- e.turnF=.16+.84*Math.abs(Math.cos(Math.PI*Math.min(1,e.turn)));
+ e.turnF=.28+.72*Math.abs(Math.cos(Math.PI*Math.min(1,e.turn)));
  if(e.turn>=1){e.turn=0;e.turnF=1;return 1}
  return .18+.82*Math.abs(Math.cos(Math.PI*e.turn))};
 // Burst-and-glide: tail thrust comes in pulses; between them the fish
@@ -5223,6 +5382,21 @@ ctx.beginPath();ctx.ellipse(x+w*.05,sp.land?waterY+5/yScale:H*.968,w*.46,Math.ma
 ctx.save();ctx.translate(x,y);ctx.scale(1,yComp);ctx.globalAlpha=1; // never translucent
 ctx.rotate(-e.dir*(e.pitch||0));ctx.scale(e.turnF==null?1:e.turnF,1);
 fishShape(e,w,h,t);ctx.restore()});
+// foreground rock/kelp right behind the glass: strongest parallax layer,
+// kept to the edges so it frames the tank instead of hiding the fish
+{ctx.save();const fgX=yaw*W*.24;
+ [[-.02,1],[1.02,-1]].forEach(([fx,dir])=>{
+  const bx=fx*W-fgX;
+  ctx.fillStyle=cur==='arctic'||cur==='antarctic'?'rgba(226,244,252,.55)':'rgba(3,22,36,.42)';
+  ctx.beginPath();ctx.ellipse(bx,H*1.02,W*.17,H*.20,0,Math.PI,0);ctx.fill();
+  if(cur!=='deep'&&cur!=='arctic'&&cur!=='antarctic'){
+   ctx.strokeStyle='rgba(3,30,34,.40)';ctx.lineCap='round';
+   for(let j=0;j<4;j++){ctx.lineWidth=5-j*.7;
+    const kx=bx+dir*(6+j*13);
+    ctx.beginPath();ctx.moveTo(kx,H);
+    ctx.quadraticCurveTo(kx+Math.sin(t*1.2+j*2)*10,H*.78,
+     kx+Math.sin(t*.9+j*1.7)*16,H*.60-j*H*.035);ctx.stroke()}}});
+ ctx.restore()}
 if(!entities.length){ctx.save();ctx.textAlign='center';
  ctx.fillStyle='rgba(5,22,36,.82)';rr(W/2-104,H*.52,208,46,12);ctx.fill();
  ctx.strokeStyle='rgba(201,163,92,.75)';ctx.lineWidth=1.3;ctx.stroke();
@@ -5791,20 +5965,20 @@ function drawHand(x,y,len,ang,sleeve,opts){
   len*.28,len*.215,fg);
  // hand proper, local coords: fingers +x, back of hand to camera
  ctx.translate(x,y);ctx.rotate(ang);
- const pw=len*.42; // palm width, narrower than before
+ const pw=len*.47; // palm width
  const palmG=ctx.createLinearGradient(0,-pw/2,0,pw/2);
  palmG.addColorStop(0,skinL);palmG.addColorStop(.55,skin);palmG.addColorStop(1,skinD);
  const spread=Math.min(.55,opts.spread!=null?opts.spread:.4);
  const curl=opts.curl!=null?opts.curl:.30;
  // four fingers together, thick and short, tips gently curving down;
  // drawn as one soft mass with faint separations only at the tips
- const fingers=[[-.33,.30],[-.11,.36],[.11,.34],[.33,.26]];
+ const fingers=[[-.33,.26],[-.11,.31],[.11,.29],[.33,.22]];
  fingers.forEach(([fy,fl])=>{
   const bx=len*.10,by=fy*pw;
   const a1=fy*spread*.38,a2=a1+curl*.55;
   const jx=bx+Math.cos(a1)*len*fl*.62,jy=by+Math.sin(a1)*len*fl*.62;
   const tx=jx+Math.cos(a2)*len*fl*.38,ty=jy+Math.sin(a2)*len*fl*.38;
-  ctx.strokeStyle=skin;ctx.lineWidth=len*.108;
+  ctx.strokeStyle=skin;ctx.lineWidth=len*.128;
   ctx.beginPath();ctx.moveTo(bx,by);
   ctx.quadraticCurveTo(jx,jy,tx,ty);ctx.stroke()});
  // palm over the finger bases
@@ -5822,8 +5996,8 @@ function drawHand(x,y,len,ang,sleeve,opts){
  // thumb resting at the side, tip beside the palm (never across it)
  const thSide=opts.thumbSide||1;
  const tbx=-len*.20,tby=thSide*pw*.38;
- const ttx=tbx+len*.26,tty=tby+thSide*pw*.34;
- ctx.strokeStyle=skin;ctx.lineWidth=len*.125;
+ const ttx=tbx+len*.21,tty=tby+thSide*pw*.27;
+ ctx.strokeStyle=skin;ctx.lineWidth=len*.14;
  ctx.beginPath();ctx.moveTo(tbx,tby);
  ctx.quadraticCurveTo(tbx+len*.16,tby+thSide*pw*.30,ttx,tty);ctx.stroke();
  ctx.restore();
@@ -6560,9 +6734,9 @@ else if(dragDecor&&tankRect){const r=cv.getBoundingClientRect();
 else{const dx=e.clientX-old.x,dy=e.clientY-old.y;
  // drag = turn your head: right looks right, up looks up
  const vw=Math.max(1,cv.clientWidth),vh=Math.max(1,cv.clientHeight);
- if(mode==='walk')yawTarget=wrapYaw(yawTarget+dx/vw*3.4); // full 360 in the hall
- else yawTarget=clamp(yawTarget+dx/vw*2.3,-1.15,1.15); // at the glass
- pitchTarget=clamp(pitchTarget-dy/vh*1.7,-1.22,1.22);
+ if(mode==='walk')yawTarget=wrapYaw(yawTarget+dx/vw*2.9); // full 360 in the hall
+ else yawTarget=clamp(yawTarget+dx/vw*2.0,-1.15,1.15); // at the glass
+ pitchTarget=clamp(pitchTarget-dy/vh*1.45,-1.22,1.22);
  if(mode==='view'&&Math.abs(dy)>Math.abs(dx)*1.6)
   approachTarget=clamp01(approachTarget-dy/Math.max(1,cv.clientHeight)*1.15)}});
 const endP=e=>{const wasTap=tapStart&&pointers.size===1&&Date.now()-tapStart.t<560&&
@@ -6594,6 +6768,12 @@ cv.addEventListener('lostpointercapture',cancelP);
 addEventListener('pointerup',e=>{if(pointers.has(e.pointerId))cancelP(e)});
 addEventListener('pointercancel',e=>{if(pointers.has(e.pointerId))cancelP(e)});
 addEventListener('blur',resetInputs);
+document.addEventListener('contextmenu',e=>e.preventDefault());
+let _lastPointerAt=0;
+addEventListener('pointerdown',()=>_lastPointerAt=Date.now(),true);
+addEventListener('pointermove',()=>_lastPointerAt=Date.now(),true);
+setInterval(()=>{ // a pointerup lost to system UI must not kill look-around
+ if(pointers.size&&Date.now()-_lastPointerAt>4000)resetInputs()},1000);
 document.addEventListener('visibilitychange',()=>{if(document.hidden){resetInputs();
   if(AC&&AC.state==='running')AC.suspend().catch(()=>{})}
  else if(AC&&AC.state==='suspended'&&!S.muted)AC.resume().catch(()=>{})});
@@ -6611,10 +6791,10 @@ cv.addEventListener('wheel',e=>{e.preventDefault();
   const max=r.width/2-8,d=Math.hypot(dx,dy);
   if(d>max){dx=dx/d*max;dy=dy/d*max}
   joy.x=dx/max;joy.y=dy/max;joy.mag=Math.min(1,Math.hypot(joy.x,joy.y));
-  if(joy.mag<.14){joy.x=0;joy.y=0;joy.mag=0}
+  if(joy.mag<.10){joy.x=0;joy.y=0;joy.mag=0}
   setKnob(dx,dy);
   if(label)label.textContent='歩く'}
- joyEl.addEventListener('pointerdown',e=>{e.preventDefault();try{joyEl.setPointerCapture(e.pointerId)}catch(err){}
+ joyEl.addEventListener('pointerdown',e=>{e.preventDefault();if(joyId!=null)return;try{joyEl.setPointerCapture(e.pointerId)}catch(err){}
   joyId=e.pointerId;joy.active=true;try{audio()}catch(err){}update(e)});
  joyEl.addEventListener('pointermove',e=>{if(e.pointerId===joyId)update(e)});
  const endJoy=e=>{if(e.pointerId!==joyId)return;joyId=null;joy.active=false;
@@ -6631,6 +6811,7 @@ cv.addEventListener('wheel',e=>{e.preventDefault();
    lastHypePress=performance.now();hypeShow()});
   hb.addEventListener('click',e=>{e.stopPropagation();
    if(performance.now()-lastHypePress>450)hypeShow()})}
+ const cb2=$('#contextBtn');if(cb2)cb2.addEventListener('click',()=>contextAction());
  const sb=$('#sitBtn');if(sb)sb.addEventListener('click',()=>{try{audio()}catch(e){}
   if(sleeping)wakeUp();else if(sitting)standUp();
   else if(nearestBed())sleepDown(nearestBed());else sitDown(nearestBench())});
