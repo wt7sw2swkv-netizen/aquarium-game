@@ -88,6 +88,7 @@ let mode='walk';
 let approach=.25, approachTarget=.25, yaw=0, yawTarget=0, pitch=0, pitchTarget=0, stepPhase=0, tankRect=null;
 let pos=0, lat=0, velZ=0, velLat=0, velA=0, autoZ=null, speedNorm=0, lastStep=0;
 let hotelFloor=1, hotelInside=false; // aquarium hotel: lobby (1) / 4F room 412
+let autoHotel=null, liftArm=true; // hotel button auto-walk + elevator re-arm
 let tankQuads=[]; // screen-space tank windows in the corridor, for tap detection
 let shopQuads=[],shopBuyAt=0; // end-of-route gift shop storefront + buy reaction
 let plaqueQuads=[],pendingPlaque=null,pendingShop=null; // wall species plaques (tap = explanation)
@@ -202,9 +203,9 @@ const ZONES=[
  {id:'O',name:'館外・エントランスプラザ',floor:1,floorY:0,from:ROUTE_MIN,to:-.92,areas:[],turn:0,next:'入口・館内へ'},
  {id:'A',name:'入口・1F 日本の川／淡水',floor:1,floorY:0,from:-.92,to:1.62,areas:[0,1],turn:1,next:'サンゴ礁・太平洋へ'},
  {id:'B',name:'1F サンゴ礁／太平洋・ショープール',floor:1,floorY:0,from:1.62,to:3.82,areas:[2,3],turn:0,next:'階段で2Fへ'},
- {id:'S',name:'階段・2Fへ',floor:1,floorY:0,from:3.82,to:4.48,areas:[],stairs:true,next:'深海・北極へ'},
- {id:'C',name:'2F 深海／北極',floor:2,floorY:3.2,from:4.48,to:6.48,areas:[4,5],turn:-1,next:'南極ホールへ'},
- {id:'D',name:'2F 南極ホール・売店',floor:2,floorY:3.2,from:6.48,to:ROUTE_MAX,areas:[6],turn:0,next:'売店・出口'}];
+ {id:'S',name:'階段・2Fへ',floor:1,floorY:0,from:3.82,to:4.48,areas:[],stairs:true,next:'深海・南極へ'},
+ {id:'C',name:'2F 深海／南極',floor:2,floorY:3.2,from:4.48,to:6.48,areas:[4,5],turn:-1,next:'北極ホールへ'},
+ {id:'D',name:'2F 北極ホール・売店',floor:2,floorY:3.2,from:6.48,to:ROUTE_MAX,areas:[6],turn:0,next:'売店・出口'}];
 const zoneAt=s=>ZONES.find(z=>s>=z.from&&s<z.to)||ZONES[ZONES.length-1];
 const stairFrac=s=>Math.max(0,Math.min(1,(s-3.82)/.66));
 // The stair run is physically longer than a tank slot: 9 treads (26cm) +
@@ -240,7 +241,7 @@ const areaIndex=id=>AREAS.findIndex(a=>a.id===id);
 // sit 2.75m past the tank, so you faced the wall and the name plate.)
 const BENCHES=AREA_POS.map((rp,i)=>({area:i,rp,
  // Antarctic (i=6): its tank is on the LEFT (slotSide(6)=-1), so the
- // seat is a cafe chair across from it in the rest cafe on the opposite
+ // seat is a restaurant chair across from it in the orca-view restaurant on the opposite
  // (right, +x) side; others are corridor benches
  x:i===6?4.35:-slotSide(i)*1.85,
  z:i===6?routeZ(rp)-.77:routeZ(rp),side:slotSide(i),
@@ -259,19 +260,19 @@ function latLimitAt(p){
  if(p<-.92)return lerp(7.60,.82,smooth01((p+1.70)/.78)); // funnel to the doors
  if(p<-.30)return lerp(.82,WALK_LAT_MAX,smooth01((p+.92)/.62)); // lobby opens up
  return WALK_LAT_MAX}                 // corridors, stairs, shop alike
-// Rest cafe opposite the Antarctic tank. The Antarctic tank occupies
+// Rest cafe opposite the Arctic tank. The Antarctic tank occupies
 // the LEFT wall (slotSide(6)=-1, glass x=-1.82..-2.65, interior behind
-// it), so the cafe must be an alcove through the RIGHT wall (opening
+// it), so the restaurant must be an alcove through the RIGHT wall (opening
 // z 31.3..34.1, room x 2.65..5.35, z 30.7..34.7); putting it on the
 // left placed it inside the Antarctic tank volume. The rightward
 // limit opens up only while you are in front of / inside it.
-const CAFE={x0:2.65,x1:5.35,z0:30.70,z1:34.70,open0:31.30,open1:34.10};
+const REST={x0:2.65,x1:5.35,z0:30.70,z1:34.70,open0:31.30,open1:34.10};
 // Aquarium hotel on the east side of the entrance plaza: footprint
-// x -19..-12, z -17..-7, entrance doors in the east wall (z -13.4..-10.6).
+// x -19..-12, z -17..-7, wide entrance doors in the east wall (z -13.8..-10.2).
 // The leftward walk limit opens up in front of / inside it (like the
 // restaurant alcove on the right), with wall obstacles either side of
 // the doors so you can only enter through the entrance.
-const HOTEL={x0:-19,x1:-12,z0:-17,z1:-7,door0:-13.4,door1:-10.6};
+const HOTEL={x0:-19,x1:-12,z0:-17,z1:-7,door0:-13.8,door1:-10.2};
 function latMinAt(p){
  const base=-latLimitAt(p);
  if(p<-4.25||p>-1.45)return base;
@@ -283,7 +284,7 @@ function latMaxAt(p){
  if(p<6.60||p>7.57)return base;
  if(p<6.82)return lerp(base,3.15,smooth01((p-6.60)/.22));
  if(p>7.36)return lerp(3.15,base,smooth01((p-7.36)/.21));
- return 3.15}                         // camX +4.88m, at the cafe counter
+ return 3.15}                         // camX +4.88m, at the restaurant counter
 const routeDeriv=p=>(p>3.82&&p<4.48)?STAIR_RUN/.66:4.2; // world metres per route unit
 function routeZInv(z){const zA=3.82*4.2,zB=4.48*4.2+STAIR_EXTRA;
  if(z<=zA)return z/4.2;if(z>=zB)return (z-STAIR_EXTRA)/4.2;
@@ -302,10 +303,11 @@ function walkInputVector(fwd,strafe,yawA){
 const WALK_OBSTACLES=[
  ...BENCHES.filter(b=>b.area!==6).map(b=>{const sd=b.x<0?-1:1;
   return [Math.min(sd*1.52,sd*2.22),Math.max(sd*1.52,sd*2.22),b.z-.88,b.z+.88]}),
- // rest cafe (right wall, opposite the Antarctic tank): counter, two
+ // orca-view restaurant (right wall, opposite the Arctic tank): counter, two
  // tables, side walls, and the solid right-wall segments either side
- // of the cafe opening (slide round the corners)
+ // of the restaurant opening (slide round the corners)
  [4.85,5.35,31.05,34.35],[3.37,4.13,31.57,32.33],[3.37,4.13,33.17,33.93],
+ [4.42,4.80,31.15,34.25],[2.95,3.35,30.95,31.35], // booth bench + host stand
  [2.65,5.35,30.55,30.85],[2.65,5.35,34.55,34.85],
  [2.60,5.35,29.50,31.30],[2.60,5.35,34.10,36.20],
  [-2.22,-1.52,-4.18,-2.42],                       // lobby bench
@@ -324,7 +326,7 @@ const WALK_OBSTACLES=[
  // pines/palms/lamps/flags/signpost (ticket gates stay passable)
  [-7.10,-4.10,-4.75,-3.80],[4.10,7.10,-4.75,-3.80],
  [-4.50,-2.30,-8.95,-8.25],[3.20,8.00,-9.15,-8.45],
- [-6.90,-4.70,-13.35,-12.35],[4.70,6.90,-15.05,-14.05],
+ [-6.90,-4.70,-16.35,-15.35],[4.70,6.90,-15.05,-14.05],
  [-4.18,-3.62,-17.48,-16.92],
  ...[[-6,-7],[-9,-10],[-6.5,-14],[-11,-15],[7,-13],[10.5,-9],[6,-16.5],
      [11.5,-16],[-11,-6],[12,-13.5],[-4.2,-6],[4.2,-6],[-4.2,-11],[4.2,-11],
@@ -347,7 +349,7 @@ const HOTEL4_OBSTACLES=[
  [-19.4,-14.6,-17.3,-16.85],[-13.2,-11.75,-17.3,-16.85], // north wall + elevator gap
  [-14.05,-13.65,-17.2,-11.2],[-14.05,-13.65,-9.8,-6.8],   // corridor west wall (412 door gap)
  [-19.4,-13.65,-13.7,-13.35],[-19.4,-13.65,-7.7,-7.35],   // room 412 north/south walls
- [-18.7,-17.3,-13.45,-11.2],[-16.95,-15.55,-13.45,-11.2], // twin beds
+ [-18.75,-17.35,-13.45,-11.2],[-17.0,-15.6,-13.45,-11.2], // large-twin beds
  [-18.85,-17.95,-10.6,-8.4],[-17.6,-16.7,-10.2,-9.3],     // window sofa / table
  [-16.2,-14.9,-8.15,-7.55],                                // dresser + TV
  [-14.95,-13.65,-9.75,-7.35]];                             // bathroom block
@@ -473,11 +475,30 @@ function renderHead(){const sig=[S.name,Math.floor(S.coins),S.night,S.muted,
  if(sig===_headSig)return;_headSig=sig; // skip innerHTML churn when unchanged
  $('#nameBtn').innerHTML=realIcon('pencil')+'<span></span>';$('#nameBtn span').textContent=S.name;$('#coins').innerHTML=realIcon('coin')+'<span>'+Math.floor(S.coins).toLocaleString()+'</span>';$('#dayBtn').textContent=S.night?'昼':'夜';$('#soundBtn').innerHTML=realIcon(S.muted?'mute':'sound');
  $('#status').innerHTML=`<span>幸福 ${Math.round(S.happy)}%｜水質 ${Math.round(S.water)}%｜来館 ${S.visitors}</span><span>図鑑 ${S.discovered.length}/143｜${totalCount()}/${capacity()}匹</span>`;
- document.querySelectorAll('#areas button').forEach(b=>b.classList.toggle('on',b.dataset.id===cur));}
-$('#areas').innerHTML=AREAS.map(a=>`<button data-id="${a.id}">${a.name}</button>`).join('');
-document.querySelectorAll('#areas button').forEach(b=>b.onclick=()=>{const i=areaIndex(b.dataset.id);sfx(520);if(sitting)standUp();
+ document.querySelectorAll('#areas button').forEach(b=>b.classList.toggle('on',b.dataset.id===cur||(b.dataset.id==='hotel'&&hotelInside)));}
+$('#areas').innerHTML=AREAS.map(a=>`<button data-id="${a.id}">${a.name}</button>`).join('')
+ +'<button data-id="hotel">ホテル</button>';
+document.querySelectorAll('#areas button').forEach(b=>b.onclick=()=>{sfx(520);if(sitting)standUp();
+ if(b.dataset.id==='hotel'){goHotel();return}
+ const i=areaIndex(b.dataset.id);autoHotel=null;
  if(mode==='view'){setArea(b.dataset.id);walkX=AREA_POS[i];approachTarget=.5;yawTarget=0}
  else{autoZ=AREA_POS[i]-.15;yawTarget=Math.abs(autoZ-pos)>.8?(autoZ>pos?0:Math.PI):slotSide(i)*.55}});
+// Hotel button: like the shop button, arrive on the plaza in front of
+// the hotel doors facing them, then walk in through the entrance to
+// the lobby. Manual walking from the aquarium entrance also works:
+// exit to the plaza, follow the brass floor line / signposts west.
+function goHotel(){
+ closeModal();if(sitting)standUp();
+ showAnim=null;syncShowBtns();
+ if(fureai){fureai=null;const fb=$('#fureaiBar');if(fb)fb.hidden=true}
+ const bb=$('#backBtn');if(bb)bb.hidden=true;
+ if(hotelInside&&hotelFloor===1){toast('うみかぜホテル ロビー');return}
+ hotelFloor=1;hotelInside=false;mode='walk';lastZoneId='O';
+ pos=routeZInv(-12);lat=-8.4/1.55;velZ=0;velLat=0;
+ yawTarget=-Math.PI/2;pitchTarget=0;autoZ=null;
+ autoHotel=[[-11.2,-12],[-13.7,-12]];
+ resetInputs();syncShopBar();sfx(660);
+ toast('うみかぜホテルへ')}
 // Adaptive quality: start a touch under full DPR (big pixel saving on
 // iPhone, near-invisible), step down quickly if draw time runs long,
 // recover slowly. __perfLevel also trims particles/detail in helpers.
@@ -892,7 +913,7 @@ function updateMovement(dt){
  if(keys.has('arrowup')||keys.has('w'))iy-=1;
  if(keys.has('arrowdown')||keys.has('s'))iy+=1;
  const mag=sitting?0:Math.min(1,Math.hypot(ix,iy));
- if(mag>0){const h=Math.hypot(ix,iy);ix/=h;iy/=h;autoZ=null}
+ if(mag>0){const h=Math.hypot(ix,iy);ix/=h;iy/=h;autoZ=null;autoHotel=null}
  const accel=Math.min(1,dt*6);
  if(mode==='fureai'&&fureai){
   const fwd=-iy,strafe=ix;
@@ -931,12 +952,18 @@ function updateMovement(dt){
   const [routeIn,latIn]=walkInputVector(fwd,strafe,yaw);
   const walkSpeed=onStairs?(routeIn>.2?1.35:1.55):2.05;
   let dzM=routeIn*walkSpeed*mag, dlM=latIn*walkSpeed*mag;
-  if(autoZ!=null){const d=autoZ-pos;
+  if(autoHotel&&autoHotel.length){
+   const cx0=lat*1.55,cz0=routeZ(pos),wp=autoHotel[0];
+   const dxw=wp[0]-cx0,dzw=wp[1]-cz0,dw=Math.hypot(dxw,dzw);
+   if(dw<.30){autoHotel.shift();if(!autoHotel.length){autoHotel=null;dzM=0;dlM=0}}
+   else{dzM=clamp(dzw/dw*1.9,-1.9,1.9);dlM=clamp(dxw/dw*1.9,-1.9,1.9);
+    yawTarget=Math.atan2(dxw,dzw)}}
+  else if(autoZ!=null){const d=autoZ-pos;
    if(Math.abs(d)<.04){autoZ=null;dzM=0;dlM=0}
     else{const cz=routeZ(pos);
     if(hotelFloor===4){ // head for the elevator, ride down, then continue
      dzM=clamp((-16.9-cz)*1.8,-2.05,2.05);
-     dlM=clamp((-13.9-lat*1.55)*1.8,-1.6,1.6)}
+     dlM=clamp((-13.0-lat*1.55)*1.8,-1.6,1.6)}
     else if(lat*1.55<-12.3){ // inside the hotel lobby: out through the doors
      if(cz<-13.1||cz>-10.9){dzM=clamp((-12-cz)*1.8,-2.05,2.05);dlM=0}
      else{dzM=0;dlM=1.7}}
@@ -955,9 +982,10 @@ function updateMovement(dt){
   if(hX<-12.05&&!hotelInside){hotelInside=true;
    toast(hotelFloor===4?'4階・412号室':'うみかぜホテル ロビー')}
   if(hX>-11.7)hotelInside=false;
-  if(hX<-12.05&&hZ<-16.55&&hX>-14.75&&hX<-13.05){ // step into the elevator
-   hotelFloor=hotelFloor===4?1:4;
-   pos=routeZInv(-15.55);lat=-13.9/1.55;velZ=0;velLat=0;yawTarget=0;pitchTarget=0;
+  if(!(hZ<-16.55&&hX>-14.75&&hX<-13.05))liftArm=true;
+  if(liftArm&&hX<-12.05&&hZ<-16.55&&hX>-14.75&&hX<-13.05){ // step into the elevator
+   liftArm=false;hotelFloor=hotelFloor===4?1:4;
+   pos=routeZInv(-15.55);lat=-13.0/1.55;velZ=0;velLat=0;yawTarget=0;pitchTarget=0;
    sfx(880,.3);toast(hotelFloor===4?'4階・412号室へ':'ロビーへ戻った')}
   if(pos<=ROUTE_MIN||pos>=ROUTE_MAX)velZ=0;
   walkX=pos;
@@ -1106,7 +1134,7 @@ function drawCorridor(W,H,t){
  const me0=mapXY(pos),meA=mapXY(clamp(pos-.05,ROUTE_MIN,ROUTE_MAX)),
   meB=mapXY(clamp(pos+.05,ROUTE_MIN,ROUTE_MAX)),
   meD=Math.hypot(meB[0]-meA[0],meB[1]-meA[1])||1,
-  meOff=clamp(lat,-6,1.2)*.07,
+  meOff=clamp(lat,-9,1.2)*.07,
   me=[me0[0]-(meB[1]-meA[1])/meD*meOff,me0[1]+(meB[0]-meA[0])/meD*meOff];
  // heading tick: which way you are facing along the route
  const me2=mapXY(clamp(pos+Math.cos(yaw)*.35,ROUTE_MIN,ROUTE_MAX));
@@ -1118,9 +1146,9 @@ function drawCorridor(W,H,t){
  ctx.fillStyle='rgba(253,246,227,.92)';ctx.font='700 9px sans-serif';
  ctx.fillText('1F',mx0-24,my0+3);ctx.fillText('2F',mx0-24,my0+2*ms+3);
  ctx.fillStyle='#e8cf96';ctx.fillText('売店',mx0+4.45*ms,my0+3*ms-9);
- const cafePt=mapXY(7.10);ctx.fillStyle='#f2b83a';
- ctx.beginPath();ctx.arc(mx0+(cafePt[0]-.34)*ms,my0+(cafePt[1]+.30)*ms,3.6,0,7);ctx.fill();
- ctx.fillStyle='rgba(253,246,227,.85)';ctx.fillText('レストラン',mx0+(cafePt[0]-.34)*ms,my0+(cafePt[1]+.30)*ms+13);
+ const restPt=mapXY(7.10);ctx.fillStyle='#f2b83a';
+ ctx.beginPath();ctx.arc(mx0+(restPt[0]-.34)*ms,my0+(restPt[1]+.30)*ms,3.6,0,7);ctx.fill();
+ ctx.fillStyle='rgba(253,246,227,.85)';ctx.fillText('レストラン',mx0+(restPt[0]-.34)*ms,my0+(restPt[1]+.30)*ms+13);
  const hotelPt=mapXY(-2.86);ctx.fillStyle='#7fd4f2';
  ctx.fillRect(mx0+(hotelPt[0]-.48)*ms-4,my0+(hotelPt[1]+.34)*ms-4,8,8);
  ctx.strokeStyle='#e8f7ff';ctx.lineWidth=1;
@@ -1267,6 +1295,39 @@ function drawCorridor(W,H,t){
      const c=proj([lx,1.62,lz]);if(c){drawGlow(c[0],c[1],.7*c[2],.9);
       ctx.fillStyle='#ffe9b8';ctx.beginPath();
       ctx.ellipse(c[0],c[1],.16*c[2],.11*c[2],0,0,7);ctx.fill()}});
+    // ceiling video: fish silhouettes drifting over the wave panel,
+    // colour deepening at night like a real lobby installation
+    for(let i=0;i<7;i++){const fx=-18.1+((t*.14+i*1.37)%5.4),
+      fz=-15.4+(i%4)*1.9+Math.sin(t*.5+i)*.3;
+     const c=proj([fx,3.55,fz]);if(!c)continue;const u=c[2];
+     ctx.fillStyle='rgba(170,230,250,'+(.5+.3*Math.sin(t+i))+')';
+     ctx.beginPath();ctx.ellipse(c[0],c[1],.30*u,.09*u,0,0,7);ctx.fill();
+     ctx.beginPath();ctx.moveTo(c[0]-.30*u,c[1]);
+     ctx.lineTo(c[0]-.48*u,c[1]-.13*u);ctx.lineTo(c[0]-.48*u,c[1]+.13*u);
+     ctx.closePath();ctx.fill()}
+    // check-in queue rope, brochure rack, floor guide, elevator lamps
+    [[-16.9,-13.9],[-16.9,-12],[-16.9,-10.1]].forEach(([px,pz])=>{
+     line3([px,0,pz],[px,.92,pz],'#c9a35c',2.6);
+     const c=proj([px,.95,pz]);if(c){ctx.fillStyle='#e8cf96';ctx.beginPath();
+      ctx.arc(c[0],c[1],Math.max(1.6,.045*c[2]),0,7);ctx.fill()}});
+    line3([-16.9,.88,-13.9],[-16.9,.80,-12],'rgba(20,80,110,.9)',2.6);
+    line3([-16.9,.80,-12],[-16.9,.88,-10.1],'rgba(20,80,110,.9)',2.6);
+    box3(-12.55,-12.25,0,1.45,-15.9,-15.1,'#5a3d22','#4a3018','#654626');
+    for(let r2=0;r2<3;r2++)for(let cI=0;cI<3;cI++)
+     poly([[-12.57,.35+r2*.38,-15.82+cI*.26],[-12.57,.35+r2*.38,-15.60+cI*.26],
+           [-12.57,.66+r2*.38,-15.60+cI*.26],[-12.57,.66+r2*.38,-15.82+cI*.26]],
+      ['#e85a6a','#2e9e57','#f2b83a'][(r2+cI)%3]);
+    text3('館内ガイド',-12.6,1.62,-15.5,.20,'#e8cf96');
+    poly([[-12.06,1.15,-16.3],[-12.06,1.15,-14.7],[-12.06,2.35,-14.7],[-12.06,2.35,-16.3]],
+     mix('#0d3a5c','#061e30'),'rgba(201,163,92,.8)',1.6);
+    text3('フロアガイド',-12.12,2.12,-15.5,.21,'#bfe6f7');
+    text3('4F 客室 412号室',-12.12,1.78,-15.5,.20,'#fdf6e3');
+    text3('1F ロビー・ラグーン',-12.12,1.44,-15.5,.18,'#e8cf96');
+    [[-13.9],[-16.0]].forEach(([ez],ei)=>{
+     const c=proj([ez,2.86,-16.9]);if(!c)return;
+     ctx.fillStyle=ei?'#3a4a52':'#7dff9a';ctx.beginPath();
+     ctx.arc(c[0],c[1],Math.max(1.8,.05*c[2]),0,7);ctx.fill()});
+    text3('チェックイン',-18.9,2.10,-12,.24,'#bfe6f7');
    }else{
     // ===== 4F: corridor, only room 412 open =====
     ctx.fillStyle=mix('#241c14','#100c08');ctx.fillRect(0,0,W,H);
@@ -1295,7 +1356,18 @@ function drawCorridor(W,H,t){
     // 412 plate beside the open door
     poly([[-13.78,1.42,-11.62],[-13.78,1.42,-11.28],[-13.78,1.98,-11.28],[-13.78,1.98,-11.62]],
      mix('#14506e','#0a2c3e'));
-    text3('412',-13.72,1.80,-11.45,.30,'#ffffff');
+    text3('412',-13.72,1.86,-11.45,.30,'#ffffff');
+    text3('ラージツイン',-13.72,1.56,-11.45,.16,'#bfe6f7');
+    // corridor direction sign + carpet border + wall sconces
+    poly([[-12.06,1.85,-13.1],[-12.06,1.85,-11.9],[-12.06,2.45,-11.9],[-12.06,2.45,-13.1]],
+     mix('#0d3a5c','#061e30'),'rgba(201,163,92,.8)',1.4);
+    text3('410-412',-12.12,2.24,-12.5,.20,'#fdf6e3');
+    text3('413-417',-12.12,1.98,-12.5,.20,'#bfe6f7');
+    line3([-13.68,.035,-16.9],[-13.68,.035,-7.1],'rgba(232,207,150,.55)',1.6);
+    line3([-12.32,.035,-16.9],[-12.32,.035,-7.1],'rgba(232,207,150,.55)',1.6);
+    [-15.2,-12.2,-9.2].forEach(zz=>{const c=proj([-12.08,2.15,zz]);
+     if(c){drawGlow(c[0],c[1],.5*c[2],.8);ctx.fillStyle='#ffe9b8';
+      ctx.beginPath();ctx.ellipse(c[0],c[1],.05*c[2],.11*c[2],0,0,7);ctx.fill()}});
     [-15,-12,-9].forEach(zz=>{const c=proj([-13,2.82,zz]);
      if(c){drawGlow(c[0],c[1],.62*c[2],.85);
       ctx.fillStyle='#ffe9b8';ctx.beginPath();
@@ -1343,14 +1415,14 @@ function drawCorridor(W,H,t){
       poly([[-18.92,.4,cz-.28],[-18.92,.4,cz+.28],[-18.92,2.8,cz+.28],[-18.92,2.8,cz-.28]],
        'rgba(46,110,140,.92)'));
      // twin beds with blue throws, pillows, plush on one bed
-     [[-18.65,-17.35],[-16.9,-15.6]].forEach(([bx0,bx1],bi)=>{
+     [[-18.70,-17.30],[-16.95,-15.55]].forEach(([bx0,bx1],bi)=>{
       box3(bx0,bx1,0,.42,-13.45,-11.25,'#8a653c','#6b4a2a','#75522e');
       box3(bx0+.06,bx1-.06,.42,.62,-13.4,-11.3,'#ffffff','#e8e4da','#f2eee4');
       box3(bx0+.06,bx1-.06,.62,.70,-12.25,-11.3,'#2e8ab8','#1b6e9e','#257aa6');
       box3(bx0+.18,bx1-.18,.62,.78,-13.35,-12.85,'#ffffff','#e8e4da','#f2eee4');
       box3(bx0,bx1,.42,1.25,-13.5,-13.38,'#5a3d22','#4a3018','#654626')});
      sprite3('manpuku-orca',-18.0,1.02,-12.55,.46,false);
-     box3(-17.3,-16.95,.42,.62,-13.45,-12.9,'#8a653c','#6b4a2a','#75522e'); // nightstand
+     box3(-17.28,-16.98,.42,.62,-13.45,-12.9,'#8a653c','#6b4a2a','#75522e'); // nightstand
      const nl=proj([-17.12,.95,-13.15]);
      if(nl){drawGlow(nl[0],nl[1],.5*nl[2],.9);ctx.fillStyle='#ffe9b8';
       ctx.beginPath();ctx.ellipse(nl[0],nl[1],.13*nl[2],.09*nl[2],0,0,7);ctx.fill()}
@@ -1368,8 +1440,56 @@ function drawCorridor(W,H,t){
      text3('ショーの時間・混雑状況',-15.55,1.08,-7.5,.15,'#e8cf96');
      poly([[-14.75,0,-7.56],[-13.95,0,-7.56],[-13.95,2.1,-7.56],[-14.75,2.1,-7.56]],
       mix('#a8c8d8','#33444c'));
-     text3('バスルーム',-14.35,1.78,-7.5,.17,'#0d4a6e');
+     text3('バスルーム',-14.35,1.86,-7.5,.17,'#0d4a6e');
+     text3('洗面台2台',-14.35,1.58,-7.5,.15,'#33505e');
      box3(-14.6,-14.15,0,.6,-10.35,-9.95,'#7a4a5e','#5e3848','#6b4254'); // suitcase
+     // large-twin details: cushions, bed runners, headboard panels
+     [[-18.0],[-16.25]].forEach(([bx])=>{
+      box3(bx-.55,bx+.55,.70,.76,-11.85,-11.35,'#14506e','#0d4a6e','#124a66');
+      box3(bx-.28,bx+.28,.66,.86,-12.72,-12.42,'#f2b83a','#d99a26','#e8ac34');
+      poly([[bx-.68,.62,-13.47],[bx+.68,.62,-13.47],[bx+.68,1.85,-13.47],[bx-.68,1.85,-13.47]],
+       mix('#2e6e8c','#12384c'),'rgba(232,207,150,.5)',1.2)});
+     // balcony deck outside the window: slab, glass rail, chairs, table
+     poly([[-20.7,-.02,-13.3],[-19,-.02,-13.3],[-19,-.02,-7.7],[-20.7,-.02,-7.7]],
+      mix('#b9a888','#40382c'));
+     poly([[-20.68,0,-13.3],[-20.68,1.02,-13.3],[-20.68,1.02,-7.7],[-20.68,0,-7.7]],
+      'rgba(150,205,235,.40)');
+     line3([-20.66,1.04,-13.3],[-20.66,1.04,-7.7],'rgba(220,240,250,.9)',2.4);
+     [[-12.2],[-8.8]].forEach(([cz])=>{
+      box3(-20.45,-19.95,.18,.48,cz-.32,cz+.32,'#e8ecec','#c7d4da','#d8e2e6');
+      box3(-20.45,-20.28,.48,.88,cz-.32,cz+.32,'#e8ecec','#c7d4da','#d8e2e6')});
+     box3(-20.35,-19.95,.5,.56,-10.85,-10.15,'#8a653c','#6b4a2a','#75522e');
+     text3('バルコニー',-19.6,2.55,-10.5,.22,'#e8cf96');
+     // entry zone: closet, minibar/fridge, kettle, safe, luggage rack,
+     // slippers, air purifier -- the fittings of a real resort room
+     box3(-14.55,-13.85,0,2.15,-13.45,-12.55,'#7a5632','#5e4022','#6b4a2a');
+     line3([-14.2,0,-12.53],[-14.2,2.15,-12.53],'rgba(40,26,12,.7)',2);
+     text3('クローゼット',-14.18,1.92,-12.48,.17,'#fdf6e3');
+     box3(-15.35,-14.65,0,.85,-13.45,-12.85,'#3d4f5a','#2c363c','#36444c');
+     box3(-15.28,-14.72,.85,.92,-13.38,-12.92,'#e8ecec','#c7d4da','#d8e2e6');
+     const kt=proj([-15.0,1.08,-13.15]);
+     if(kt){ctx.fillStyle='#dfe9ec';ctx.beginPath();
+      ctx.ellipse(kt[0],kt[1],.09*kt[2],.13*kt[2],0,0,7);ctx.fill()}
+     text3('冷蔵庫・湯沸かし',-15.0,1.38,-12.8,.16,'#bfe6f7');
+     box3(-14.5,-13.95,.25,.62,-11.15,-10.65,'#2c363c','#1d262c','#242e34');
+     text3('金庫',-14.2,.82,-10.6,.16,'#e8cf96');
+     box3(-14.55,-13.9,.42,.5,-12.35,-11.75,'#8a653c','#6b4a2a','#75522e');
+     [[-12.9],[-12.45]].forEach(([sz])=>{
+      poly([[-14.35,.035,sz],[-14.05,.035,sz],[-14.05,.035,sz+.28],[-14.35,.035,sz+.28]],
+       mix('#f2ece0','#4a463c'))});
+     box3(-18.55,-18.15,0,.72,-7.95,-7.6,'#eef1f1','#c7d4da','#d8e2e6');
+     text3('空気清浄機',-18.35,.95,-7.55,.15,'#0d4a6e');
+     // sea-photo wall art + sheer curtains + desk lamp
+     poly([[-17.9,1.45,-7.54],[-16.7,1.45,-7.54],[-16.7,2.25,-7.54],[-17.9,2.25,-7.54]],
+      mix('#1b8ab8','#06304a'),'rgba(232,207,150,.85)',2);
+     text3('海の写真',-17.3,1.85,-7.48,.20,'#ffffff');
+     [[-12.55],[-8.45]].forEach(([cz])=>
+      poly([[-18.88,.45,cz-.2],[-18.88,.45,cz+.2],[-18.88,2.72,cz+.2],[-18.88,2.72,cz-.2]],
+       'rgba(245,250,252,.42)'));
+     const dl=proj([-15.35,1.12,-13.2]);
+     if(dl){drawGlow(dl[0],dl[1],.45*dl[2],.85);ctx.fillStyle='#ffe9b8';
+      ctx.beginPath();ctx.ellipse(dl[0],dl[1],.11*dl[2],.08*dl[2],0,0,7);ctx.fill()}
+     text3('412号室 ラージツイン',-16.4,2.62,-13.42,.24,'#0d4a6e');
      const cl=proj([-16.4,2.8,-10.5]);
      if(cl){drawGlow(cl[0],cl[1],.66*cl[2],.9);ctx.fillStyle='#ffe9b8';
       ctx.beginPath();ctx.ellipse(cl[0],cl[1],.15*cl[2],.05*cl[2],0,0,7);ctx.fill()}};
@@ -1495,11 +1615,11 @@ function drawCorridor(W,H,t){
   poly([[-11.96,0,HOTEL.door0],[-11.96,0,HOTEL.door1],
         [-11.96,3.2,HOTEL.door1],[-11.96,3.2,HOTEL.door0]],
    nf>.4?'rgba(255,216,150,.92)':'rgba(46,110,140,.92)'); // entrance glass
-  [-13.4,-12.7,-12,-11.3,-10.6].forEach(zz=>
+  [-13.8,-12.9,-12,-11.1,-10.2].forEach(zz=>
    line3([-11.94,0,zz],[-11.94,3.2,zz],'rgba(240,248,250,.85)',1.8));
-  poly([[-12.95,3.35,-13.9],[-11.85,3.35,-13.9],[-11.85,3.35,-10.1],[-12.95,3.35,-10.1]],
+  poly([[-13.1,3.35,-14.2],[-10.35,3.35,-14.2],[-10.35,3.35,-9.8],[-13.1,3.35,-9.8]],
    mix('#0d4a6e','#07293e')); // canopy
-  poly([[-12.95,3.02,-13.9],[-11.85,3.02,-13.9],[-11.85,3.35,-13.9],[-12.95,3.35,-13.9]],
+  poly([[-13.1,3.02,-14.2],[-10.35,3.02,-14.2],[-10.35,3.35,-14.2],[-13.1,3.35,-14.2]],
    mix('#0a3a56','#051e2e'));
   const hSign=proj([-11.9,4.35,-12]);
   if(hSign){ctx.save();ctx.textAlign='center';
@@ -1507,8 +1627,53 @@ function drawCorridor(W,H,t){
    ctx.font='700 '+Math.max(11,.52*hSign[2])+'px "Hiragino Mincho ProN","Yu Mincho",serif';
    if(nf>.05){ctx.shadowColor='rgba(140,220,255,.9)';ctx.shadowBlur=14*nf}
    ctx.fillText('うみかぜホテル',hSign[0],hSign[1]);ctx.restore()}
-  poly([[-12.6,.018,-13.7],[-8.6,.018,-13.7],[-8.6,.018,-10.3],[-12.6,.018,-10.3]],
+  poly([[-12.6,.018,-13.9],[-8.4,.018,-13.9],[-8.4,.018,-10.1],[-12.6,.018,-10.1]],
    mix('#a89a7e','#37332a')); // approach to the doors
+  // balcony decks on every guest floor (ocean-view rooms), ship-like
+  // white slabs with glass rails and a few lit windows behind them
+  for(let r=0;r<6;r++){const by=3.05+r*2.45;
+   poly([[-11.98,by,-16.9],[-11.35,by,-16.9],[-11.35,by,-7.1],[-11.98,by,-7.1]],
+    mix('#e8ecec','#39434a'));
+   poly([[-11.38,by,-16.9],[-11.38,by+1.02,-16.9],[-11.38,by+1.02,-7.1],[-11.38,by,-7.1]],
+    nf>.4?'rgba(170,220,245,.30)':'rgba(150,205,235,.42)');
+   line3([-11.36,by+1.04,-16.9],[-11.36,by+1.04,-7.1],mix('#8fa3ad','#4a565e'),2.4);
+   for(let zz=-16.5;zz<=-7.4;zz+=1.62)
+    line3([-11.36,by,zz],[-11.36,by+1.02,zz],'rgba(120,145,155,.55)',1.3)}
+  // porte-cochere columns, red carpet, planters, brass bell cart
+  [[-10.55,-13.75],[-10.55,-10.25]].forEach(([px,pz])=>{
+   poly([[px-.14,0,pz-.14],[px+.14,0,pz-.14],[px+.14,3.35,pz-.14],[px-.14,3.35,pz-.14]],
+    mix('#eef1f1','#3a444a'));
+   poly([[px-.2,3.35,pz-.2],[px+.2,3.35,pz-.2],[px+.2,3.52,pz-.2],[px-.2,3.52,pz-.2]],
+    mix('#0d4a6e','#07293e'))});
+  poly([[-12.4,.03,-12.75],[-9.6,.03,-12.75],[-9.6,.03,-11.25],[-12.4,.03,-11.25]],
+   mix('#8c2f3e','#3d141c'));
+  line3([-12.4,.035,-12.75],[-9.6,.035,-12.75],'rgba(232,207,150,.8)',1.6);
+  line3([-12.4,.035,-11.25],[-9.6,.035,-11.25],'rgba(232,207,150,.8)',1.6);
+  [[-11.5,-14.35],[-11.5,-9.65]].forEach(([px,pz])=>{
+   poly([[px-.42,0,pz-.42],[px+.42,0,pz-.42],[px+.42,.55,pz-.42],[px-.42,.55,pz-.42]],
+    mix('#546a78','#2c363c'));
+   const c=proj([px,.55,pz]);if(c){ctx.strokeStyle=mix('#2e7d4f','#12301c');
+    ctx.lineCap='round';for(let j=0;j<7;j++){ctx.lineWidth=Math.max(1.3,.03*c[2]);
+     const a2=j/7*Math.PI*2;ctx.beginPath();ctx.moveTo(c[0],c[1]);
+     ctx.quadraticCurveTo(c[0]+Math.cos(a2)*.3*c[2],c[1]-.5*c[2],
+      c[0]+Math.cos(a2)*.44*c[2],c[1]-.72*c[2]);ctx.stroke()}}});
+  {const bc=proj([-10.9,0,-14.6]);if(bc){const u=bc[2];
+   ctx.strokeStyle='#c9a35c';ctx.lineWidth=Math.max(1.6,.035*u);ctx.lineCap='round';
+   ctx.beginPath();ctx.moveTo(bc[0]-.34*u,bc[1]);ctx.lineTo(bc[0]-.34*u,bc[1]-1.35*u);
+   ctx.quadraticCurveTo(bc[0],bc[1]-1.72*u,bc[0]+.34*u,bc[1]-1.35*u);
+   ctx.lineTo(bc[0]+.34*u,bc[1]);ctx.stroke();
+   ctx.fillStyle=mix('#7a4a5e','#33202a');
+   ctx.fillRect(bc[0]-.27*u,bc[1]-.62*u,.54*u,.58*u);
+   ctx.fillStyle=mix('#2e6e8c','#14303e');
+   ctx.fillRect(bc[0]-.22*u,bc[1]-1.08*u,.44*u,.42*u)}}
+  // automatic doors slide open as you approach the entrance
+  {const doorD=Math.hypot(camX+11.4,camZ+12);
+   const open=clamp(1-(doorD-1.2)/3.2,0,1)*1.55;
+   [[HOTEL.door0,-12-open],[-12+open,HOTEL.door1]].forEach(([za,zb])=>{
+    if(zb-za<.05)return;
+    poly([[-11.92,.06,za],[-11.92,.06,zb],[-11.92,3.14,zb],[-11.92,3.14,za]],
+     nf>.4?'rgba(255,224,170,.55)':'rgba(140,205,235,.55)')});
+   if(open>.25)label('自動ドア',-11.85,3.45,-12,.24,mix('#0d4a6e','#bfe6f7'))}
   // dolphin lagoon beside the lobby (south of the hotel): deck, pool,
   // two dolphins cruising, low fence on the plaza side
   poly([[-17.8,.03,-6.45],[-12.2,.03,-6.45],[-12.2,.03,-3.95],[-17.8,.03,-3.95]],
@@ -1588,7 +1753,7 @@ function drawCorridor(W,H,t){
    const c=proj([sd*3.7,3.7,z]);if(c){if(nf>.05)drawGlow(c[0],c[1],.9*c[2],.8*nf);
     ctx.fillStyle=nf>.3?'#ffe9b8':'#dfe9ec';ctx.beginPath();
     ctx.arc(c[0],c[1],Math.max(2,.11*c[2]),0,7);ctx.fill()}}));
-  [[-5.8,-12.8],[5.8,-14.5]].forEach(([x,z])=>{
+  [[-5.8,-15.8],[5.8,-14.5]].forEach(([x,z])=>{
    poly([[x-1.1,.45,z],[x+1.1,.45,z],[x+1.1,.45,z-.55],[x-1.1,.45,z-.55]],
     mix('#a9744a','#3a2c1e'));
    [-1,1].forEach(sd=>line3([x+sd*1.15,0,z-.28],[x+sd*1.15,2.5,z-.28],
@@ -1610,6 +1775,27 @@ function drawCorridor(W,H,t){
    ctx.font='700 '+Math.max(8,.30*sp[2])+'px sans-serif';
    ctx.fillText('最寄り駅',sp[0],sp[1]-2.05*sp[2]);
    ctx.fillText('海岸・ひろば',sp[0],sp[1]-1.62*sp[2]);ctx.restore()}
+  // wayfinding from the aquarium entrance to the hotel: brass floor
+  // ribbon with chevrons, plus signposts, so the route reads at a glance
+  {const path=[[0,-6.2],[-2.6,-8.6],[-5.6,-10.6],[-8.6,-11.7],[-11.3,-12]];
+   for(let i=0;i<path.length-1;i++){
+    const [ax,az]=path[i],[bx,bz]=path[i+1];
+    const dx=bx-ax,dz=bz-az,L=Math.hypot(dx,dz),nx=-dz/L*.17,nz=dx/L*.17;
+    poly([[ax+nx,.028,az+nz],[bx+nx,.028,bz+nz],[bx-nx,.028,bz-nz],[ax-nx,.028,az-nz]],
+     'rgba(201,163,92,'+(.34+.3*nf)+')');
+    for(let f=.22;f<1;f+=.34){const cx2=ax+dx*f,cz2=az+dz*f;
+     poly([[cx2+nx*1.5,.032,cz2+nz*1.5],[cx2+dx/L*.34,.032,cz2+dz/L*.34],
+           [cx2-nx*1.5,.032,cz2-nz*1.5]],
+      'rgba(140,225,250,'+(.5+.35*nf)+')')}}}
+  [[-2.9,-8.2],[-7.6,-10.9]].forEach(([px,pz])=>{
+   line3([px,0,pz],[px,2.35,pz],mix('#5a6a72','#222a2e'),3);
+   const c=proj([px,2.02,pz]);if(!c)return;const u=c[2];
+   ctx.save();ctx.textAlign='center';
+   ctx.fillStyle=mix('#0d4a6e','#0a2c3e');
+   rr(c[0]-1.05*u,c[1]-.34*u,2.1*u,.68*u,Math.max(4,.09*u));ctx.fill();
+   ctx.strokeStyle='rgba(232,207,150,.85)';ctx.lineWidth=Math.max(1,.02*u);ctx.stroke();
+   ctx.fillStyle='#fdf6e3';ctx.font='700 '+Math.max(9,.34*u)+'px sans-serif';
+   ctx.fillText('ホテル',c[0],c[1]+.12*u);ctx.restore()});
   // people: queue at the gates, families on the plaza (backs to camera)
   const dense=crowdLevel(),spots=[];
   for(let i=0;i<Math.round(2+dense*3);i++)
@@ -1813,18 +1999,18 @@ function drawCorridor(W,H,t){
   // route ribbon stops at the shop threshold; inside, wood floor takes over
   routeGuide(z0,zone.id==='D'?SHOP_ARCH_Z-.15:z1,fy);
   const wallSegs=side=>(zone.id==='D'&&side>0)
-   ?[[z0,CAFE.open0],[CAFE.open1,z1]]:[[z0,z1]]; // cafe opening, right wall
-  const inCafeOpen=(side,za,zb)=>zone.id==='D'&&side>0&&za<CAFE.open1&&zb>CAFE.open0;
+   ?[[z0,REST.open0],[REST.open1,z1]]:[[z0,z1]]; // restaurant opening, right wall
+  const inRestOpen=(side,za,zb)=>zone.id==='D'&&side>0&&za<REST.open1&&zb>REST.open0;
   [-1,1].forEach(side=>{
    const wg=ctx.createLinearGradient(side<0?0:W,0,vx,0);
    wg.addColorStop(0,'#071a2c');wg.addColorStop(1,'#184263');
    wallSegs(side).forEach(([za,zb])=>wallPanel(side,za,zb,fy,ceilY,wg));
-   if(zone.id==='D'&&side>0)wallPanel(side,CAFE.open0,CAFE.open1,fy+3.05,ceilY,wg);
+   if(zone.id==='D'&&side>0)wallPanel(side,REST.open0,REST.open1,fy+3.05,ceilY,wg);
    // recessed upper panels with bevel light/shadow, alternating very
    // slightly so the wall reads as fitted stone/metal panels, not paint
    for(let z=Math.floor(z0/2.1)*2.1,bay=0;z<z1;z+=2.1,bay++){
     const za=Math.max(z0,z+.10),zb=Math.min(z1,z+2.0);
-    if(zb<=za||inCafeOpen(side,za,zb))continue;
+    if(zb<=za||inRestOpen(side,za,zb))continue;
     poly([[side*(wallX-.025),fy+1.08,za],[side*(wallX-.025),fy+3.38,za],
           [side*(wallX-.025),fy+3.38,zb],[side*(wallX-.025),fy+1.08,zb]],
      bay%2?'rgba(210,238,255,.028)':'rgba(0,10,22,.10)',
@@ -1842,7 +2028,7 @@ function drawCorridor(W,H,t){
    wallSegs(side).forEach(([za,zb])=>wallPanel(side,za,zb,fy,fy+.92,'rgba(8,34,54,.92)'));
    for(let z=Math.floor(z0/1.05)*1.05;z<z1;z+=1.05){
     const za=Math.max(z0,z+.07),zb=Math.min(z1,z+.98);
-    if(zb<=za||inCafeOpen(side,za,zb))continue;
+    if(zb<=za||inRestOpen(side,za,zb))continue;
     poly([[side*(wallX-.03),fy+.20,za],[side*(wallX-.03),fy+.80,za],
           [side*(wallX-.03),fy+.80,zb],[side*(wallX-.03),fy+.20,zb]],
      'rgba(190,230,255,.035)','rgba(150,205,240,.14)',1)}
@@ -2020,9 +2206,9 @@ function drawCorridor(W,H,t){
   ctx.lineTo(signC[0]+sw*.16,signC[1]-sh/2);ctx.lineTo(signC[0]-sw*.18,signC[1]+sh/2);
   ctx.closePath();ctx.fill();ctx.restore();
   const signHere={A:'1F 日本の川・淡水',B:'1F サンゴ礁・太平洋',S:'階段',
-   C:'2F 深海・北極',D:'2F 南極'}[zone.id]||'';
-  const signNext={A:'サンゴ礁・太平洋 →',B:'階段で2Fへ ↑',S:'深海・北極 2F',
-   C:'南極ホール →',D:'売店・出口 →'}[zone.id]||'';
+   C:'2F 深海・南極',D:'2F 北極'}[zone.id]||'';
+  const signNext={A:'サンゴ礁・太平洋 →',B:'階段で2Fへ ↑',S:'深海・南極 2F',
+   C:'北極ホール →',D:'売店・出口 →'}[zone.id]||'';
   ctx.fillStyle='#c9a35c';ctx.font='600 '+Math.max(9,Math.min(13,sh*.24))+'px sans-serif';
   ctx.fillText(signHere,signC[0],signC[1]-sh*.13);
   ctx.fillStyle='#fdf6e3';ctx.font='600 '+Math.max(13,Math.min(22,sh*.38))+'px "Hiragino Mincho ProN","Yu Mincho",serif';
@@ -2120,8 +2306,8 @@ function drawCorridor(W,H,t){
    ctx.fillStyle='#fdf6e3';ctx.font='600 '+Math.max(9,Math.min(14,.20*dc[2]))+'px sans-serif';
    ctx.fillText('1F 日本の川・淡水',dc[0],dc[1]-.02*dc[2]);
    ctx.fillText('1F サンゴ礁・太平洋',dc[0],dc[1]+.26*dc[2]);
-   ctx.fillText('2F 深海・北極',dc[0],dc[1]+.54*dc[2]);
-   ctx.fillText('2F 南極・売店 →',dc[0],dc[1]+.82*dc[2]);
+   ctx.fillText('2F 深海・南極',dc[0],dc[1]+.54*dc[2]);
+   ctx.fillText('2F 北極・売店 →',dc[0],dc[1]+.82*dc[2]);
    ['#7fd4a8','#4ab8e8','#f2b83a','#b48ce8'].forEach((c2,k)=>{
     ctx.fillStyle=c2;ctx.beginPath();
     ctx.arc(dc[0]-.78*dc[2],dc[1]+(-.08+k*.28)*dc[2],Math.max(2.2,.05*dc[2]),0,7);ctx.fill()});
@@ -2824,7 +3010,7 @@ function drawCorridor(W,H,t){
    ctx.restore()}
  });
  // ===== 売店: a real gift shop at the very end of the route =====
- // After the Antarctic tank the corridor opens into a walk-in shop:
+ // After the Arctic tank the corridor opens into a walk-in shop:
  // storefront arch + glass, warm wood floor, wall shelves, a central
  // display island, postcard rack and a register counter. Only four
  // manpuku plushies are displayed (island hero, two back-shelf, one side).
@@ -3036,7 +3222,7 @@ function drawCorridor(W,H,t){
    const os=clipCam(opening).map(projC);
    if(os.length>=3)shopQuads.push({pts:os.map(q=>[q[0],q[1]])})}
 
-  // ===== シャチが見えるレストラン: orca-view restaurant opposite the Antarctic tank =====
+  // ===== シャチが見えるレストラン: orca-view restaurant opposite the Arctic tank =====
   // Alcove through the RIGHT wall (tank is on the left): warm wood
   // floor, counter with cake
   // display and menu board, two round tables with chairs (the near
@@ -3045,8 +3231,8 @@ function drawCorridor(W,H,t){
   // the opening so the back wall never paints over the hall wall; from
   // inside, the opening is a real hole and the tank shows through it.
   {
-   const cOpen=[[2.65,fy,CAFE.open0],[2.65,fy,CAFE.open1],
-                [2.65,fy+3.05,CAFE.open1],[2.65,fy+3.05,CAFE.open0]];
+   const cOpen=[[2.65,fy,REST.open0],[2.65,fy,REST.open1],
+                [2.65,fy+3.05,REST.open1],[2.65,fy+3.05,REST.open0]];
    const cOs=clipCam(cOpen).map(projC);
    const fromCorridor=camX<2.55;
    ctx.save();
@@ -3054,25 +3240,25 @@ function drawCorridor(W,H,t){
     cOs.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));
     ctx.closePath();ctx.clip()}
    // shell: wood floor, warm walls, ceiling
-   poly([[CAFE.x0,fy+.012,CAFE.z0],[CAFE.x1,fy+.012,CAFE.z0],
-         [CAFE.x1,fy+.012,CAFE.z1],[CAFE.x0,fy+.012,CAFE.z1]],'rgba(158,116,72,.98)');
+   poly([[REST.x0,fy+.012,REST.z0],[REST.x1,fy+.012,REST.z0],
+         [REST.x1,fy+.012,REST.z1],[REST.x0,fy+.012,REST.z1]],'rgba(158,116,72,.98)');
    for(let x=2.9;x<5.35;x+=.42)
-    line3([x,fy+.016,CAFE.z0],[x,fy+.016,CAFE.z1],'rgba(96,64,32,.40)',1.1);
-   poly([[CAFE.x1,fy,CAFE.z0],[CAFE.x1,fy,CAFE.z1],
-         [CAFE.x1,fy+3.30,CAFE.z1],[CAFE.x1,fy+3.30,CAFE.z0]],'rgba(240,228,206,.98)');
-   [CAFE.z0,CAFE.z1].forEach(zz=>poly(
-    [[CAFE.x0,fy,zz],[CAFE.x1,fy,zz],[CAFE.x1,fy+3.30,zz],[CAFE.x0,fy+3.30,zz]],
+    line3([x,fy+.016,REST.z0],[x,fy+.016,REST.z1],'rgba(96,64,32,.40)',1.1);
+   poly([[REST.x1,fy,REST.z0],[REST.x1,fy,REST.z1],
+         [REST.x1,fy+3.30,REST.z1],[REST.x1,fy+3.30,REST.z0]],'rgba(240,228,206,.98)');
+   [REST.z0,REST.z1].forEach(zz=>poly(
+    [[REST.x0,fy,zz],[REST.x1,fy,zz],[REST.x1,fy+3.30,zz],[REST.x0,fy+3.30,zz]],
     'rgba(232,216,190,.98)'));
-   poly([[CAFE.x0,fy+3.30,CAFE.z0],[CAFE.x1,fy+3.30,CAFE.z0],
-         [CAFE.x1,fy+3.30,CAFE.z1],[CAFE.x0,fy+3.30,CAFE.z1]],'rgba(250,244,230,.98)');
+   poly([[REST.x0,fy+3.30,REST.z0],[REST.x1,fy+3.30,REST.z0],
+         [REST.x1,fy+3.30,REST.z1],[REST.x0,fy+3.30,REST.z1]],'rgba(250,244,230,.98)');
    // wainscot + picture rail on the back wall
-   poly([[CAFE.x1-.02,fy,CAFE.z0],[CAFE.x1-.02,fy,CAFE.z1],
-         [CAFE.x1-.02,fy+.92,CAFE.z1],[CAFE.x1-.02,fy+.92,CAFE.z0]],'rgba(122,86,50,.95)');
-   line3([CAFE.x1-.03,fy+.94,CAFE.z0],[CAFE.x1-.03,fy+.94,CAFE.z1],'rgba(201,163,92,.8)',2.2);
+   poly([[REST.x1-.02,fy,REST.z0],[REST.x1-.02,fy,REST.z1],
+         [REST.x1-.02,fy+.92,REST.z1],[REST.x1-.02,fy+.92,REST.z0]],'rgba(122,86,50,.95)');
+   line3([REST.x1-.03,fy+.94,REST.z0],[REST.x1-.03,fy+.94,REST.z1],'rgba(201,163,92,.8)',2.2);
    // big orca tank window in the back wall: an orca swims past the
    // tables while you eat (the whole point of this restaurant)
-   {const tq=[[CAFE.x1-.03,fy+1.18,30.95],[CAFE.x1-.03,fy+1.18,34.45],
-              [CAFE.x1-.03,fy+3.18,34.45],[CAFE.x1-.03,fy+3.18,30.95]];
+   {const tq=[[REST.x1-.03,fy+1.18,30.95],[REST.x1-.03,fy+1.18,34.45],
+              [REST.x1-.03,fy+3.18,34.45],[REST.x1-.03,fy+3.18,30.95]];
     const ts=clipCam(tq).map(projC);
     if(ts.length>=3){ctx.save();ctx.beginPath();
      ts.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));
@@ -3082,21 +3268,35 @@ function drawCorridor(W,H,t){
      gr.addColorStop(0,'#2e9ec9');gr.addColorStop(.55,'#146a96');gr.addColorStop(1,'#0a4468');
      ctx.fillStyle=gr;ctx.fillRect(0,top,W,bot-top);
      for(let i=0;i<5;i++){const rz=31.3+i*.72; // light rays + bubbles
-      line3([CAFE.x1-.05,fy+3.18,rz],[CAFE.x1-.05,fy+1.18,rz+.55],
+      line3([REST.x1-.05,fy+3.18,rz],[REST.x1-.05,fy+1.18,rz+.55],
        'rgba(200,240,255,.20)',5);
       for(let j=0;j<3;j++){const bf=((t*.14+i*.23+j*.31)%1);
-       const bc=proj([CAFE.x1-.06,fy+1.3+bf*1.7,rz+.2]);
+       const bc=proj([REST.x1-.06,fy+1.3+bf*1.7,rz+.2]);
        if(bc){ctx.strokeStyle='rgba(225,248,255,.7)';ctx.lineWidth=1.1;
         ctx.beginPath();ctx.arc(bc[0],bc[1],Math.max(1.2,(.016+bf*.02)*bc[2]),0,7);ctx.stroke()}}}
+     // sand floor, rocks and surface line inside the tank window
+     poly([[REST.x1-.07,fy+1.18,30.95],[REST.x1-.07,fy+1.18,34.45],
+           [REST.x1-.07,fy+1.42,34.45],[REST.x1-.07,fy+1.42,30.95]],
+      'rgba(216,199,160,.95)');
+     [[31.5,.30],[33.9,.38]].forEach(([rz,rh])=>{
+      const rc=proj([REST.x1-.07,fy+1.42,rz]);if(!rc)return;
+      ctx.fillStyle='rgba(70,84,92,.95)';ctx.beginPath();
+      ctx.ellipse(rc[0],rc[1],rh*rc[2],rh*.45*rc[2],0,Math.PI,0);ctx.fill()});
+     line3([REST.x1-.06,fy+3.02,30.95],[REST.x1-.06,fy+3.02,34.45],
+      'rgba(230,250,255,.65)',2.2);
      const of=.5+.36*Math.sin(t*.13),oz=lerp(31.75,33.65,of);
-     const oc2=proj([CAFE.x1-.08,fy+2.28+Math.sin(t*.7)*.10,oz]);
+     const oc2=proj([REST.x1-.08,fy+2.30+Math.sin(t*.7)*.10,oz]);
      if(oc2&&window.drawPersonSprite)drawPersonSprite('pacific-3',oc2[0],
-      oc2[1]+.42*oc2[2],.88*oc2[2],Math.cos(t*.13)<0,.98);
+      oc2[1]+.78*oc2[2],1.62*oc2[2],Math.cos(t*.13)<0,.98);
+     const of2=.5+.36*Math.sin(t*.11+2.4),oz2=lerp(33.7,31.7,of2);
+     const oc3=proj([REST.x1-.09,fy+1.78+Math.sin(t*.6+2)*.07,oz2]);
+     if(oc3&&window.drawPersonSprite)drawPersonSprite('pacific-3',oc3[0],
+      oc3[1]+.42*oc3[2],.88*oc3[2],Math.cos(t*.11+2.4)>0,.92);
      ctx.restore();
-     line3([CAFE.x1-.04,fy+3.18,30.95],[CAFE.x1-.04,fy+3.18,34.45],'rgba(201,163,92,.95)',3);
-     line3([CAFE.x1-.04,fy+1.18,30.95],[CAFE.x1-.04,fy+1.18,34.45],'rgba(201,163,92,.95)',3);
-     [30.95,34.45].forEach(zz=>line3([CAFE.x1-.04,fy+1.18,zz],
-      [CAFE.x1-.04,fy+3.18,zz],'rgba(201,163,92,.95)',3))}}
+     line3([REST.x1-.04,fy+3.18,30.95],[REST.x1-.04,fy+3.18,34.45],'rgba(201,163,92,.95)',3);
+     line3([REST.x1-.04,fy+1.18,30.95],[REST.x1-.04,fy+1.18,34.45],'rgba(201,163,92,.95)',3);
+     [30.95,34.45].forEach(zz=>line3([REST.x1-.04,fy+1.18,zz],
+      [REST.x1-.04,fy+3.18,zz],'rgba(201,163,92,.95)',3))}}
    // staff behind the counter (counter occludes their lower half)
    {const sc=proj([5.18,fy,33.75]);
     if(sc&&window.drawPersonSprite)drawPersonSprite('visitor-3',sc[0],sc[1],1.62*sc[2],false,.97)}
@@ -3112,16 +3312,17 @@ function drawCorridor(W,H,t){
    plush(5.08,fy+1.09,33.85,.40); // manpuku plush watching the counter
    paperBag(5.08,fy+1.09,31.45,.28,.38,.22);
    // menu board on the north side wall (back wall is the orca tank)
-   poly([[3.15,fy+1.65,CAFE.z0+.03],[4.75,fy+1.65,CAFE.z0+.03],
-         [4.75,fy+2.75,CAFE.z0+.03],[3.15,fy+2.75,CAFE.z0+.03]],
+   poly([[3.15,fy+1.65,REST.z0+.03],[4.75,fy+1.65,REST.z0+.03],
+         [4.75,fy+2.75,REST.z0+.03],[3.15,fy+2.75,REST.z0+.03]],
     'rgba(24,42,60,.97)','rgba(201,163,92,.9)',2);
-   const menuC=proj([3.95,fy+2.20,CAFE.z0+.06]);
+   const menuC=proj([3.95,fy+2.20,REST.z0+.06]);
    if(menuC&&menuC[2]>34){ctx.save();ctx.textAlign='center';
     ctx.fillStyle='#fdf6e3';ctx.font='700 '+Math.max(10,.30*menuC[2])+'px sans-serif';
     ctx.fillText('レストランメニュー',menuC[0],menuC[1]-.34*menuC[2]);
     ctx.font=Math.max(8,.21*menuC[2])+'px sans-serif';ctx.fillStyle='#e8cf96';
-    ctx.fillText('シャチプレート 1,480',menuC[0],menuC[1]+.02*menuC[2]);
-    ctx.fillText('満腹シャチケーキ 780',menuC[0],menuC[1]+.34*menuC[2]);
+    ctx.fillText('シャチプレート 1,480',menuC[0],menuC[1]-.02*menuC[2]);
+    ctx.fillText('海鮮丼 1,680｜パスタ 1,280',menuC[0],menuC[1]+.24*menuC[2]);
+    ctx.fillText('キッズプレート 880｜ドリンクバー 380',menuC[0],menuC[1]+.48*menuC[2]);
     ctx.restore()}
    // two round tables with chairs, cups and a small cake
    [[3.75,31.95],[3.75,33.55]].forEach(([tx,tz],ti)=>{
@@ -3150,6 +3351,37 @@ function drawCorridor(W,H,t){
       '#6b4a2a','#573a20','#7a5632');
      [[-.17,-.17],[.17,-.17],[-.17,.17],[.17,.17]].forEach(([ox,oz])=>
       line3([cx+ox,fy,cz+oz],[cx+ox,fy+.44,cz+oz],'#3a2c1c',2.4))})});
+   // place settings: plates, glasses, cutlery on every table
+   [[3.75,31.95],[3.75,33.55]].forEach(([tx,tz])=>{
+    const tc=proj([tx,fy+.74,tz]);if(!tc)return;const u=tc[2];
+    [[-.20,-.05],[.20,.06]].forEach(([ox,oy])=>{
+     ctx.fillStyle='#ffffff';ctx.beginPath();
+     ctx.ellipse(tc[0]+ox*u,tc[1]+oy*u,.13*u,.05*u,0,0,7);ctx.fill();
+     ctx.strokeStyle='rgba(150,170,185,.9)';ctx.lineWidth=1;ctx.stroke();
+     ctx.fillStyle='rgba(190,228,250,.85)';ctx.beginPath();
+     ctx.ellipse(tc[0]+(ox+.17)*u,tc[1]+(oy-.07)*u,.035*u,.06*u,0,0,7);ctx.fill()})});
+   // booth bench facing the orca tank window, host stand at the door,
+   // waiter with a tray, buffet + drink-bar signs over the counter
+   box(4.42,4.78,fy+.16,fy+.52,31.15,34.25,'#2e6e8c','#1d4a5e','#265e78');
+   box(4.62,4.80,fy+.52,fy+1.02,31.15,34.25,'#2e6e8c','#1d4a5e','#265e78');
+   box(2.95,3.35,fy,fy+1.12,30.95,31.35,'#5a3d22','#4a3018','#6b4a2a');
+   {const hc=proj([3.15,fy+1.30,31.15]);
+    if(hc&&hc[2]>26){ctx.save();ctx.textAlign='center';ctx.fillStyle='#fdf6e3';
+     ctx.font='700 '+Math.max(9,.20*hc[2])+'px sans-serif';
+     ctx.fillText('ご案内',hc[0],hc[1]);ctx.restore()}}
+   {const wc=proj([4.15,fy,32.75]);
+    if(wc&&window.drawPersonSprite){drawPersonSprite('visitor-6',wc[0],wc[1],
+     1.68*wc[2],true,.97);
+     ctx.fillStyle='#c7d4da';ctx.beginPath();
+     ctx.ellipse(wc[0]-.34*wc[2],wc[1]-1.06*wc[2],.24*wc[2],.045*wc[2],0,0,7);
+     ctx.fill();
+     ctx.fillStyle='#f2c4ce';ctx.beginPath();
+     ctx.ellipse(wc[0]-.34*wc[2],wc[1]-1.13*wc[2],.10*wc[2],.06*wc[2],0,0,7);
+     ctx.fill()}}
+   {const bc2=proj([4.80,fy+1.86,32.0]);
+    if(bc2&&bc2[2]>26){ctx.save();ctx.textAlign='center';ctx.fillStyle='#fdf6e3';
+     ctx.font='700 '+Math.max(9,.22*bc2[2])+'px sans-serif';
+     ctx.fillText('ドリンクバー',bc2[0],bc2[1]);ctx.restore()}}
    // diners watching the orca tank from their tables
    [[3.05,31.95,'visitor-back-1'],[4.45,33.55,'visitor-back-5'],
     [3.05,33.55,'visitor-back-7']].forEach(([dx,dz,nm])=>{
@@ -3181,9 +3413,9 @@ function drawCorridor(W,H,t){
     ctx.restore()}
    ctx.restore();
    // opening frame + sign (corridor side)
-   [CAFE.open0,CAFE.open1].forEach(zz=>box(2.58,2.78,fy,fy+3.05,zz-.09,zz+.09,
+   [REST.open0,REST.open1].forEach(zz=>box(2.58,2.78,fy,fy+3.05,zz-.09,zz+.09,
     '#5a3d22','#4a3018','#6b4a2a'));
-   box(2.58,2.78,fy+3.05,fy+3.30,CAFE.open0-.09,CAFE.open1+.09,
+   box(2.58,2.78,fy+3.05,fy+3.30,REST.open0-.09,REST.open1+.09,
     '#5a3d22','#4a3018','#6b4a2a');
    if(fromCorridor){
     const cs=proj([2.56,fy+3.42,32.70]);
@@ -3193,14 +3425,17 @@ function drawCorridor(W,H,t){
      ctx.strokeStyle='rgba(232,207,150,.95)';ctx.lineWidth=2;ctx.stroke();
      ctx.fillStyle='#fdf6e3';
      ctx.font='700 '+Math.max(15,.255*cs[2])+'px "Hiragino Mincho ProN","Yu Mincho",serif';
-     ctx.fillText('シャチが見えるレストラン',cs[0],cs[1]+.11*cs[2]);ctx.restore()}}
+     ctx.fillText('シャチが見えるレストラン',cs[0],cs[1]+.02*cs[2]);
+     ctx.font='700 '+Math.max(9,.15*cs[2])+'px sans-serif';ctx.fillStyle='#e8cf96';
+     ctx.fillText('食事しながらシャチを眺められます',cs[0],cs[1]+.30*cs[2]);
+     ctx.restore()}}
   }
  }
  // columns with sconces between bays (occlusion as you pass)
  for(let z=Math.ceil((camZ-11)/2.1)*2.1;z<Math.min(z1,camZ+11);z+=2.1){
   if(z<z0||zone.stairs||(zone.id==='D'&&z>SHOP_ARCH_Z-.4))continue;
   [-1,1].forEach(side=>{
-   if(zone.id==='D'&&side>0&&z>30.9&&z<34.5)return; // cafe opening
+   if(zone.id==='D'&&side>0&&z>30.9&&z<34.5)return; // restaurant opening
    const cx=side*(wallX-.30);
    // side faces first, then the corridor-facing front: a real pilaster
    poly([[cx,fy,z-.16],[side*wallX,fy,z-.16],[side*wallX,ceilY,z-.16],[cx,ceilY,z-.16]],
@@ -3253,7 +3488,7 @@ function drawCorridor(W,H,t){
    arr.push({kind:'plant',x:side*2.25,z:routeZ(AREA_POS[i])-2.55});
    arr.push({kind:'bin',x:-side*2.25,z:routeZ(AREA_POS[i])-2.45});
    arr.push({kind:'plaque',areaId:AREAS[i].id,x:-side*(wallX-.06),
-    z:i===6?30.72:routeZ(AREA_POS[i])-.4,side:-side})}); // Antarctic plaque beside cafe opening
+    z:i===6?30.72:routeZ(AREA_POS[i])-.4,side:-side})}); // Arctic plaque beside restaurant opening
   if(zone.id==='A')arr.push({kind:'bench',x:-1.7,z:-3.3,side:1},{kind:'plant',x:2.35,z:-.9});
   (drawCorridor._props=drawCorridor._props||{})[zone.id]=arr;return arr})();
  [...props].sort((a,b)=>Math.abs(b.z-camZ)-Math.abs(a.z-camZ)).forEach(pr=>{
@@ -5618,7 +5853,7 @@ function buyDecor(id){const d=DECOR.find(x=>x.id===id);if(!d)return blockedToast
 function decorOp(i,op){const d=S.decor[i];if(!d)return blockedToast('その飾りはもう配置されていないよ。飾り画面を開き直してね');const m=DECOR.find(x=>x.id===d.id);if(!m)return blockedToast('その飾りのデータが見つからなかったよ。飾り画面を開き直してね');
  if(op==='area'){const ok=AREAS.filter(a=>decorFits(m?m.name:'',a.id));
   const nx=ok[(ok.findIndex(a=>a.id===d.area)+1)%ok.length];d.area=nx.id;save();toast(nx.name+'へ移した');decorUI();return}if(op==='big')d.scale=Math.min(2,(d.scale||1)*1.2);if(op==='small')d.scale=Math.max(.4,(d.scale||1)*.85);if(op==='rot')d.rot=(d.rot||0)+.3;if(op==='del')S.decor.splice(i,1);save();decorUI()}
-// ===== 売店: walk-in gift shop after the final (Antarctic) tank =====
+// ===== 売店: walk-in gift shop after the final (Arctic) tank =====
 // Drawn in drawCorridor as a real shop interior; purchase bar shows
 // only while the player is inside, joystick stays available.
 let _manpukuImg=null;
@@ -5669,18 +5904,18 @@ function enterShop(){
  if(fureai){fureai=null;const fb=$('#fureaiBar');if(fb)fb.hidden=true}
  const bb=$('#backBtn');if(bb)bb.hidden=true;
  // Bottom button / storefront tap: arrive just before the shop, at the
- // end of the route after the Antarctic tank, then walk in first-person.
+ // end of the route after the Arctic tank, then walk in first-person.
  if(mode!=='walk'||pos<7.45){pos=7.68;lat=0}
  mode='walk';lastZoneId='D';
- if(cur!=='antarctic')setArea('antarctic');
+ if(cur!=='arctic')setArea('arctic');
  yawTarget=0;pitchTarget=0;velZ=0;velLat=0;
  autoZ=pos<SHOP_STOP_POS?SHOP_STOP_POS:null;
  resetInputs();syncShopBar();sfx(660)}
-function exitShop(){ // legacy callers: walk back out toward the Antarctic tank
+function exitShop(){ // legacy callers: walk back out toward the Arctic tank
  if(mode==='walk'&&pos>=SHOP_ENTER_POS){autoZ=7.55;yawTarget=Math.PI;syncShopBar()}}
 function shopUI(){enterShop()}
 function buyShopProduct(){const p=shopProduct(shopSel);
- if(mode!=='walk'||pos<SHOP_ENTER_POS)return blockedToast('売店は南極水槽の先にあるよ。中に入ってから買ってね');
+ if(mode!=='walk'||pos<SHOP_ENTER_POS)return blockedToast('売店は北極水槽の先にあるよ。中に入ってから買ってね');
  if(S.coins<p.price){blockedToast(coinShortageReason(p.price,p.name));syncShopBar();return}
  S.coins-=p.price;S.shop[p.key]=(S.shop[p.key]||0)+1;
  S.happy=Math.min(100,S.happy+p.happy);save();cheer();shopBuyAt=performance.now()/1000;
