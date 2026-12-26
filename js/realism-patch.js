@@ -212,8 +212,10 @@ function drawVisitorsReal(W,H,t,pxPerCm){
   {x:.79,cm:128,skin:'#f7cf9f',hair:'#241a12',top:'#f2b83a',bottom:'#315a8a',child:1,point:1},
   {x:.93,cm:171,skin:'#d99e6a',hair:'#0f1418',top:'#5a4a7a',bottom:'#1e2832',child:0}];
  const scale=pxPerCm||.55;
+ const backSprites=[0,2,1,4,6,3]; // back-view sprites matched to each person (child/phone/etc.)
  people.forEach((p,i)=>{const x=W*p.x+Math.sin(t*.45+i*1.7)*4,base=H+4,h=p.cm*scale,bob=Math.sin(t*1.6+i)*1.2;
-  if(window.drawPersonSprite&&drawPersonSprite('visitor-'+((i*3)%8),x,base+bob,h,i%2===0,.97))return;
+  // visitors face the tank (backs to the camera), never camera-facing
+  if(window.drawPersonSprite&&drawPersonSprite('visitor-back-'+backSprites[i%backSprites.length],x,base+bob,h,i%2===0,.97))return;
   ctx.save();ctx.translate(x,base+bob);ctx.globalAlpha=.96;
   ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();ctx.ellipse(0,2,h*.24,5,0,0,7);ctx.fill();
   // legs / shoes
@@ -235,12 +237,12 @@ function drawVisitorsReal(W,H,t,pxPerCm){
   ctx.beginPath();ctx.arc(p.point?h*.43:p.phone?h*.22:h*.22,p.point?-h*.89:p.phone?-h*.67:-h*.35,h*.045,0,7);ctx.fill();
   if(p.phone){ctx.fillStyle='#10161e';rr(h*.16,-h*.78,h*.13,h*.20,3);ctx.fill();
    ctx.fillStyle='rgba(170,225,255,.9)';rr(h*.175,-h*.765,h*.10,h*.17,2);ctx.fill()}
-  // head, hair, face hint (back/side view)
-  ctx.fillStyle=p.skin;ctx.beginPath();ctx.arc(0,-h*.90,h*.135,0,7);ctx.fill();
-  ctx.fillStyle=p.hair;ctx.beginPath();ctx.arc(0,-h*.935,h*.14,Math.PI*.95,Math.PI*2.05);ctx.fill();
-  ctx.beginPath();ctx.ellipse(0,-h*.96,h*.145,h*.085,0,Math.PI,0);ctx.fill();
-  if(i%2===0){ctx.fillRect(-h*.145,-h*.96,h*.07,h*.20)} // long hair
-  ctx.fillStyle='rgba(255,255,255,.35)';ctx.beginPath();ctx.arc(-h*.05,-h*.94,h*.035,0,7);ctx.fill();
+  // back of the head only: hair covers the whole head, no face toward camera
+  ctx.fillStyle=p.skin;ctx.fillRect(-h*.045,-h*.80,h*.09,h*.07); // neck
+  ctx.fillStyle=p.hair;ctx.beginPath();ctx.arc(0,-h*.90,h*.14,0,7);ctx.fill();
+  ctx.beginPath();ctx.ellipse(0,-h*.88,h*.145,h*.15,0,0,7);ctx.fill();
+  if(i%2===0){ctx.fillRect(-h*.145,-h*.96,h*.29,h*.24)} // long hair down the back
+  ctx.fillStyle='rgba(255,255,255,.22)';ctx.beginPath();ctx.arc(-h*.05,-h*.95,h*.035,0,7);ctx.fill();
   ctx.restore()});
 }
 function drawFoodReal(x,y,i,t){

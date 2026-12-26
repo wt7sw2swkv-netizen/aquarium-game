@@ -1172,7 +1172,7 @@ function drawCorridor(W,H,t){
    ctx.save();ctx.globalAlpha=.97;
    ctx.fillStyle='rgba(0,0,0,.42)';ctx.beginPath();
    ctx.ellipse(px,py,h*.20,h*.035,0,0,7);ctx.fill();
-   if(window.drawPersonSprite&&drawPersonSprite('visitor-'+(k%8),px,py+Math.sin(t*1.15+k*1.9)*h*.008,h,x<0,.97)){ctx.restore();return}
+   if(window.drawPersonSprite&&drawPersonSprite('visitor-back-'+(k%8),px,py+Math.sin(t*1.15+k*1.9)*h*.008,h,x<0,.97)){ctx.restore();return}
    ctx.strokeStyle=['#26313c','#3a3f4a','#4a3a30'][k%3];ctx.lineWidth=h*.105;ctx.lineCap='round';
    const sway=Math.sin(t*1.15+k*1.9)*h*.022;
    const stepUp=zone.stairs?Math.max(0,Math.sin(t*2.4+k*2.2))*h*.085:0;
@@ -1204,9 +1204,9 @@ function drawCorridor(W,H,t){
     rr(px+h*.13,py-h*.52,h*.20,h*.17,h*.03);ctx.fill()}
    else{ctx.fillStyle='#141a20';rr(px+h*.20,py-h*.50,h*.075,h*.13,h*.015);ctx.fill();
     ctx.fillStyle='rgba(170,225,255,.9)';rr(px+h*.212,py-h*.488,h*.05,h*.105,h*.01);ctx.fill()}
-   ctx.fillStyle='#f2c49b';ctx.beginPath();ctx.arc(px,py-h*.885,h*.095,0,7);ctx.fill();
+   ctx.fillStyle='#f2c49b';ctx.fillRect(px-h*.035,py-h*.82,h*.07,h*.06); // neck
    ctx.fillStyle=['#241a12','#3a2a1a','#14100c','#5a4632'][k%4];
-   ctx.beginPath();ctx.arc(px,py-h*.905,h*.098,Math.PI*.92,Math.PI*2.08);ctx.fill();
+   ctx.beginPath();ctx.arc(px,py-h*.89,h*.10,0,7);ctx.fill(); // back of head, no face
    if(k%3===1){ctx.fillRect(px-h*.098,py-h*.91,h*.045,h*.24);
     ctx.fillRect(px+h*.053,py-h*.91,h*.045,h*.24)} // long hair
    if(k%4===2){ctx.fillStyle='#c9a35c';ctx.beginPath();

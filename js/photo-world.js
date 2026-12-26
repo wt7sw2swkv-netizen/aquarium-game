@@ -67,7 +67,7 @@ window.drawTrainerSprite=function(x,baseY,heightPx,pose,t){
 let peopleQueued=false;
 window.preloadPeople=function(){if(peopleQueued)return;peopleQueued=true;
  const idle=window.requestIdleCallback||(f=>setTimeout(f,500));
- idle(()=>{for(let i=0;i<8;i++)img('assets/sprites/visitor-'+i+'.webp')},{timeout:2000})};
+ idle(()=>{for(let i=0;i<8;i++){img('assets/sprites/visitor-back-'+i+'.webp');img('assets/sprites/visitor-'+i+'.webp')}},{timeout:2000})};
 window.preloadTrainers=function(){['trainer-signal','trainer-swim','trainer-ride','trainer-kneel']
  .forEach(n=>img('assets/sprites/'+n+'.webp'))};
 window.drawPhotoSprite=function(e,w,h,t){
