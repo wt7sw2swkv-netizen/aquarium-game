@@ -286,9 +286,9 @@ function poolImmersion(x,z){ // 0 on deck -> 1 chest-deep in the lagoon
 function latMinAt(p){
  const base=-latLimitAt(p);
  if(p<-4.25||p>-.88)return base;
- if(p<-4.00)return lerp(base,-11.94,smooth01((p+4.25)/.25));
- if(p>-1.02)return lerp(-11.94,base,smooth01((p+1.02)/.14));
- return -11.94} // hotel + lagoon pool stay reachable until the facade
+ if(p<-4.00)return lerp(base,-13.25,smooth01((p+4.25)/.25));
+ if(p>-1.02)return lerp(-13.25,base,smooth01((p+1.02)/.14));
+ return -13.25} // hotel + lagoon pool + room balcony stay reachable
 function latMaxAt(p){
  const base=latLimitAt(p);
  if(p<6.60||p>7.57)return base;
@@ -316,8 +316,8 @@ const WALK_OBSTACLES=[
  // orca-view restaurant (right wall, opposite the Antarctic tank): counter, two
  // tables, side walls, and the solid right-wall segments either side
  // of the restaurant opening (slide round the corners)
- [4.85,5.35,31.05,34.35],[3.37,4.13,31.57,32.33],[3.37,4.13,33.17,33.93],
- [4.42,4.80,31.15,34.25],[2.95,3.35,30.95,31.35], // booth bench + host stand
+ [4.85,5.35,31.05,34.35],[3.45,4.05,31.65,32.25],[3.45,4.05,33.25,33.85],
+ [4.58,4.85,31.15,34.25],[2.95,3.35,30.95,31.35], // booth bench + host stand
  [2.65,5.35,30.55,30.85],[2.65,5.35,34.55,34.85],
  [2.60,5.35,29.50,31.30],[2.60,5.35,34.10,36.20],
  [-2.22,-1.52,-4.18,-2.42],                       // lobby bench
@@ -331,7 +331,7 @@ const WALK_OBSTACLES=[
  [1.46,2.65,38.32,39.58],[-2.65,2.65,39.16,39.72],
  [-2.65,-1.66,SHOP_ARCH_Z-.12,SHOP_ARCH_Z+.14],
  [1.66,2.65,SHOP_ARCH_Z-.12,SHOP_ARCH_Z+.14],
- [-19.4,-18.85,-17.2,-6.8],[-19.4,-11.75,-7.15,-6.75], // hotel back/south walls
+ [-19.4,-14.2,-7.15,-6.75],[-13.4,-11.75,-7.15,-6.75], // hotel south wall (gap = lagoon door)
  // lagoon pool fence: east side has the entry gate, other sides shut;
  // entrance facade either side of the doors so the funnel never jumps
  [-12.48,-12.12,-6.55,LAGOON.gate0],[-12.48,-12.12,LAGOON.gate1,-3.85],
@@ -352,6 +352,7 @@ const WALK_OBSTACLES=[
 // (no stepping out of the fourth floor onto the plaza); only room 412
 // is open up there, the other doors are shut.
 const HOTEL1_OBSTACLES=[
+ [-19.4,-18.85,-17.2,-6.8],                               // lobby back wall (solid; 4F has balcony door)
  [-12.25,-11.75,-17.2,HOTEL.door0],[-12.25,-11.75,HOTEL.door1,-6.8],
  [-19.4,-14.6,-17.3,-16.85],[-13.2,-11.75,-17.3,-16.85], // north wall + elevator gap
  [-18.7,-17.25,-14.85,-9.15],                              // front desk
@@ -368,12 +369,23 @@ const HOTEL4_OBSTACLES=[
  [-14.05,-13.65,-17.2,-11.2],[-14.05,-13.65,-9.8,-6.8],   // corridor west wall (412 door gap)
  [-19.4,-13.65,-13.7,-13.35],[-19.4,-13.65,-7.7,-7.35],   // room 412 north/south walls
  [-18.75,-17.35,-13.45,-11.2],[-17.0,-15.6,-13.45,-11.2], // large-twin beds
- [-18.85,-17.95,-10.6,-8.4],[-17.6,-16.7,-10.2,-9.3],     // window sofa / table
- [-16.2,-14.9,-8.15,-7.55],                                // dresser + TV
- [-14.95,-13.65,-9.75,-7.35],                              // bathroom block
+ [-18.85,-17.95,-11.2,-9.0],[-17.6,-16.7,-10.8,-9.9],     // window sofa / table
+ [-16.9,-15.55,-8.15,-7.55],                               // dresser + TV
+ [-15.62,-15.38,-10.2,-9.6],[-15.62,-15.38,-8.8,-7.35],   // bathroom west wall (door gap z -9.6..-8.8)
+ [-15.62,-13.65,-10.22,-9.98],                             // bathroom north wall
+ [-14.45,-13.82,-9.95,-8.95],[-14.35,-13.82,-8.85,-8.35], // double vanity / toilet
+ [-15.45,-13.88,-8.25,-7.52],                              // bathtub across the south end
+ [-14.05,-11.75,-7.3,-6.7],                                // 4F corridor south end closed (no plaza exit)
+ [-19.15,-18.95,-13.5,-8.55],[-19.15,-18.95,-7.95,-7.5],  // room west wall (balcony door gap)
+ [-20.85,-20.60,-13.9,-6.9],                               // balcony glass rail
+ [-20.7,-18.9,-13.9,-13.35],[-20.7,-18.9,-7.65,-6.9],     // balcony ends (closed)
+ [-20.62,-20.25,-11.35,-9.65],[-20.45,-20.05,-12.52,-11.88], // balcony low sofa / chair
+ [-20.45,-20.05,-9.12,-8.48],[-20.35,-20.05,-10.85,-10.15]]; // chair / table
+const HOTEL4_TAIL=[
  [-15.6,-14.5,-13.45,-12.9],[-17.28,-16.98,-13.45,-12.9],  // desk / nightstand
  [-14.55,-13.85,-13.45,-12.55],[-14.55,-13.9,-12.35,-11.75], // closet / luggage rack
  [-14.5,-13.95,-11.15,-10.65],[-12.55,-12.05,-9.15,-8.35]]; // safe / housekeeping cart
+HOTEL4_OBSTACLES.push(...HOTEL4_TAIL);
 function resolveWalkCollisions(x,z,r){
  r=r==null?.22:r;let hitX=0,hitZ=0;
  const list=WALK_OBSTACLES.concat(x<-11.4?(hotelFloor===4?HOTEL4_OBSTACLES:HOTEL1_OBSTACLES):[]);
@@ -1452,7 +1464,25 @@ function drawCorridor(W,H,t){
       ctx.ellipse(c[0],c[1],.07*c[2],.13*c[2],0,0,7);ctx.fill()}});
     // dolphin lagoon swimming past the south lobby window
     dolphinLagoon(-18.6,-12.4,.55,3.25,-6.97,1);
-    text3('ドルフィンラグーン',-15.5,3.42,-6.9,.26,'#e8cf96');
+    text3('ドルフィンラグーン（プール）',-16.4,3.42,-6.9,.26,'#e8cf96');
+    // sliding glass door in the lobby south wall, straight out onto
+    // the pool deck: the dolphins are in an outdoor pool, not a tank,
+    // and you can walk out and get in with them
+    poly([[-14.2,0,-6.96],[-13.4,0,-6.96],[-13.4,2.5,-6.96],[-14.2,2.5,-6.96]],
+     'rgba(170,225,250,.28)');
+    line3([-14.2,0,-6.95],[-14.2,2.5,-6.95],'rgba(70,90,100,.95)',3);
+    line3([-13.4,0,-6.95],[-13.4,2.5,-6.95],'rgba(70,90,100,.95)',3);
+    line3([-13.8,0,-6.95],[-13.8,2.5,-6.95],'rgba(70,90,100,.8)',2.2);
+    line3([-14.2,2.5,-6.95],[-13.4,2.5,-6.95],'rgba(70,90,100,.95)',3);
+    line3([-13.92,.95,-6.93],[-13.92,1.35,-6.93],'#c9a35c',3);
+    line3([-13.68,.95,-6.93],[-13.68,1.35,-6.93],'#c9a35c',3);
+    poly([[-14.28,2.58,-6.96],[-13.32,2.58,-6.96],[-13.32,2.92,-6.96],[-14.28,2.92,-6.96]],
+     mix('#0d4a6e','#07293e'),'rgba(232,207,150,.9)',1.6);
+    text3('プール入口',-13.8,2.82,-6.9,.20,'#ffffff');
+    poly([[-14.2,.02,-7.0],[-13.4,.02,-7.0],[-13.4,.02,-6.45],[-14.2,.02,-6.45]],
+     mix('#8a9aa2','#333e44')); // threshold / wet deck strip
+    for(let i=0;i<5;i++)dot3(-14.05+i*.16,.035,-6.72+((i*37)%3)*.12,.045,
+     'rgba(190,228,250,.55)'); // wet footprints by the door
     elevatorDoors(-14.6,-13.2,-16.96,'エレベーター｜4階・412号室');
     elevatorDoors(-16.6,-15.4,-16.96,'エレベーター');
     text3('うみかぜホテル',-18.9,3.05,-12,.40,'#0d4a6e');
@@ -1715,6 +1745,74 @@ function drawCorridor(W,H,t){
       ctx.quadraticCurveTo(c[0]+Math.cos(a2)*.28*c[2],c[1]-.46*c[2],
        c[0]+Math.cos(a2)*.40*c[2],c[1]-.66*c[2]);ctx.stroke()}}}
     const drawRoom412=()=>{
+     if(camX<-18.9){ // on the balcony: full ocean view backdrop
+      const sky2=ctx.createLinearGradient(0,0,0,H*.62);
+      sky2.addColorStop(0,mix('#3d8fd1','#04101f'));
+      sky2.addColorStop(.7,mix('#9fd2ee','#0a2438'));
+      sky2.addColorStop(1,mix('#e8f4f8','#12344a'));
+      const hz2=clamp(H*(.52+pitchE*.30),H*.18,H*.78),par=-Math.sin(yawE)*W*.38;
+      ctx.fillStyle=sky2;ctx.fillRect(0,0,W,hz2+H*.1);
+      const sea=ctx.createLinearGradient(0,hz2,0,H);
+      sea.addColorStop(0,mix('#2e9ec9','#06304a'));
+      sea.addColorStop(1,mix('#0d5e8c','#04263c'));
+      ctx.fillStyle=sea;ctx.fillRect(0,hz2,W,H-hz2);
+      ctx.fillStyle=mix('#eaf7fd','#1d4a66');ctx.fillRect(0,hz2-2,W,3);
+      const sunX2=W*.62-Math.sin(yawE)*W*.3;
+      if(nf<.9){ctx.save();ctx.globalAlpha=1-nf;drawGlow(sunX2,H*.20,110,.85);
+       ctx.fillStyle='#fff7dc';ctx.beginPath();ctx.arc(sunX2,H*.20,24,0,7);
+       ctx.fill();ctx.restore()}
+      if(nf>.05){ctx.save();ctx.globalAlpha=nf;
+       for(let i=0;i<60;i++){ctx.fillStyle='rgba(255,255,255,.8)';
+        ctx.fillRect(((i*137.5)%W+W)%W,(i*53.7)%(H*.4),1.6,1.6)}
+       ctx.fillStyle='#f4f7e8';ctx.beginPath();ctx.arc(sunX2,H*.18,15,0,7);
+       ctx.fill();ctx.restore()}
+      ctx.fillStyle=mix('#5a7d8c','#0d2436');ctx.beginPath();
+      ctx.ellipse(W*.84+par,hz2,W*.17,H*.035,0,Math.PI,0);ctx.fill(); // island
+      ctx.fillStyle=mix('#fdf6e3','#8a9aa2');
+      ctx.fillRect(W*.24+par,hz2-H*.02,W*.07,H*.018); // ship
+      ctx.fillStyle=mix('#c93a30','#5e1c18');ctx.fillRect(W*.235+par,hz2-H*.003,W*.08,H*.008);
+      for(let i=0;i<34;i++){const gy=hz2+H*.02+((i*53)%100)/100*(H-hz2-H*.04),
+        gx=sunX2+Math.sin(i*7.3+t*.4)*W*.04*(0.4+(gy-hz2)/H);
+       ctx.strokeStyle='rgba(255,244,200,'+(.2+.55*(1-nf))+')';ctx.lineWidth=1.8;
+       ctx.beginPath();ctx.moveTo(gx-10-(gy-hz2)*.06,gy);
+       ctx.lineTo(gx+10+(gy-hz2)*.06,gy);ctx.stroke()}
+      ctx.strokeStyle='rgba(255,255,255,.55)';ctx.lineWidth=1.4;
+      for(let i=0;i<26;i++){const wy=hz2+H*.03+((i*71)%100)/100*(H-hz2-H*.06),
+        wx=(((i*173+t*14)%100)+100)%100/100*W;
+       ctx.beginPath();ctx.moveTo(wx,wy);ctx.lineTo(wx+16,wy);ctx.stroke()}
+      ctx.strokeStyle='rgba(40,60,75,.8)';ctx.lineWidth=1.6; // gulls
+      for(let i=0;i<5;i++){const gx2=((i*211+t*22)%(W+80))-40,
+        gy2=H*.16+((i*47)%60)+Math.sin(t*2+i)*4;
+       ctx.beginPath();ctx.moveTo(gx2-9,gy2);ctx.quadraticCurveTo(gx2-3,gy2-6,gx2,gy2);
+       ctx.quadraticCurveTo(gx2+3,gy2-6,gx2+9,gy2);ctx.stroke()}}
+     if(camX<-18.9){ // dolphin lagoon pool directly below the balcony
+      poly([[-30,-3.62,-14.2],[-27,-3.62,-14.2],[-27,-3.62,-6.8],[-30,-3.62,-6.8]],
+       mix('#e8d8a8','#4a4030')); // beach sand beyond the pool
+      poly([[-27,-3.55,-13.4],[-20.75,-3.55,-13.4],[-20.75,-3.55,-7.6],[-27,-3.55,-7.6]],
+       mix('#cbbfa4','#3d382c')); // pool deck
+      for(let z=-12.9;z<=-8.1;z+=.55)
+       line3([-27,-3.53,z],[-20.75,-3.53,z],'rgba(120,100,70,.35)',1.1);
+      poly([[-26.55,-3.44,-13.05],[-21.15,-3.44,-13.05],[-21.15,-3.44,-7.95],[-26.55,-3.44,-7.95]],
+       mix('#e8e2d2','#4a463c')); // coping
+      poly([[-26.4,-3.42,-12.9],[-21.3,-3.42,-12.9],[-21.3,-3.42,-8.1],[-26.4,-3.42,-8.1]],
+       mix('#1b9ec4','#07384e')); // pool water
+      poly([[-25.9,-3.41,-12.4],[-21.8,-3.41,-12.4],[-21.8,-3.41,-8.6],[-25.9,-3.41,-8.6]],
+       'rgba(13,110,158,'+(.45-.15*nf)+')');
+      for(let z=-12.35;z<=-8.65;z+=.55)
+       line3([-26.4,-3.40,z],[-21.3,-3.40,z],'rgba(190,235,250,.25)',1.1);
+      for(let i=0;i<=10;i++)dot3(-25.9+i*.42,-3.32,-12.55,.07,i%2?'#e85a6a':'#f6f2e6');
+      line3([-26.1,-3.34,-12.55],[-21.6,-3.34,-12.55],'rgba(240,248,250,.6)',1.4);
+      [[-12.55],[-11.65],[-8.55]].forEach(([lz])=>{ // loungers on the deck
+       box3(-21.25,-20.92,-3.42,-3.24,lz-.30,lz+.30,mix('#eef1f1','#4a5258'),
+        mix('#c7d4da','#39434a'),mix('#d8e2e6','#424c54'));
+       poly([[-21.25,-3.24,lz-.30],[-20.92,-3.24,lz-.30],[-20.92,-2.86,lz-.48],[-21.25,-2.86,lz-.48]],
+        mix('#2e8ab8','#12384c'))});
+      line3([-21.05,-3.55,-10.2],[-21.05,-1.6,-10.2],'rgba(210,225,232,.9)',2.2);
+      {const c=proj([-21.05,-1.55,-10.2]);if(c){ctx.fillStyle=mix('#f2ece0','#4a463c');
+       ctx.beginPath();ctx.ellipse(c[0],c[1],.95*c[2],.22*c[2],0,0,7);ctx.fill()}}
+      person3('visitor-3',-21.0,-8.35,168,false); // trainer on the deck below
+      {const pcx2=-23.85+Math.sin(t*.13)*.8,pcz2=-10.5+Math.sin(t*.17)*1.15;
+       dolphinPair(pcx2,pcz2,Math.cos(t*.17)>=0?1:-1,.92,-3.30)}}
      // floor, rug, ceiling, walls
      poly([[-19,.012,-13.5],[-13.8,.012,-13.5],[-13.8,.012,-7.5],[-19,.012,-7.5]],
       mix('#b08a5e','#4a3826'));
@@ -1743,6 +1841,24 @@ function drawCorridor(W,H,t){
       gr.addColorStop(0,mix('#8fc8ea','#081c2e'));gr.addColorStop(.45,mix('#cfeaf6','#10344c'));
       gr.addColorStop(.52,mix('#1b8ab8','#06304a'));gr.addColorStop(1,mix('#0d5e8c','#04263c'));
       ctx.fillStyle=gr;ctx.fillRect(0,top,W,bot-top);
+      // ocean view: horizon, island, ship, sun-glitter path, whitecaps
+      {const hz=top+(bot-top)*.50;
+       ctx.fillStyle=mix('#eaf7fd','#12344a');ctx.fillRect(0,hz-1.5,W,3);
+       ctx.fillStyle=mix('#5a7d8c','#0d2436');ctx.beginPath();
+       ctx.ellipse(W*.78,hz,W*.16,(bot-top)*.045,0,Math.PI,0);ctx.fill();
+       ctx.fillStyle=mix('#fdf6e3','#8a9aa2');
+       ctx.fillRect(W*.30,hz-(bot-top)*.035,W*.075,(bot-top)*.03);
+       ctx.fillStyle=mix('#c93a30','#5e1c18');
+       ctx.fillRect(W*.295,hz-(bot-top)*.012,W*.085,(bot-top)*.014);
+       for(let i=0;i<26;i++){const gy=hz+4+((i*53)%100)/100*(bot-hz-8),
+         gx=W*.52+Math.sin(i*7.3)*W*.05*(0.4+(gy-hz)/(bot-hz));
+        ctx.strokeStyle='rgba(255,244,200,'+(.25+.5*(1-nf))+')';ctx.lineWidth=1.6;
+        ctx.beginPath();ctx.moveTo(gx-8-(gy-hz)*.05,gy);
+        ctx.lineTo(gx+8+(gy-hz)*.05,gy);ctx.stroke()}
+       ctx.strokeStyle='rgba(255,255,255,.5)';ctx.lineWidth=1.3;
+       for(let i=0;i<18;i++){const wy=hz+6+((i*71)%100)/100*(bot-hz-12),
+         wx=((i*173)%100)/100*W;
+        ctx.beginPath();ctx.moveTo(wx,wy);ctx.lineTo(wx+14,wy);ctx.stroke()}}
       // the big lagoon POOL far below: deck, coping, steps, loungers,
       // umbrellas, lane rope, two dolphins swimming together
       poly([[-23.6,-3.55,-13.2],[-19.1,-3.55,-13.2],[-19.1,-3.55,-7.8],[-23.6,-3.55,-7.8]],
@@ -1772,6 +1888,15 @@ function drawCorridor(W,H,t){
       for(let z=-12.9;z<=-8.05;z+=1.2)line3([-18.98,.45,z],[-18.98,2.75,z],
        'rgba(70,90,100,.9)',2.4);
       line3([-18.98,1.05,-12.9],[-18.98,1.05,-8.1],'rgba(90,110,120,.85)',2.2)} // terrace rail
+     // sliding balcony door (south end of the window wall), panel slid open
+     poly([[-18.98,.05,-8.55],[-18.98,.05,-7.95],[-18.98,2.45,-7.95],[-18.98,2.45,-8.55]],
+      'rgba(170,225,250,.20)');
+     line3([-18.97,0,-8.57],[-18.97,2.48,-8.57],'rgba(70,90,100,.95)',3);
+     line3([-18.97,0,-7.93],[-18.97,2.48,-7.93],'rgba(70,90,100,.95)',3);
+     line3([-18.97,2.48,-8.57],[-18.97,2.48,-7.93],'rgba(70,90,100,.95)',3);
+     line3([-18.96,.95,-8.02],[-18.96,1.35,-8.02],'#c9a35c',3);
+     poly([[-19.0,.02,-8.55],[-18.9,.02,-8.55],[-18.9,.02,-7.95],[-19.0,.02,-7.95]],
+      mix('#8a9aa2','#333e44')); // threshold
      [[-13.15],[-7.85]].forEach(([cz])=> // curtains
       poly([[-18.92,.4,cz-.28],[-18.92,.4,cz+.28],[-18.92,2.8,cz+.28],[-18.92,2.8,cz-.28]],
        'rgba(46,110,140,.92)'));
@@ -1788,21 +1913,19 @@ function drawCorridor(W,H,t){
      if(nl){drawGlow(nl[0],nl[1],.5*nl[2],.9);ctx.fillStyle='#ffe9b8';
       ctx.beginPath();ctx.ellipse(nl[0],nl[1],.13*nl[2],.09*nl[2],0,0,7);ctx.fill()}
      // low sofa + table by the window, desk + chair
-     box3(-18.85,-17.95,.16,.5,-10.6,-8.4,'#3a7d9e','#265e78','#2e6e8c');
-     box3(-18.85,-18.55,.5,.92,-10.6,-8.4,'#3a7d9e','#265e78','#2e6e8c');
-     box3(-17.6,-16.7,.4,.48,-10.2,-9.3,'#e8dfca','#cbbfa4','#d8cbb2');
+     box3(-18.85,-17.95,.16,.5,-11.2,-9.0,'#3a7d9e','#265e78','#2e6e8c');
+     box3(-18.85,-18.55,.5,.92,-11.2,-9.0,'#3a7d9e','#265e78','#2e6e8c');
+     box3(-17.6,-16.7,.4,.48,-10.8,-9.9,'#e8dfca','#cbbfa4','#d8cbb2');
      box3(-15.6,-14.5,.72,.78,-13.45,-12.9,'#8a653c','#6b4a2a','#75522e');
      box3(-15.25,-14.85,.45,.52,-12.75,-12.35,'#5a3d22','#4a3018','#654626');
      // dresser + TV showing aquarium guide, bathroom door
-     box3(-16.2,-14.9,0,.55,-8.15,-7.55,'#8a653c','#6b4a2a','#75522e');
-     poly([[-16.05,.75,-7.58],[-15.05,.75,-7.58],[-15.05,1.65,-7.58],[-16.05,1.65,-7.58]],
+     box3(-16.9,-15.55,0,.55,-8.15,-7.55,'#8a653c','#6b4a2a','#75522e');
+     poly([[-16.75,.75,-7.58],[-15.75,.75,-7.58],[-15.75,1.65,-7.58],[-16.75,1.65,-7.58]],
       mix('#0d3a5c','#061e30'),'rgba(160,200,220,.7)',2);
-     text3('水族館のご案内',-15.55,1.38,-7.5,.20,'#bfe6f7');
-     text3('ショーの時間・混雑状況',-15.55,1.08,-7.5,.15,'#e8cf96');
-     poly([[-14.75,0,-7.56],[-13.95,0,-7.56],[-13.95,2.1,-7.56],[-14.75,2.1,-7.56]],
-      mix('#a8c8d8','#33444c'));
-     text3('バスルーム',-14.35,1.86,-7.5,.17,'#0d4a6e');
-     box3(-14.6,-14.15,0,.6,-10.35,-9.95,'#7a4a5e','#5e3848','#6b4254'); // suitcase
+     text3('水族館のご案内',-16.25,1.42,-7.5,.20,'#bfe6f7');
+     text3('ショーの時間・混雑状況',-16.25,1.16,-7.5,.15,'#e8cf96');
+     text3('ドルフィンラグーン 9:00-18:00',-16.25,.92,-7.5,.12,'#fdf6e3');
+     box3(-17.35,-16.95,0,.6,-8.15,-7.75,'#7a4a5e','#5e3848','#6b4254'); // suitcase
      // large-twin details: cushions, bed runners, headboard panels
      [[-18.0],[-16.25]].forEach(([bx])=>{
       box3(bx-.55,bx+.55,.70,.76,-11.85,-11.35,'#14506e','#0d4a6e','#124a66');
@@ -1835,7 +1958,7 @@ function drawCorridor(W,H,t){
        mix('#f2ece0','#4a463c'))});
      box3(-18.55,-18.15,0,.72,-7.95,-7.6,'#eef1f1','#c7d4da','#d8e2e6');
      // sea-photo wall art + sheer curtains + desk lamp
-     poly([[-17.9,1.45,-7.54],[-16.7,1.45,-7.54],[-16.7,2.25,-7.54],[-17.9,2.25,-7.54]],
+     poly([[-18.6,1.45,-7.54],[-17.0,1.45,-7.54],[-17.0,2.25,-7.54],[-18.6,2.25,-7.54]],
       mix('#1b8ab8','#06304a'),'rgba(232,207,150,.85)',2);
      [[-12.55],[-8.45]].forEach(([cz])=>
       poly([[-18.88,.45,cz-.2],[-18.88,.45,cz+.2],[-18.88,2.72,cz+.2],[-18.88,2.72,cz-.2]],
@@ -1897,12 +2020,12 @@ function drawCorridor(W,H,t){
      for(let z=-13.2;z<=-7.8;z+=.68)
       line3([-20.67,0,z],[-20.67,1.02,z],'rgba(160,190,205,.55)',1.2);
      // window sofa cushions/throw/book, table cup, desk laptop + chair
-     [[-10.25,'#f2b83a'],[-9.5,'#e85a6a'],[-8.75,'#fdf6e3']].forEach(([cz,col])=>
+     [[-10.85,'#f2b83a'],[-10.1,'#e85a6a'],[-9.35,'#fdf6e3']].forEach(([cz,col])=>
       box3(-18.52,-18.18,.50,.82,cz-.26,cz+.26,col,col,col));
-     poly([[-18.80,.52,-10.55],[-18.05,.52,-10.55],[-18.05,.52,-9.95],[-18.80,.52,-9.95]],
+     poly([[-18.80,.52,-11.15],[-18.05,.52,-11.15],[-18.05,.52,-10.55],[-18.80,.52,-10.55]],
       'rgba(253,246,227,.88)');
-     box3(-17.45,-17.05,.48,.525,-9.95,-9.62,'#8c2f3e','#6e2430','#7c2a38');
-     dot3(-16.92,.55,-9.55,.05,'#ffffff');
+     box3(-17.45,-17.05,.48,.525,-10.55,-10.22,'#8c2f3e','#6e2430','#7c2a38');
+     dot3(-16.92,.55,-10.15,.05,'#ffffff');
      box3(-15.42,-15.02,.78,.80,-13.32,-13.02,'#2c363c','#1d262c','#242e34'); // laptop base
      poly([[-15.42,.80,-13.32],[-15.02,.80,-13.32],[-15.02,1.10,-13.40],[-15.42,1.10,-13.40]],
       'rgba(140,220,250,'+(.5+.3*nf)+')');
@@ -1910,18 +2033,13 @@ function drawCorridor(W,H,t){
      [[-15.18,-12.68],[-14.92,-12.68],[-15.18,-12.42],[-14.92,-12.42]].forEach(([lx,lz])=>
       line3([lx,0,lz],[lx,.45,lz],'#3a2c1c',2.2));
      // TV bezel/stand/remote, dresser handles, bathroom handle + frosted stripes
-     line3([-16.08,.72,-7.56],[-15.02,.72,-7.56],'#141c22',3);
-     line3([-15.55,.55,-7.62],[-15.55,.75,-7.60],'#141c22',3);
-     box3(-15.95,-15.75,.55,.58,-7.95,-7.72,'#141c22','#0d141a','#1d262c');
-     [[-15.95],[-15.55],[-15.15]].forEach(([hx])=>
-      line3([hx,.30,-7.52],[hx,.30,-7.52],'#c9a35c',2));
-     [[-15.85],[-15.25]].forEach(([hx])=>
+     line3([-16.78,.72,-7.56],[-15.72,.72,-7.56],'#141c22',3);
+     line3([-16.25,.55,-7.62],[-16.25,.75,-7.60],'#141c22',3);
+     box3(-16.65,-16.45,.55,.58,-7.95,-7.72,'#141c22','#0d141a','#1d262c');
+     [[-16.55],[-15.95]].forEach(([hx])=>
       line3([hx-.14,.38,-7.53],[hx+.14,.38,-7.53],'#c9a35c',2.4));
-     line3([-14.08,1.0,-7.53],[-13.98,1.0,-7.53],'#c9a35c',2.6);
-     for(let i=0;i<4;i++)
-      line3([-14.68,.35+i*.42,-7.54],[-14.02,.35+i*.42,-7.54],'rgba(255,255,255,.45)',1.6);
-     poly([[-14.62,1.62,-7.54],[-14.08,1.62,-7.54],[-14.08,2.02,-7.54],[-14.62,2.02,-7.54]],
-      'rgba(253,246,227,.92)'); // towel glimpse in frosted glass
+     box3(-16.05,-15.75,.55,.60,-8.02,-7.78,'#fdf6e3','#d8cbb2','#e8dfca'); // tissue box
+     dot3(-15.90,.64,-7.90,.045,'#ffffff');
      // entry mirror + hooks + key-card slot, closet handles, minibar cups,
      // safe keypad, luggage-rack straps, purifier vents/display
      poly([[-13.83,1.15,-12.42],[-13.83,1.15,-11.78],[-13.83,2.15,-11.78],[-13.83,2.15,-12.42]],
@@ -1944,13 +2062,158 @@ function drawCorridor(W,H,t){
      dot3(-18.35,.66,-7.58,.03,'#7dff9a',.4);
      // sea art: layered waves instead of a label
      for(let i=0;i<4;i++){let prev=null;
-      for(let x=-17.8;x<=-16.8;x+=.18){
+      for(let x=-18.5;x<=-17.1;x+=.18){
        const pt=[x,1.62+i*.17+Math.sin(x*3.2+i*1.2)*.045,-7.52];
        if(prev)line3(prev,pt,'rgba(220,245,255,.7)',1.5);prev=pt}}
-     dot3(-17.55,2.08,-7.52,.07,'#ffe9b8',.35);
+     dot3(-18.35,2.08,-7.52,.07,'#ffe9b8',.35);
      const cl=proj([-16.4,2.8,-10.5]);
      if(cl){drawGlow(cl[0],cl[1],.66*cl[2],.9);ctx.fillStyle='#ffe9b8';
-      ctx.beginPath();ctx.ellipse(cl[0],cl[1],.15*cl[2],.05*cl[2],0,0,7);ctx.fill()}};
+      ctx.beginPath();ctx.ellipse(cl[0],cl[1],.15*cl[2],.05*cl[2],0,0,7);ctx.fill()}
+     // --- room finishing: panel moulding, sconces, runners, slippers,
+     // floor lamp, balcony low sofa, tea set, suitcase on the rack ---
+     [[-18.62,-17.38],[-16.87,-15.63]].forEach(([mx0,mx1])=>{
+      line3([mx0,.25,-13.46],[mx1,.25,-13.46],'rgba(150,118,74,.55)',1.6);
+      line3([mx0,2.55,-13.46],[mx1,2.55,-13.46],'rgba(150,118,74,.55)',1.6);
+      line3([mx0,.25,-13.46],[mx0,2.55,-13.46],'rgba(150,118,74,.55)',1.6);
+      line3([mx1,.25,-13.46],[mx1,2.55,-13.46],'rgba(150,118,74,.55)',1.6)});
+     [[-17.12],[-14.32]].forEach(([sx])=>{const c=proj([sx,2.05,-13.44]);
+      if(c){drawGlow(c[0],c[1],.5*c[2],.7+.4*nf);ctx.fillStyle='#ffe9b8';
+       ctx.beginPath();ctx.ellipse(c[0],c[1],.06*c[2],.11*c[2],0,0,7);ctx.fill()}});
+     [[-17.05],[-15.30]].forEach(([rx])=> // rug runners beside the beds
+      poly([[rx,.028,-13.3],[rx+.42,.028,-13.3],[rx+.42,.028,-11.2],[rx,.028,-11.2]],
+       mix('#7a4a5e','#2e1c24')));
+     [[-16.95,-11.05],[-15.20,-11.05]].forEach(([sx,sz])=>{ // slipper pairs
+      [[0],[.16]].forEach(([ox])=>
+       poly([[sx+ox,.035,sz],[sx+ox+.11,.035,sz],[sx+ox+.11,.035,sz+.27],[sx+ox,.035,sz+.27]],
+        mix('#f2ece0','#4a463c')))});
+     line3([-18.62,0,-8.15],[-18.62,1.5,-8.15],'#3a2c1c',2.6); // floor lamp
+     {const c=proj([-18.62,1.58,-8.15]);if(c){drawGlow(c[0],c[1],.65*c[2],.9);
+      ctx.fillStyle='#ffe9b8';ctx.beginPath();
+      ctx.ellipse(c[0],c[1],.15*c[2],.10*c[2],0,0,7);ctx.fill()}}
+     box3(-20.62,-20.12,.14,.44,-11.35,-9.65,'#2e6e8c','#1d4a5e','#265e78'); // balcony low sofa
+     box3(-20.62,-20.38,.44,.78,-11.35,-9.65,'#2e6e8c','#1d4a5e','#265e78');
+     [[-10.95,'#f2b83a'],[-10.05,'#fdf6e3']].forEach(([cz,col])=>
+      box3(-20.36,-20.14,.44,.70,cz-.24,cz+.24,col,col,col));
+     box3(-16.35,-15.95,.55,.59,-8.10,-7.86,'#5a3d22','#4a3018','#654626'); // tea tray
+     dot3(-16.22,.63,-7.98,.05,'#2c363c');dot3(-16.05,.62,-7.98,.04,'#ffffff');
+     box3(-14.48,-13.98,.50,1.02,-12.28,-11.82,'#2e6e8c','#1d4a5e','#265e78'); // case on rack
+     line3([-14.23,.52,-12.28],[-14.23,1.0,-12.28],'rgba(240,248,250,.6)',1.6);
+     line3([-18.98,2.82,-13.2],[-18.98,2.82,-7.8],'#8a6a3a',2.6); // curtain rod
+     [[-13.25],[-7.75]].forEach(([cz])=>dot3(-18.98,2.82,cz,.05,'#c9a35c'));
+     // ===== bathroom: a real enterable room (door in its west wall) =====
+     // x -15.5..-13.8, z -10.1..-7.5: tub across the south end, double
+     // vanity + toilet along the east wall, walkway down the west side.
+     const inBath=camX>-15.5&&camX<-13.8&&camZ>-10.1&&camZ<-7.5;
+     const drawBathroom=()=>{
+      const tile=mix('#dcebe8','#33444a'),tile2=mix('#c8dedd','#2a3a42');
+      poly([[-15.5,.02,-10.1],[-13.8,.02,-10.1],[-13.8,.02,-7.5],[-15.5,.02,-7.5]],
+       mix('#9fb8bc','#2c3a40')); // floor tiles
+      for(let x=-15.2;x<-13.85;x+=.34)line3([x,.03,-10.1],[x,.03,-7.5],'rgba(240,248,250,.35)',1.1);
+      for(let z=-9.8;z<-7.55;z+=.34)line3([-15.5,.03,z],[-13.8,.03,z],'rgba(240,248,250,.35)',1.1);
+      poly([[-15.5,2.6,-10.1],[-13.8,2.6,-10.1],[-13.8,2.6,-7.5],[-15.5,2.6,-7.5]],
+       mix('#f6f0e2','#3c382e')); // ceiling
+      poly([[-15.15,2.58,-9.6],[-14.15,2.58,-9.6],[-14.15,2.58,-8.6],[-15.15,2.58,-8.6]],
+       'rgba(255,240,205,'+(.55+.4*nf)+')'); // ceiling light panel
+      poly([[-13.82,0,-10.1],[-13.82,0,-7.5],[-13.82,2.6,-7.5],[-13.82,2.6,-10.1]],tile);
+      poly([[-15.5,0,-7.52],[-13.8,0,-7.52],[-13.8,2.6,-7.52],[-15.5,2.6,-7.52]],tile2);
+      poly([[-15.5,0,-10.08],[-13.8,0,-10.08],[-13.8,2.6,-10.08],[-15.5,2.6,-10.08]],tile);
+      [[-10.1,-9.6],[-8.8,-7.5]].forEach(([za,zb])=>
+       poly([[-15.5,0,za],[-15.5,0,zb],[-15.5,2.6,zb],[-15.5,2.6,za]],tile));
+      poly([[-15.5,2.1,-9.6],[-15.5,2.1,-8.8],[-15.5,2.6,-8.8],[-15.5,2.6,-9.6]],tile);
+      for(let y=.3;y<2.55;y+=.3){ // tile grout lines
+       line3([-13.81,y,-10.1],[-13.81,y,-7.5],'rgba(120,150,155,.4)',1);
+       line3([-15.5,y,-7.51],[-13.8,y,-7.51],'rgba(120,150,155,.4)',1);
+       line3([-15.5,y,-10.07],[-13.8,y,-10.07],'rgba(120,150,155,.4)',1)}
+      line3([-13.81,1.02,-10.1],[-13.81,1.02,-7.5],'rgba(46,138,184,.75)',2.4); // accent strip
+      line3([-15.5,1.02,-7.51],[-13.8,1.02,-7.51],'rgba(46,138,184,.75)',2.4);
+      // frosted window over the tub + sill plant
+      poly([[-15.25,1.7,-7.50],[-14.15,1.7,-7.50],[-14.15,2.4,-7.50],[-15.25,2.4,-7.50]],
+       nf>.4?'rgba(255,214,140,.5)':'rgba(190,228,250,.85)','rgba(120,150,155,.9)',2);
+      line3([-14.7,1.7,-7.49],[-14.7,2.4,-7.49],'rgba(120,150,155,.8)',1.8);
+      dot3(-14.35,1.76,-7.44,.07,'#2e7d4f');
+      // bathtub across the south end: rim, water, faucet, shower, screen
+      box3(-15.45,-13.9,0,.58,-8.25,-7.55,'#ffffff','#d8e2e6','#eef4f6');
+      poly([[-15.32,.50,-8.14],[-14.03,.50,-8.14],[-14.03,.50,-7.66],[-15.32,.50,-7.66]],
+       'rgba(90,190,230,'+(.75-.2*nf)+')'); // bath water
+      for(let i=0;i<4;i++)ripple3(-15.05+i*.3,.515,-7.9+((i*37)%3)*.07,.11,.5);
+      line3([-14.05,.58,-7.62],[-14.05,.82,-7.62],'#b9c6cc',3);
+      line3([-14.05,.82,-7.62],[-14.05,.82,-7.86],'#b9c6cc',3);
+      dot3(-14.05,.80,-7.90,.035,'#8a9aa2');
+      line3([-15.38,.58,-7.62],[-15.38,2.05,-7.62],'#b9c6cc',2.6); // shower riser
+      line3([-15.38,2.05,-7.62],[-15.38,2.12,-7.92],'#b9c6cc',2.6);
+      {const c=proj([-15.38,2.10,-7.95]);if(c){ctx.fillStyle='#dfe9ec';ctx.beginPath();
+       ctx.ellipse(c[0],c[1],.09*c[2],.035*c[2],0,0,7);ctx.fill();
+       ctx.strokeStyle='rgba(190,228,250,.5)';ctx.lineWidth=1.1;
+       for(let i=-2;i<=2;i++){ctx.beginPath();ctx.moveTo(c[0]+i*.03*c[2],c[1]+2);
+        ctx.lineTo(c[0]+i*.05*c[2],c[1]+.55*c[2]);ctx.stroke()}}}
+      poly([[-15.45,.58,-8.24],[-14.55,.58,-8.24],[-14.55,1.95,-8.24],[-15.45,1.95,-8.24]],
+       'rgba(190,228,250,.30)'); // glass shower screen
+      line3([-15.45,1.95,-8.24],[-14.55,1.95,-8.24],'rgba(220,245,255,.8)',2);
+      for(let i=0;i<3;i++){const c=proj([-14.95+i*.32,.78+((t*.35+i*.3)%1)*.35,-7.9]);
+       if(c){ctx.fillStyle='rgba(255,255,255,'+(.16*(1-((t*.35+i*.3)%1)))+')';
+        ctx.beginPath();ctx.ellipse(c[0],c[1],.13*c[2],.07*c[2],0,0,7);ctx.fill()}} // steam
+      // double vanity along the east wall: cabinet, counter, 2 basins,
+      // faucets, big mirror with light bar, amenities, folded towels
+      box3(-14.45,-13.85,0,.78,-9.95,-8.95,'#5a4630','#453522','#54402c');
+      box3(-14.50,-13.82,.78,.86,-10.0,-8.90,'#ffffff','#d8e2e6','#eef4f6');
+      [[-9.70],[-9.20]].forEach(([bz])=>{
+       const c=proj([-14.16,.87,bz]);if(c){ctx.fillStyle='#eef4f6';ctx.beginPath();
+        ctx.ellipse(c[0],c[1],.20*c[2],.075*c[2],0,0,7);ctx.fill();
+        ctx.strokeStyle='rgba(140,165,175,.9)';ctx.lineWidth=1.2;ctx.stroke();
+        ctx.fillStyle='#b9c6cc';ctx.beginPath();
+        ctx.ellipse(c[0],c[1],.035*c[2],.016*c[2],0,0,7);ctx.fill()}
+       line3([-13.92,.86,bz],[-13.92,1.08,bz],'#b9c6cc',2.8);
+       line3([-13.92,1.08,bz],[-14.12,1.08,bz],'#b9c6cc',2.8);
+       dot3(-14.14,1.05,bz,.028,'#8a9aa2')});
+      poly([[-13.84,1.05,-9.92],[-13.84,1.05,-8.98],[-13.84,2.05,-8.98],[-13.84,2.05,-9.92]],
+       'rgba(200,232,248,.92)','rgba(201,163,92,.9)',2); // mirror
+      line3([-13.83,1.95,-9.85],[-13.83,1.25,-9.30],'rgba(255,255,255,.55)',3);
+      line3([-13.86,2.14,-9.9],[-13.86,2.14,-9.0],'#c9a35c',2.6); // light bar
+      [[-9.72],[-9.45],[-9.18]].forEach(([lz])=>dot3(-13.88,2.14,lz,.04,'#ffe9b8',.5+.5*nf));
+      [[-9.88,'#2e8ab8'],[-9.80,'#e85a6a'],[-9.02,'#f2b83a']].forEach(([bz,col])=>
+       box3(-14.02,-13.90,.86,1.02,bz-.035,bz+.035,col,col,col)); // amenity bottles
+      box3(-14.42,-14.18,.86,.96,-9.02,-8.92,'#ffffff','#e8e4da','#f2eee4'); // folded towels
+      // toilet: tank, bowl, seat, paper holder
+      box3(-14.08,-13.85,.55,.92,-8.82,-8.38,'#ffffff','#d8e2e6','#eef4f6');
+      box3(-14.35,-13.88,.12,.42,-8.80,-8.40,'#ffffff','#d8e2e6','#eef4f6');
+      {const c=proj([-14.12,.44,-8.60]);if(c){ctx.fillStyle='#ffffff';ctx.beginPath();
+       ctx.ellipse(c[0],c[1],.20*c[2],.085*c[2],0,0,7);ctx.fill();
+       ctx.strokeStyle='rgba(140,165,175,.9)';ctx.lineWidth=1.2;ctx.stroke();
+       ctx.fillStyle='rgba(190,228,250,.8)';ctx.beginPath();
+       ctx.ellipse(c[0],c[1],.12*c[2],.045*c[2],0,0,7);ctx.fill()}}
+      dot3(-13.84,.72,-8.98,.055,'#ffffff'); // paper roll
+      // towel rail + towels on the north wall, bath mat, robe, basket
+      line3([-15.35,1.45,-10.04],[-14.55,1.45,-10.04],'#b9c6cc',2.6);
+      [[-15.28,-14.98,'#ffffff'],[-14.92,-14.62,'#bfe6f7']].forEach(([tx0,tx1,col])=>
+       poly([[tx0,.78,-10.03],[tx1,.78,-10.03],[tx1,1.45,-10.03],[tx0,1.45,-10.03]],col));
+      poly([[-15.35,.035,-8.62],[-14.55,.035,-8.62],[-14.55,.035,-8.28],[-15.35,.035,-8.28]],
+       mix('#f2ece0','#4a463c')); // bath mat
+      poly([[-15.46,.75,-8.62],[-15.46,.75,-8.30],[-15.46,1.75,-8.30],[-15.46,1.75,-8.62]],
+       'rgba(253,246,227,.95)'); // bathrobe on the west wall
+      dot3(-15.47,1.82,-8.46,.03,'#c9a35c');
+      box3(-14.30,-13.92,0,.42,-10.02,-9.68,'#a9744a','#7a5632','#8a653c'); // laundry basket
+      box3(-14.24,-13.98,.42,.52,-9.96,-9.74,'#bfe6f7','#9cc8de','#a8d4ea')};
+     if(inBath)drawBathroom();
+     else{ // glimpse through the open door, then the exterior wall
+      const dq=[[-15.5,0,-9.6],[-15.5,0,-8.8],[-15.5,2.1,-8.8],[-15.5,2.1,-9.6]];
+      const ds=clipCam(dq).map(projC);
+      if(ds.length>=3){ctx.save();ctx.beginPath();
+       ds.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));
+       ctx.closePath();ctx.clip();drawBathroom();ctx.restore()}
+      [[-10.1,-9.6],[-8.8,-7.5]].forEach(([za,zb])=>
+       poly([[-15.52,0,za],[-15.52,0,zb],[-15.52,2.9,zb],[-15.52,2.9,za]],
+        mix('#e9dfca','#403a30')));
+      poly([[-15.52,2.1,-9.6],[-15.52,2.1,-8.8],[-15.52,2.9,-8.8],[-15.52,2.9,-9.6]],
+       mix('#e9dfca','#403a30'));
+      line3([-15.53,0,-9.62],[-15.53,2.12,-9.62],'rgba(90,64,36,.9)',2.4);
+      line3([-15.53,0,-8.78],[-15.53,2.12,-8.78],'rgba(90,64,36,.9)',2.4);
+      line3([-15.53,2.12,-9.62],[-15.53,2.12,-8.78],'rgba(90,64,36,.9)',2.4);
+      poly([[-15.52,0,-8.8],[-15.95,0,-8.35],[-15.95,2.1,-8.35],[-15.52,2.1,-8.8]],
+       mix('#a8c8d8','#33444c')); // open door leaf
+      line3([-15.88,1.0,-8.42],[-15.80,1.0,-8.50],'#c9a35c',2.6);
+      poly([[-15.54,2.22,-9.55],[-15.54,2.22,-8.85],[-15.54,2.52,-8.85],[-15.54,2.52,-9.55]],
+       mix('#0d4a6e','#07293e'),'rgba(232,207,150,.9)',1.6);
+      text3('バスルーム',-15.58,2.44,-9.2,.19,'#ffffff')}};
     if(camX<-13.85)drawRoom412();
     else{ // glimpse through the open 412 door from the corridor
      const dq=[[-13.8,0,-11.2],[-13.8,0,-9.8],[-13.8,2.15,-9.8],[-13.8,2.15,-11.2]];
@@ -3886,43 +4149,67 @@ function drawCorridor(W,H,t){
     if(!o||!pu||!pv)return;
     const lu=Math.hypot(u[0],u[1],u[2]),lv=Math.hypot(v[0],v[1],v[2]);
     const ax=(pu[0]-o[0])/lu,ay=(pu[1]-o[1])/lu,bx=(pv[0]-o[0])/lv,by=(pv[1]-o[1])/lv;
-    if(Math.abs(ax*by-ay*bx)<120)return; // too oblique / too far to read
+    if(Math.abs(ax*by-ay*bx)<45)return; // too oblique / too far to read
     ctx.save();ctx.setTransform(ax,ay,bx,by,o[0],o[1]);draw();ctx.restore()};
-   // menu board on the north side wall (back wall is the orca tank):
-   // timber frame, chalkboard, two columns with dotted price leaders
-   poly([[2.88,fy+1.48,REST.z0+.02],[5.02,fy+1.48,REST.z0+.02],
-         [5.02,fy+2.92,REST.z0+.02],[2.88,fy+2.92,REST.z0+.02]],
-    'rgba(90,61,34,.98)','rgba(58,38,20,.95)',2);
-   poly([[2.96,fy+1.56,REST.z0+.04],[4.94,fy+1.56,REST.z0+.04],
-         [4.94,fy+2.84,REST.z0+.04],[2.96,fy+2.84,REST.z0+.04]],
-    'rgba(24,42,60,.98)');
-   planeText([4.94,fy+2.84,REST.z0+.06],[-1.98,0,0],[0,-1.28,0],()=>{
-    ctx.strokeStyle='rgba(201,163,92,.75)';ctx.lineWidth=.014;
-    ctx.strokeRect(.07,.07,1.84,1.14);
-    ctx.fillStyle='rgba(255,255,255,.05)';
-    ctx.beginPath();ctx.ellipse(.45,.95,.34,.10,-.3,0,7);ctx.fill(); // chalk smudge
-    ctx.beginPath();ctx.ellipse(1.55,.30,.28,.08,.2,0,7);ctx.fill();
-    ctx.textAlign='center';ctx.fillStyle='#fdf6e3';
-    ctx.font='700 .175px "Hiragino Mincho ProN","Yu Mincho",serif';
-    ctx.fillText('レストランメニュー',.99,.27);
-    ctx.font='.082px sans-serif';ctx.fillStyle='#bfe6f7';
-    ctx.fillText('シャチを眺めながら、ゆっくりどうぞ',.99,.40);
-    ctx.strokeStyle='rgba(232,207,150,.8)';ctx.lineWidth=.012;
-    ctx.beginPath();ctx.moveTo(.18,.48);ctx.lineTo(1.80,.48);ctx.stroke();
-    const cols=[[.16,[['シャチプレート','1,480'],['海鮮丼','1,680'],['パスタ','1,280']]],
-                [1.08,[['キッズプレート','880'],['満腹シャチケーキ','780'],['ドリンクバー','380']]]];
-    cols.forEach(([cx2,items])=>items.forEach(([name,price],i)=>{
-     const y=.68+i*.235;
-     ctx.textAlign='left';ctx.fillStyle='#fdf6e3';
-     ctx.font='600 .104px sans-serif';ctx.fillText(name,cx2,y);
-     ctx.textAlign='right';ctx.fillStyle='#e8cf96';
-     ctx.font='700 .104px sans-serif';ctx.fillText(price,cx2+.74,y);
-     ctx.strokeStyle='rgba(253,246,227,.45)';ctx.lineWidth=.008;
-     ctx.setLineDash([.018,.018]);ctx.beginPath();
-     ctx.moveTo(cx2+.47,y-.028);ctx.lineTo(cx2+.58,y-.028);ctx.stroke();
-     ctx.setLineDash([])}));
-    [[.10,.10],[1.88,.10],[.10,1.18],[1.88,1.18]].forEach(([sx,sy])=>{
-     ctx.fillStyle='#c9a35c';ctx.beginPath();ctx.arc(sx,sy,.018,0,7);ctx.fill()})});
+   // menu boards on BOTH side walls: big single-column list, large
+   // type, name left / price right with a dotted leader measured from
+   // the actual text width (the old two-column board overlapped long
+   // item names with their prices and was unreadable)
+   const menuBoard=(wz,flip)=>{
+    const zf=wz+(flip?-.02:.02),zt=wz+(flip?-.04:.04),zx=wz+(flip?-.06:.06);
+    poly([[2.82,fy+1.22,zf],[5.08,fy+1.22,zf],[5.08,fy+3.08,zf],[2.82,fy+3.08,zf]],
+     'rgba(90,61,34,.98)','rgba(58,38,20,.95)',2);
+    poly([[2.90,fy+1.30,zt],[5.00,fy+1.30,zt],[5.00,fy+3.00,zt],[2.90,fy+3.00,zt]],
+     'rgba(18,34,52,.99)');
+    planeText(flip?[2.90,fy+3.00,zx]:[5.00,fy+3.00,zx],
+     [flip?2.10:-2.10,0,0],[0,-1.70,0],()=>{
+     ctx.strokeStyle='rgba(201,163,92,.85)';ctx.lineWidth=.016;
+     ctx.strokeRect(.06,.06,1.98,1.58);
+     ctx.textAlign='center';ctx.fillStyle='#fdf6e3';
+     ctx.font='700 .21px "Hiragino Mincho ProN","Yu Mincho",serif';
+     ctx.fillText('レストランメニュー',1.05,.30);
+     ctx.font='600 .095px sans-serif';ctx.fillStyle='#bfe6f7';
+     ctx.fillText('シャチを眺めながら、ゆっくりどうぞ',1.05,.45);
+     ctx.strokeStyle='rgba(232,207,150,.9)';ctx.lineWidth=.014;
+     ctx.beginPath();ctx.moveTo(.16,.54);ctx.lineTo(1.94,.54);ctx.stroke();
+     const items=[['シャチプレート','1,480'],['海鮮丼','1,680'],['パスタ','1,280'],
+      ['キッズプレート','880'],['満腹シャチケーキ','780'],['ドリンクバー','380']];
+     items.forEach(([name,price],i)=>{
+      const y=.76+i*.165;
+      ctx.textAlign='left';ctx.fillStyle='#ffffff';
+      ctx.font='700 .125px sans-serif';ctx.fillText(name,.20,y);
+      const nw=ctx.measureText(name).width;
+      ctx.textAlign='right';ctx.fillStyle='#ffd98a';
+      ctx.font='700 .125px sans-serif';ctx.fillText(price,1.90,y);
+      const pw=ctx.measureText(price).width;
+      ctx.strokeStyle='rgba(253,246,227,.55)';ctx.lineWidth=.010;
+      ctx.setLineDash([.02,.02]);ctx.beginPath();
+      ctx.moveTo(.24+nw,y-.035);ctx.lineTo(1.86-pw,y-.035);ctx.stroke();
+      ctx.setLineDash([])});
+     [[.09,.09],[2.01,.09],[.09,1.61],[2.01,1.61]].forEach(([sx,sy])=>{
+      ctx.fillStyle='#c9a35c';ctx.beginPath();ctx.arc(sx,sy,.02,0,7);ctx.fill()})});
+    // picture light over the board so it reads at night too
+    line3([3.2,fy+3.16,wz+(flip?-.16:.16)],[4.7,fy+3.16,wz+(flip?-.16:.16)],
+     'rgba(201,163,92,.95)',3);
+    [[3.45],[3.95],[4.45]].forEach(([lx])=>{
+     const c=proj([lx,fy+3.10,wz+(flip?-.16:.16)]);
+     if(c)drawGlow(c[0],c[1],.5*c[2],.55)});};
+   menuBoard(REST.z0,false);
+   menuBoard(REST.z1,true);
+   // table menu cards: readable up close at each table
+   [[3.75,31.95],[3.75,33.55]].forEach(([tx,tz])=>{
+    const tc=proj([tx,fy+.74,tz]);if(!tc)return;const u=tc[2];
+    ctx.save();ctx.translate(tc[0]+.02*u,tc[1]-.02*u);
+    ctx.fillStyle='rgba(18,34,52,.97)';
+    ctx.beginPath();ctx.moveTo(-.11*u,0);ctx.lineTo(0,-.20*u);
+    ctx.lineTo(.11*u,0);ctx.closePath();ctx.fill();
+    ctx.strokeStyle='rgba(201,163,92,.9)';ctx.lineWidth=1.2;ctx.stroke();
+    ctx.fillStyle='#fdf6e3';ctx.textAlign='center';
+    ctx.font='700 '+Math.max(7,.055*u)+'px sans-serif';
+    ctx.fillText('メニュー',0,-.075*u);
+    ctx.fillStyle='#ffd98a';ctx.font='600 '+Math.max(6,.042*u)+'px sans-serif';
+    ctx.fillText('シャチプレート 1,480',0,-.025*u);
+    ctx.restore()});
    // two round tables with chairs, cups and a small cake
    [[3.75,31.95],[3.75,33.55]].forEach(([tx,tz],ti)=>{
     const tc=proj([tx,fy+.74,tz]);
