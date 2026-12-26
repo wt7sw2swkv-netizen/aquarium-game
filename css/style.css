@@ -44,3 +44,40 @@ header .realIcon{width:19px;height:19px;display:inline-block;vertical-align:-4px
 #menu .ic svg{width:26px;height:26px}
 #modal{z-index:50}
 button{touch-action:manipulation}
+
+/* ===== Premium aquarium theme: deep navy, brass, glass, serif display ===== */
+:root{--ink:#eaf4fb;--muted:#9db8c9;--brass:#c9a35c;--brass2:#e8cf96;--panel:rgba(10,30,48,.72);--line:rgba(201,163,92,.38)}
+html,body{background:#04121f;color:var(--ink);font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;letter-spacing:.02em}
+#app{background:radial-gradient(120% 70% at 50% -10%,#14405f 0%,#081f33 46%,#04121f 100%)}
+header{padding:10px 12px 6px;background:linear-gradient(180deg,rgba(16,48,72,.92),rgba(8,31,51,.88));border-bottom:1px solid var(--line);box-shadow:0 10px 28px rgba(0,0,0,.45);backdrop-filter:blur(14px)}
+header button,#coins{background:linear-gradient(180deg,rgba(255,255,255,.13),rgba(255,255,255,.05));border:1px solid rgba(232,207,150,.42);color:var(--ink);border-radius:999px;padding:8px 13px;font-weight:650;box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 4px 14px rgba(0,0,0,.35)}
+#nameBtn{font-family:"Hiragino Mincho ProN","Yu Mincho",serif;font-size:17px;letter-spacing:.14em;color:#fdf6e3}
+#coins{color:var(--brass2);font-variant-numeric:tabular-nums}
+#status{padding:6px 14px;background:linear-gradient(180deg,rgba(8,31,51,.9),rgba(6,24,40,.92));border-bottom:1px solid rgba(201,163,92,.22);color:var(--muted);font-size:12px;letter-spacing:.06em}
+#tankWrap{background:#04121f}
+#bubble{left:14px;bottom:16px;background:rgba(8,28,44,.78);color:#eaf4fb;border:1px solid var(--line);border-radius:14px;padding:9px 12px;font-size:12.5px;box-shadow:0 12px 30px rgba(0,0,0,.5);backdrop-filter:blur(10px)}
+#toast{top:16px;background:rgba(6,22,36,.92);border:1px solid var(--line);color:#fdf6e3;padding:9px 16px;letter-spacing:.06em;box-shadow:0 14px 34px rgba(0,0,0,.55);backdrop-filter:blur(10px)}
+nav{background:linear-gradient(180deg,rgba(10,34,54,.94),rgba(5,20,34,.97));border-top:1px solid var(--line);box-shadow:0 -12px 32px rgba(0,0,0,.5);backdrop-filter:blur(14px)}
+nav button{background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(255,255,255,.03));border:1px solid rgba(255,255,255,.14);color:#d7e8f2;border-radius:14px;font-weight:650;letter-spacing:.08em;box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 5px 14px rgba(0,0,0,.35);transition:transform .12s,background .2s}
+nav button.on{background:linear-gradient(180deg,#e8cf96,#c9a35c);border-color:#f2e2b6;color:#2a1e08;box-shadow:inset 0 1px 0 rgba(255,255,255,.65),0 6px 18px rgba(201,163,92,.4)}
+#menu span{font-size:10.5px;letter-spacing:.12em}
+#menu .ic svg{filter:drop-shadow(0 3px 6px rgba(0,0,0,.55))}
+#modal{background:rgba(2,10,18,.66);backdrop-filter:blur(6px)}
+#sheet{background:linear-gradient(180deg,#0d2c46,#071d30 55%,#051627);color:var(--ink);border-top:1px solid var(--line);border-radius:26px 26px 0 0;padding:22px 18px;box-shadow:0 -24px 60px rgba(0,0,0,.65)}
+#sheet::before{content:"";position:absolute;top:9px;left:50%;transform:translateX(-50%);width:44px;height:4px;border-radius:99px;background:rgba(232,207,150,.55)}
+#close{background:rgba(255,255,255,.10);border:1px solid var(--line);color:var(--ink);box-shadow:inset 0 1px 0 rgba(255,255,255,.2)}
+h2,h3{font-family:"Hiragino Mincho ProN","Yu Mincho",serif;letter-spacing:.16em;color:#fdf6e3;font-weight:600}
+h2{font-size:22px;border-bottom:1px solid var(--line);padding-bottom:10px}
+h3{font-size:16px;margin:20px 0 8px}
+.card{background:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,.04));border:1px solid rgba(201,163,92,.26);border-radius:18px;padding:12px;color:var(--ink);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 10px 24px rgba(0,0,0,.35)}
+.card b{font-family:"Hiragino Mincho ProN","Yu Mincho",serif;letter-spacing:.08em;color:#fdf6e3;margin-top:8px}
+.small{color:var(--muted);line-height:1.55}
+.btn{border:1px solid rgba(190,230,255,.35);border-radius:16px;padding:14px;background:linear-gradient(180deg,#1b7fae,#0d5a86);color:#fff;font-weight:700;letter-spacing:.1em;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 10px 22px rgba(0,0,0,.4);transition:transform .12s,filter .2s}
+.btn:active{filter:brightness(1.12)}
+.btn:disabled{background:linear-gradient(180deg,#33566e,#244254);color:#8fa9ba;border-color:rgba(255,255,255,.12);box-shadow:none}
+.btn.alt{background:linear-gradient(180deg,#ecd49e,#c9a35c);border-color:#f2e2b6;color:#2a1e08;box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 10px 22px rgba(201,163,92,.35)}
+input,select{background:rgba(255,255,255,.08);border:1px solid var(--line);color:var(--ink);border-radius:14px;padding:12px}
+label{color:var(--muted);letter-spacing:.06em}
+.resultRow{background:rgba(255,255,255,.06);border:1px solid rgba(201,163,92,.22);border-radius:14px;padding:8px 10px}
+.rare4{color:#f2c94c}.rare3{color:#c9a7eb}
+.decorThumb img,.speciesMini img,.tutorialWrap img{border:1px solid rgba(201,163,92,.35);box-shadow:0 10px 24px rgba(0,0,0,.45)!important}
