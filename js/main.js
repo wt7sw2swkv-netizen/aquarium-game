@@ -82,7 +82,8 @@ let cur=S.area, entities=[], foods=[], bubbles=[], showAnim=null, dragDecor=null
 //           (one unit per tank slot), lat = sideways offset (-1 left wall / +1 right wall)
 //  'view' = frontal tank viewing (tap a tank in the corridor); approach = distance
 //           to the glass (0 far / 1 nose to glass)
-// yaw = look direction, pitch = look up/down. Joystick walks/runs; drag looks around.
+// yaw = look direction, pitch = look up/down. Joystick walks (no running);
+// drag looks around 360 degrees.
 let mode='walk';
 let approach=.25, approachTarget=.25, yaw=0, yawTarget=0, pitch=0, pitchTarget=0, stepPhase=0, tankRect=null;
 let pos=0, lat=0, velZ=0, velLat=0, velA=0, autoZ=null, speedNorm=0, lastStep=0;
@@ -193,7 +194,7 @@ function creatureDims(sp,mode){
 // stairs -> corridor C (2F) -> corner -> antarctic hall -> gift shop.
 // The shop is the last space on the route, after the final tank.
 // pos = route units; world z = routeZ(pos) metres.
-const AREA_POS=[0,1,2.25,3.25,4.85,5.85,7.10], ROUTE_MIN=-2.75, ROUTE_MAX=8.68;
+const AREA_POS=[0,1,2.25,3.25,4.85,5.85,7.10], ROUTE_MIN=-4.35, ROUTE_MAX=8.68;
 const SHOP_ARCH_Z=36.2, SHOP_ENTER_POS=7.93, SHOP_STOP_POS=8.18;
 const SHOP_ISLAND={z0:37.55,z1:38.55,x:.95};
 const ZONES=[
@@ -236,9 +237,98 @@ const areaIndex=id=>AREAS.findIndex(a=>a.id===id);
 // Bench sits OPPOSITE the tank centre (same route position, other wall),
 // so sitting faces the glass front-on with the fish in view. (It used to
 // sit 2.75m past the tank, so you faced the wall and the name plate.)
-const BENCHES=AREA_POS.map((rp,i)=>({area:i,rp,x:-slotSide(i)*1.85,
- z:routeZ(rp),side:slotSide(i),
+const BENCHES=AREA_POS.map((rp,i)=>({area:i,rp,
+ // Antarctic (i=6): the seat is a cafe chair across from the tank, in
+ // the rest cafe on the opposite (left) side; others are corridor benches
+ x:i===6?-3.15:-slotSide(i)*1.85,
+ z:i===6?routeZ(rp)-.77:routeZ(rp),side:slotSide(i),
  tx:slotSide(i)*2.1,tz:routeZ(rp)})); // target: centre of that tank's glass
+// ===== Free-walk geometry: move sideways everywhere, not just up/down =====
+// lat is in units of 1.55m (camX = lat*1.55). The old limits (corridor
+// lat .84 = 1.30m, stairs lat .46 = 0.71m plus a drift back to the stair
+// centre) made the stairs feel like a lift shaft: up/down only. The real
+// geometry is much wider -- tank glass sits at |x|=1.82m, the stair
+// treads span |x|<=1.78m inside a balustrade at |x|=1.84m, and the
+// entrance plaza is 26m wide -- so the player may now use almost all of
+// it, with furniture collision (below) instead of a narrow invisible rail.
+const WALK_LAT_MAX=1.04; // camX 1.61m: a body's width from glass/balustrade
+function latLimitAt(p){
+ if(p<-1.70)return 7.60;              // entrance plaza: x up to +/-11.8m
+ if(p<-.92)return lerp(7.60,.82,smooth01((p+1.70)/.78)); // funnel to the doors
+ if(p<-.30)return lerp(.82,WALK_LAT_MAX,smooth01((p+.92)/.62)); // lobby opens up
+ return WALK_LAT_MAX}                 // corridors, stairs, shop alike
+// Rest cafe opposite the Antarctic tank: an alcove through the left
+// wall (opening z 31.3..34.1, room x -5.35..-2.65, z 30.7..34.7), so
+// the leftward limit opens up only while you are in front of / inside it.
+const CAFE={x0:-5.35,x1:-2.65,z0:30.70,z1:34.70,open0:31.30,open1:34.10};
+function latMinAt(p){
+ const base=-latLimitAt(p);
+ if(p<6.60||p>7.57)return base;
+ if(p<6.82)return lerp(base,-3.15,smooth01((p-6.60)/.22));
+ if(p>7.36)return lerp(-3.15,base,smooth01((p-7.36)/.21));
+ return -3.15}                        // camX -4.88m, at the cafe counter
+const latMaxAt=p=>latLimitAt(p);
+const routeDeriv=p=>(p>3.82&&p<4.48)?STAIR_RUN/.66:4.2; // world metres per route unit
+function routeZInv(z){const zA=3.82*4.2,zB=4.48*4.2+STAIR_EXTRA;
+ if(z<=zA)return z/4.2;if(z>=zB)return (z-STAIR_EXTRA)/4.2;
+ return 3.82+(z-zA)/(STAIR_RUN/.66)}
+// Heading-relative input in metres: [along-route, sideways]. Facing +x
+// (yaw=+90deg, looking at the right-hand tank) push-up must walk toward
+// +x; the old sign convention rotated the input the wrong way, so looking
+// sideways and pushing up walked you back toward the corridor centre.
+function walkInputVector(fwd,strafe,yawA){
+ return [fwd*Math.cos(yawA)-strafe*Math.sin(yawA),
+         fwd*Math.sin(yawA)+strafe*Math.cos(yawA)]}
+// Furniture you walk around, not through: [x0,x1,z0,z1] in hall metres.
+// Walls/glass/balustrade are handled by latLimitAt; these are the pieces
+// standing in the open floor. Push-out is along the smallest penetration
+// axis, so you slide along a bench/shelf/island instead of sticking.
+const WALK_OBSTACLES=[
+ ...BENCHES.filter(b=>b.area!==6).map(b=>{const sd=b.x<0?-1:1;
+  return [Math.min(sd*1.52,sd*2.22),Math.max(sd*1.52,sd*2.22),b.z-.88,b.z+.88]}),
+ // rest cafe: counter, two tables, side walls, and the solid left-wall
+ // segments either side of the cafe opening (slide round the corners)
+ [-5.35,-4.85,31.05,34.35],[-4.13,-3.37,31.57,32.33],[-4.13,-3.37,33.17,33.93],
+ [-5.35,-2.65,30.55,30.85],[-5.35,-2.65,34.55,34.85],
+ [-5.35,-2.60,29.50,31.30],[-5.35,-2.60,34.10,36.20],
+ [-2.22,-1.52,-4.18,-2.42],                       // lobby bench
+ ...AREA_POS.flatMap((rp,i)=>{const sd=slotSide(i),z=routeZ(rp);return [
+  [sd*2.25-.30,sd*2.25+.30,z-2.85,z-2.25],        // planters
+  [-sd*2.25-.28,-sd*2.25+.28,z-2.73,z-2.17]]}),  // bins
+ // gift shop: island, wall shelves, postcard rack, register, back shelf,
+ // and the storefront piers either side of the opening
+ [-1.03,1.03,SHOP_ISLAND.z0-.07,SHOP_ISLAND.z1+.07],
+ [-2.65,-2.13,36.95,39.25],[2.34,2.65,36.95,38.05],
+ [1.46,2.65,38.32,39.58],[-2.65,2.65,39.16,39.72],
+ [-2.65,-1.66,SHOP_ARCH_Z-.12,SHOP_ARCH_Z+.14],
+ [1.66,2.65,SHOP_ARCH_Z-.12,SHOP_ARCH_Z+.14],
+ // entrance plaza: booths, orca monument, BE KOBE, pergola benches,
+ // pines/palms/lamps/flags/signpost (ticket gates stay passable)
+ [-7.10,-4.10,-4.75,-3.80],[4.10,7.10,-4.75,-3.80],
+ [-4.50,-2.30,-8.95,-8.25],[3.20,8.00,-9.15,-8.45],
+ [-6.90,-4.70,-13.35,-12.35],[4.70,6.90,-15.05,-14.05],
+ [-4.18,-3.62,-17.48,-16.92],
+ ...[[-6,-7],[-9,-10],[-6.5,-14],[-11,-15],[7,-13],[10.5,-9],[6,-16.5],
+     [11.5,-16],[-11,-6],[12,-13.5],[-4.2,-6],[4.2,-6],[-4.2,-11],[4.2,-11],
+     [-4.2,-16],[4.2,-16],[-3.7,-7.5],[3.7,-7.5],[-3.7,-12.5],[3.7,-12.5],
+     [-3.7,-17],[3.7,-17],[-3.45,-14.5],[3.45,-14.5]]
+   .map(([x,z])=>[x-.28,x+.28,z-.28,z+.28])];
+function resolveWalkCollisions(x,z,r){
+ r=r==null?.22:r;let hitX=0,hitZ=0;
+ for(let pass=0;pass<2;pass++)for(const o of WALK_OBSTACLES){
+  const x0=o[0]-r,x1=o[1]+r,z0=o[2]-r,z1=o[3]+r;
+  if(x<=x0||x>=x1||z<=z0||z>=z1)continue;
+  const dl=x-x0,dr=x1-x,db=z-z0,df=z1-z,m=Math.min(dl,dr,db,df);
+  if(m===dl){x=x0;hitX=-1}else if(m===dr){x=x1;hitX=1}
+  else if(m===db){z=z0;hitZ=-1}else{z=z1;hitZ=1}}
+ return [x,z,hitX,hitZ]}
+function applyWalkCollision(){
+ lat=clamp(lat,latMinAt(pos),latMaxAt(pos));
+ const r=resolveWalkCollisions(lat*1.55,routeZ(pos));
+ lat=r[0]/1.55;pos=clamp(routeZInv(r[1]),ROUTE_MIN,ROUTE_MAX);
+ if(r[2]&&Math.sign(velLat)===r[2])velLat=0; // slide along, don't stick
+ if(r[3]&&Math.sign(velZ)===r[3])velZ=0;
+ lat=clamp(lat,latMinAt(pos),latMaxAt(pos))}
 let sitting=false,sitF=0,sitReturn=null,sitBench=null;
 function nearestBench(){if(mode!=='walk')return null;
  const camX=lat*1.55,camZ=routeZ(pos);let best=null,bd=1e9;
@@ -248,7 +338,7 @@ function sitDown(b){if(!b||sitting)return;sitting=true;sitBench=b;
  sitReturn={pos,lat,yaw:yawTarget,pitch:pitchTarget};
  autoZ=null;velZ=0;velLat=0;turnYaw=0;
  // Face the tank centre exactly from the seated eye position.
- const seatX=clamp(b.x/1.55,-.84,.84)*1.55,seatZ=b.z;
+ const seatX=b.x,seatZ=b.z;
  const dx=b.tx-seatX,dz=b.tz-seatZ;
  yawTarget=Math.atan2(dx,dz);
  const dim=tankDim(AREAS[b.area].id),floorY=zoneAt(b.rp).floorY;
@@ -752,10 +842,10 @@ function updateMovement(dt){
  if(!isFinite(pos))pos=0;if(!isFinite(lat))lat=0;
  sitF+= ((sitting?1:0)-sitF)*Math.min(1,dt*3.2);
  if(sitting&&sitBench){ // glide onto the seat, then rest
-  pos+=(sitBench.rp-pos)*Math.min(1,dt*2.6);
-  const seatLat=clamp(sitBench.x/1.55,-.84,.84);
+  pos+=(routeZInv(sitBench.z)-pos)*Math.min(1,dt*2.6);
+  const seatLat=sitBench.x/1.55;
   lat+=(seatLat-lat)*Math.min(1,dt*2.6);
-  if(joy.mag>.55||keys.has('w')||keys.has('arrowup'))standUp();
+  if(joy.mag>.55||keys.size)standUp(); // push any direction to stand
  }
  let ix=joy.x, iy=joy.y;
  if(keys.has('arrowleft')||keys.has('a'))ix-=1;
@@ -791,31 +881,33 @@ function updateMovement(dt){
   speedNorm=mag;
  }else if(mode==='walk'){
   const onStairs=zoneAt(pos).stairs;
-  // Joystick is heading-relative: push up to walk where you are looking,
-  // including back the way you came after a 360-degree look-around.
-  const head=Math.cos(yaw), sideH=Math.sin(yaw);
+  // Joystick is heading-relative in every direction: push up to walk
+  // where you are looking (at a side tank, up the stairs, back out to
+  // the plaza), push sideways to step along the glass / across the
+  // treads. Speeds are physical metres/second, the same in every
+  // direction (brisk walk, still no running); stairs are slower and
+  // there is NO drift back to the centre -- you may climb either side,
+  // pause on the landing, or cross from one handrail to the other.
   const fwd=-iy, strafe=ix;
-  let routeIn=fwd*head+strafe*sideH, latIn=strafe*head-fwd*sideH;
-  // stairs: slower climbing up, careful coming down
-  const stairMul=onStairs?(routeIn>=0?.52:.66):1;
-  let dz=routeIn*.58*mag*stairMul,
-      dl=latIn*.95*mag*(onStairs?.38:1);
+  const [routeIn,latIn]=walkInputVector(fwd,strafe,yaw);
+  const walkSpeed=onStairs?(routeIn>.2?1.35:1.55):2.05;
+  let dzM=routeIn*walkSpeed*mag, dlM=latIn*walkSpeed*mag;
   if(autoZ!=null){const d=autoZ-pos;
-   if(Math.abs(d)<.04){autoZ=null;dz=0}else dz=clamp(d*1.6,-1,1)*.58*stairMul}
-  velZ+=(dz-velZ)*accel; velLat+=(dl-velLat)*accel;
+   if(Math.abs(d)<.04){autoZ=null;dzM=0;dlM=0}
+   else{dzM=clamp(d*6,-2.05,2.05);
+    // auto-walk steers back to the open aisle so benches/island don't
+    // stall it; inside the shop it keeps to the wider left aisle
+    const cz=routeZ(pos),inIsland=cz>SHOP_ISLAND.z0-.35&&cz<SHOP_ISLAND.z1+.35;
+    const autoLat=inIsland?(lat<.2?-1:1):0;
+    dlM=clamp((autoLat-lat)*1.55*1.8,-1.4,1.4)}}
+  const deriv=routeDeriv(pos);
+  velZ+=(dzM/deriv-velZ)*accel; velLat+=(dlM/1.55-velLat)*accel;
   pos=clamp(pos+velZ*dt,ROUTE_MIN,ROUTE_MAX);
-  const latMax=onStairs?.46:zoneAt(pos).id==='O'?2.2:.84;
-  lat=clamp(lat+velLat*dt,-Math.max(latMax,Math.abs(lat)-dt*1.5),
-   Math.max(latMax,Math.abs(lat)-dt*1.5));
-  // gift-shop display island: walk around it, not through it
-  const camZNow=routeZ(pos);
-  if(camZNow>SHOP_ISLAND.z0&&camZNow<SHOP_ISLAND.z1&&
-     Math.abs(lat*1.55)<SHOP_ISLAND.x+.28)
-   lat=(lat<0?-1:1)*(SHOP_ISLAND.x+.28)/1.55;
-  if(onStairs&&mag>0)lat+=(0-lat)*Math.min(1,dt*.55); // drift to stair centre
+  lat+=velLat*dt;
+  applyWalkCollision(); // wide latLimitAt + furniture push-out/slide
   if(pos<=ROUTE_MIN||pos>=ROUTE_MAX)velZ=0;
   walkX=pos;
-  speedNorm=clamp(Math.hypot(velZ/.58,velLat/.95),0,1);
+  speedNorm=clamp(Math.hypot(velZ*deriv,velLat*1.55)/2.05,0,1);
   // nearest tank along the route (not by index: bends/stairs sit between)
   let ni=0,nd=1e9;AREA_POS.forEach((p,i)=>{const d=Math.abs(pos-p);if(d<nd){nd=d;ni=i}});
   if(AREAS[ni].id!==cur&&nd<.62)setArea(AREAS[ni].id);
@@ -899,7 +991,7 @@ function drawCorridor(W,H,t){
  tankQuads=[];plaqueQuads=[];shopQuads=[];
  const zone=zoneAt(pos);
  const camZ=routeZ(pos), camX=lat*1.55, eyeY=1.62+camHeightM(pos)-sitF*.50; // seated eye ~1.12m
- const yawE=yaw+turnYaw, pitchE=pitch+(zone.stairs?(velZ>=0?.10:-.14)*Math.min(1,Math.abs(velZ)*2.2):0);
+ const yawE=yaw+turnYaw, pitchE=pitch+(zone.stairs?(velZ>=0?.10:-.14)*Math.min(1,speedNorm*1.6):0);
  const F=Math.min(W*.74,H*.60), vx=W/2, vy=H*.47;
  const cy=Math.cos(yawE),sy=Math.sin(yawE),cp=Math.cos(pitchE),sp2=Math.sin(pitchE);
  const cam=P=>{const dx=P[0]-camX,dy=P[1]-eyeY,dz=P[2]-camZ;
@@ -957,7 +1049,11 @@ function drawCorridor(W,H,t){
  const shopPt=mapXY(8.35);
  ctx.fillStyle='#c9a35c';ctx.fillRect(mx0+shopPt[0]*ms-4,my0+shopPt[1]*ms-4,8,8);
  ctx.strokeStyle='#fff2cf';ctx.lineWidth=1;ctx.strokeRect(mx0+shopPt[0]*ms-4,my0+shopPt[1]*ms-4,8,8);
- const me=mapXY(pos);
+ const me0=mapXY(pos),meA=mapXY(clamp(pos-.05,ROUTE_MIN,ROUTE_MAX)),
+  meB=mapXY(clamp(pos+.05,ROUTE_MIN,ROUTE_MAX)),
+  meD=Math.hypot(meB[0]-meA[0],meB[1]-meA[1])||1,
+  meOff=clamp(lat,-1.2,1.2)*.10,
+  me=[me0[0]-(meB[1]-meA[1])/meD*meOff,me0[1]+(meB[0]-meA[0])/meD*meOff];
  // heading tick: which way you are facing along the route
  const me2=mapXY(clamp(pos+Math.cos(yaw)*.35,ROUTE_MIN,ROUTE_MAX));
  ctx.strokeStyle='#ff5a6a';ctx.lineWidth=2.4;ctx.lineCap='round';
@@ -968,6 +1064,9 @@ function drawCorridor(W,H,t){
  ctx.fillStyle='rgba(253,246,227,.92)';ctx.font='700 9px sans-serif';
  ctx.fillText('1F',mx0-24,my0+3);ctx.fillText('2F',mx0-24,my0+2*ms+3);
  ctx.fillStyle='#e8cf96';ctx.fillText('売店',mx0+4.45*ms,my0+3*ms-9);
+ const cafePt=mapXY(7.10);ctx.fillStyle='#f2b83a';
+ ctx.beginPath();ctx.arc(mx0+(cafePt[0]-.34)*ms,my0+(cafePt[1]+.30)*ms,3.6,0,7);ctx.fill();
+ ctx.fillStyle='rgba(253,246,227,.85)';ctx.fillText('カフェ',mx0+(cafePt[0]-.34)*ms,my0+(cafePt[1]+.30)*ms+13);
  ctx.fillStyle='rgba(253,246,227,.75)';ctx.font='9px sans-serif';
  ctx.fillText('入口',mx0-1.15*ms,my0-9);ctx.fillText('館外',mx0-1.95*ms,my0+13);
  ctx.fillText('階段',mx0+2.55*ms,my0+1.55*ms-8);
@@ -1369,14 +1468,19 @@ function drawCorridor(W,H,t){
   floorTexture(z0,z1,fy);
   // route ribbon stops at the shop threshold; inside, wood floor takes over
   routeGuide(z0,zone.id==='D'?SHOP_ARCH_Z-.15:z1,fy);
+  const wallSegs=side=>(zone.id==='D'&&side<0)
+   ?[[z0,CAFE.open0],[CAFE.open1,z1]]:[[z0,z1]]; // cafe opening, left wall
+  const inCafeOpen=(side,za,zb)=>zone.id==='D'&&side<0&&za<CAFE.open1&&zb>CAFE.open0;
   [-1,1].forEach(side=>{
    const wg=ctx.createLinearGradient(side<0?0:W,0,vx,0);
    wg.addColorStop(0,'#071a2c');wg.addColorStop(1,'#184263');
-   wallPanel(side,z0,z1,fy,ceilY,wg);
+   wallSegs(side).forEach(([za,zb])=>wallPanel(side,za,zb,fy,ceilY,wg));
+   if(zone.id==='D'&&side<0)wallPanel(side,CAFE.open0,CAFE.open1,fy+3.05,ceilY,wg);
    // recessed upper panels with bevel light/shadow, alternating very
    // slightly so the wall reads as fitted stone/metal panels, not paint
    for(let z=Math.floor(z0/2.1)*2.1,bay=0;z<z1;z+=2.1,bay++){
-    const za=Math.max(z0,z+.10),zb=Math.min(z1,z+2.0);if(zb<=za)continue;
+    const za=Math.max(z0,z+.10),zb=Math.min(z1,z+2.0);
+    if(zb<=za||inCafeOpen(side,za,zb))continue;
     poly([[side*(wallX-.025),fy+1.08,za],[side*(wallX-.025),fy+3.38,za],
           [side*(wallX-.025),fy+3.38,zb],[side*(wallX-.025),fy+1.08,zb]],
      bay%2?'rgba(210,238,255,.028)':'rgba(0,10,22,.10)',
@@ -1389,23 +1493,25 @@ function drawCorridor(W,H,t){
     poly([[side*(wallX-.04),fy+3.52,z+.35],[side*(wallX-.04),fy+3.52,z+1.75],
           [side*(wallX-.04),fy+2.55,z+1.45],[side*(wallX-.04),fy+2.55,z+.65]],
      'rgba(255,226,170,.045)')}
-   wallGrain(side,z0,z1,fy+.98,fy+3.5);
+   wallSegs(side).forEach(([za,zb])=>wallGrain(side,za,zb,fy+.98,fy+3.5));
    // wainscot: darker lower panels, chair rail, stone skirting
-   wallPanel(side,z0,z1,fy,fy+.92,'rgba(8,34,54,.92)');
+   wallSegs(side).forEach(([za,zb])=>wallPanel(side,za,zb,fy,fy+.92,'rgba(8,34,54,.92)'));
    for(let z=Math.floor(z0/1.05)*1.05;z<z1;z+=1.05){
-    const za=Math.max(z0,z+.07),zb=Math.min(z1,z+.98);if(zb<=za)continue;
+    const za=Math.max(z0,z+.07),zb=Math.min(z1,z+.98);
+    if(zb<=za||inCafeOpen(side,za,zb))continue;
     poly([[side*(wallX-.03),fy+.20,za],[side*(wallX-.03),fy+.80,za],
           [side*(wallX-.03),fy+.80,zb],[side*(wallX-.03),fy+.20,zb]],
      'rgba(190,230,255,.035)','rgba(150,205,240,.14)',1)}
-   wallPanel(side,z0,z1,fy,fy+.16,'rgba(4,18,30,.96)');
-   line3([side*(wallX-.04),fy+.94,z0],[side*(wallX-.04),fy+.94,z1],'rgba(201,163,92,.72)',2.4);
-   line3([side*(wallX-.045),fy+.975,z0],[side*(wallX-.045),fy+.975,z1],'rgba(255,240,205,.34)',1);
-   line3([side*(wallX-.04),fy+.16,z0],[side*(wallX-.04),fy+.16,z1],'rgba(215,240,255,.24)',1.4);
-   line3([side*(wallX-.04),fy+.035,z0],[side*(wallX-.04),fy+.035,z1],'rgba(0,6,14,.92)',2.6);
-   // shadow gap under the ceiling + picture rail
-   wallPanel(side,z0,z1,fy+3.55,ceilY,'rgba(2,12,22,.34)');
-   line3([side*(wallX-.035),fy+3.55,z0],[side*(wallX-.035),fy+3.55,z1],'rgba(170,215,245,.22)',1.6);
-   line3([side*(wallX-.035),fy+3.48,z0],[side*(wallX-.035),fy+3.48,z1],'rgba(0,8,18,.42)',1.2)});
+   wallSegs(side).forEach(([za,zb])=>{
+    wallPanel(side,za,zb,fy,fy+.16,'rgba(4,18,30,.96)');
+    line3([side*(wallX-.04),fy+.94,za],[side*(wallX-.04),fy+.94,zb],'rgba(201,163,92,.72)',2.4);
+    line3([side*(wallX-.045),fy+.975,za],[side*(wallX-.045),fy+.975,zb],'rgba(255,240,205,.34)',1);
+    line3([side*(wallX-.04),fy+.16,za],[side*(wallX-.04),fy+.16,zb],'rgba(215,240,255,.24)',1.4);
+    line3([side*(wallX-.04),fy+.035,za],[side*(wallX-.04),fy+.035,zb],'rgba(0,6,14,.92)',2.6);
+    // shadow gap under the ceiling + picture rail
+    wallPanel(side,za,zb,fy+3.55,ceilY,'rgba(2,12,22,.34)');
+    line3([side*(wallX-.035),fy+3.55,za],[side*(wallX-.035),fy+3.55,zb],'rgba(170,215,245,.22)',1.6);
+    line3([side*(wallX-.035),fy+3.48,za],[side*(wallX-.035),fy+3.48,zb],'rgba(0,8,18,.42)',1.2)})});
   // ceiling panel seams + concealed cove channels along both walls
   [-.66,-.33,0,.33,.66].forEach(f=>
    line3([f*wallX,ceilY-.018,z0],[f*wallX,ceilY-.018,z1],'rgba(170,215,245,.10)',1));
@@ -1936,7 +2042,7 @@ function drawCorridor(W,H,t){
   if(im&&im.complete&&im.naturalWidth){
    const strips=(window.__perfLevel||0)>=2?8:(window.__perfLevel||0)>=1?11:16;
    // align the photo's own waterline with the tank surface where known
-   const wl={river:.42,fresh:.34,arctic:.36}[a.id];
+   const wl={river:.42,fresh:.34,arctic:.36,antarctic:.50}[a.id]; // antarctic: indoor exhibit pool surface
    let srcY=0,srcH=im.naturalHeight;
    if(wl){const r=Math.min(1,wl/surfF,(1-wl)/(1-surfF));
     srcH=im.naturalHeight*r;srcY=wl*im.naturalHeight-surfF*srcH}
@@ -1955,7 +2061,7 @@ function drawCorridor(W,H,t){
     ctx.restore()}
    // underwater part of the back wall sits in the same water
    poly([backPt(0,surfF),backPt(1,surfF),backPt(1,1),backPt(0,1)],
-    a.id==='deep'?'rgba(4,20,44,.34)':a.id==='antarctic'?'rgba(18,84,140,.52)'
+    a.id==='deep'?'rgba(4,20,44,.34)':a.id==='antarctic'?'rgba(18,84,140,.34)'
     :a.id==='river'?'rgba(16,92,96,.30)':'rgba(24,96,160,.24)')}
   // inner ceiling / side walls / floor connecting glass to back wall
   poly([glassPt(0,0),glassPt(1,0),backPt(1,0),backPt(0,0)],'rgba(8,32,52,.62)');
@@ -2585,11 +2691,134 @@ function drawCorridor(W,H,t){
    const opening=[[-1.72,fy,az],[1.72,fy,az],[1.72,fy+3.02,az],[-1.72,fy+3.02,az]];
    const os=clipCam(opening).map(projC);
    if(os.length>=3)shopQuads.push({pts:os.map(q=>[q[0],q[1]])})}
+
+  // ===== 休憩カフェ: rest cafe opposite the Antarctic tank =====
+  // Alcove through the left wall: warm wood floor, counter with cake
+  // display and menu board, two round tables with chairs (the near
+  // chair is sittable, facing the penguins), pendant lights, a manpuku
+  // plush on the counter. From the corridor the interior is clipped to
+  // the opening so the back wall never paints over the hall wall; from
+  // inside, the opening is a real hole and the tank shows through it.
+  {
+   const cOpen=[[-2.65,fy,CAFE.open0],[-2.65,fy,CAFE.open1],
+                [-2.65,fy+3.05,CAFE.open1],[-2.65,fy+3.05,CAFE.open0]];
+   const cOs=clipCam(cOpen).map(projC);
+   const fromCorridor=camX>-2.55;
+   ctx.save();
+   if(fromCorridor&&cOs.length>=3){ctx.beginPath();
+    cOs.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));
+    ctx.closePath();ctx.clip()}
+   // shell: wood floor, warm walls, ceiling
+   poly([[CAFE.x0,fy+.012,CAFE.z0],[CAFE.x1,fy+.012,CAFE.z0],
+         [CAFE.x1,fy+.012,CAFE.z1],[CAFE.x0,fy+.012,CAFE.z1]],'rgba(158,116,72,.98)');
+   for(let x=-5.1;x<-2.65;x+=.42)
+    line3([x,fy+.016,CAFE.z0],[x,fy+.016,CAFE.z1],'rgba(96,64,32,.40)',1.1);
+   poly([[CAFE.x0,fy,CAFE.z0],[CAFE.x0,fy,CAFE.z1],
+         [CAFE.x0,fy+3.30,CAFE.z1],[CAFE.x0,fy+3.30,CAFE.z0]],'rgba(240,228,206,.98)');
+   [CAFE.z0,CAFE.z1].forEach(zz=>poly(
+    [[CAFE.x0,fy,zz],[CAFE.x1,fy,zz],[CAFE.x1,fy+3.30,zz],[CAFE.x0,fy+3.30,zz]],
+    'rgba(232,216,190,.98)'));
+   poly([[CAFE.x0,fy+3.30,CAFE.z0],[CAFE.x1,fy+3.30,CAFE.z0],
+         [CAFE.x1,fy+3.30,CAFE.z1],[CAFE.x0,fy+3.30,CAFE.z1]],'rgba(250,244,230,.98)');
+   // wainscot + picture rail on the back wall
+   poly([[CAFE.x0+.02,fy,CAFE.z0],[CAFE.x0+.02,fy,CAFE.z1],
+         [CAFE.x0+.02,fy+.92,CAFE.z1],[CAFE.x0+.02,fy+.92,CAFE.z0]],'rgba(122,86,50,.95)');
+   line3([CAFE.x0+.03,fy+.94,CAFE.z0],[CAFE.x0+.03,fy+.94,CAFE.z1],'rgba(201,163,92,.8)',2.2);
+   // counter along the back wall + top slab + cake display case
+   box(-5.35,-4.85,fy,fy+1.02,31.05,34.35,'#5a3d22','#4a3018','#6b4a2a');
+   box(-5.40,-4.78,fy+1.02,fy+1.09,30.98,34.42,'#8a653c','#75522e','#a37a48');
+   [.45,.72].forEach(hy=>line3([-4.83,fy+hy,31.15],[-4.83,fy+hy,34.25],
+    'rgba(232,207,150,.45)',1.6));
+   box(-5.28,-4.92,fy+1.09,fy+1.62,32.15,33.25,'rgba(190,228,250,.30)',
+    'rgba(160,210,240,.22)','rgba(220,245,255,.35)');
+   [[32.38,'#f2c4ce'],[32.70,'#f6d9a8'],[33.02,'#cde8d8']].forEach(([zz,c])=>
+    giftBox(-5.10,fy+1.12,zz,.26,.20,.24,c,c));
+   plush(-5.08,fy+1.09,33.85,.40); // manpuku plush watching the counter
+   paperBag(-5.08,fy+1.09,31.45,.28,.38,.22);
+   // menu board on the back wall
+   poly([[CAFE.x0+.04,fy+1.78,31.55],[CAFE.x0+.04,fy+1.78,33.85],
+         [CAFE.x0+.04,fy+2.78,33.85],[CAFE.x0+.04,fy+2.78,31.55]],
+    'rgba(24,42,60,.97)','rgba(201,163,92,.9)',2);
+   const menuC=proj([CAFE.x0+.06,fy+2.28,32.70]);
+   if(menuC&&menuC[2]>34){ctx.save();ctx.textAlign='center';
+    ctx.fillStyle='#fdf6e3';ctx.font='700 '+Math.max(10,.30*menuC[2])+'px sans-serif';
+    ctx.fillText('カフェメニュー',menuC[0],menuC[1]-.34*menuC[2]);
+    ctx.font=Math.max(8,.21*menuC[2])+'px sans-serif';ctx.fillStyle='#e8cf96';
+    ctx.fillText('ペンギンラテ 650',menuC[0],menuC[1]+.02*menuC[2]);
+    ctx.fillText('満腹シャチケーキ 780',menuC[0],menuC[1]+.34*menuC[2]);
+    ctx.restore()}
+   // two round tables with chairs, cups and a small cake
+   [[-3.75,31.95],[-3.75,33.55]].forEach(([tx,tz],ti)=>{
+    const tc=proj([tx,fy+.74,tz]);
+    line3([tx,fy,tz],[tx,fy+.72,tz],'#3a2c1c',3.4);
+    if(tc){ctx.save();ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();
+     ctx.ellipse(tc[0],tc[1]+.74*tc[2],.42*tc[2],.07*tc[2],0,0,7);ctx.fill();
+     ctx.fillStyle='#f4ead2';ctx.beginPath();
+     ctx.ellipse(tc[0],tc[1],.40*tc[2],.13*tc[2],0,0,7);ctx.fill();
+     ctx.strokeStyle='rgba(150,110,55,.85)';ctx.lineWidth=1.6;ctx.stroke();
+     // cup + saucer + cake slice on the table
+     ctx.fillStyle='#ffffff';ctx.beginPath();
+     ctx.ellipse(tc[0]-.14*tc[2],tc[1]-.035*tc[2],.075*tc[2],.045*tc[2],0,0,7);ctx.fill();
+     ctx.fillStyle='#8a5a34';ctx.beginPath();
+     ctx.ellipse(tc[0]-.14*tc[2],tc[1]-.055*tc[2],.058*tc[2],.030*tc[2],0,0,7);ctx.fill();
+     ctx.fillStyle='#f2c4ce';ctx.beginPath();
+     ctx.moveTo(tc[0]+.08*tc[2],tc[1]-.01*tc[2]);
+     ctx.lineTo(tc[0]+.22*tc[2],tc[1]-.01*tc[2]);
+     ctx.lineTo(tc[0]+.15*tc[2],tc[1]-.13*tc[2]);ctx.closePath();ctx.fill();
+     ctx.restore()}
+    // chairs east (sittable side) and west of each table
+    [[tx+.60,tz,1],[tx-.60,tz,-1]].forEach(([cx,cz,dir])=>{
+     box(cx-.21,cx+.21,fy+.44,fy+.50,cz-.21,cz+.21,'#7a5632','#654626','#8a653c');
+     box(cx+dir*.17,cx+dir*.23,fy+.50,fy+1.02,cz-.21,cz+.21,
+      '#6b4a2a','#573a20','#7a5632');
+     [[-.17,-.17],[.17,-.17],[-.17,.17],[.17,.17]].forEach(([ox,oz])=>
+      line3([cx+ox,fy,cz+oz],[cx+ox,fy+.44,cz+oz],'#3a2c1c',2.4))})});
+   // pendant lights over the tables + counter
+   [[-3.75,31.95],[-3.75,33.55],[-5.0,32.70]].forEach(([x,z])=>{
+    line3([x,fy+3.30,z],[x,fy+2.42,z],'rgba(60,45,25,.85)',2);
+    const lp=proj([x,fy+2.34,z]);
+    if(lp){drawGlow(lp[0],lp[1],.66*lp[2],.95);
+     ctx.save();ctx.fillStyle='#3a2c18';ctx.beginPath();
+     ctx.moveTo(lp[0]-.16*lp[2],lp[1]);ctx.lineTo(lp[0]+.16*lp[2],lp[1]);
+     ctx.lineTo(lp[0]+.07*lp[2],lp[1]-.19*lp[2]);ctx.lineTo(lp[0]-.07*lp[2],lp[1]-.19*lp[2]);
+     ctx.closePath();ctx.fill();ctx.fillStyle='#ffe9b8';ctx.beginPath();
+     ctx.ellipse(lp[0],lp[1]+1,.14*lp[2],.033*lp[2],0,0,7);ctx.fill();ctx.restore()}});
+   // plant in the far corner
+   const cpl=proj([-3.05,fy,34.35]);
+   if(cpl&&cpl[2]>24){const s2=cpl[2];ctx.save();
+    ctx.fillStyle='#546a78';ctx.beginPath();
+    ctx.moveTo(cpl[0]-.20*s2,cpl[1]-.40*s2);ctx.lineTo(cpl[0]+.20*s2,cpl[1]-.40*s2);
+    ctx.lineTo(cpl[0]+.14*s2,cpl[1]);ctx.lineTo(cpl[0]-.14*s2,cpl[1]);
+    ctx.closePath();ctx.fill();
+    ctx.strokeStyle='#2e7d4f';ctx.lineCap='round';
+    for(let j=0;j<7;j++){ctx.lineWidth=Math.max(1.4,.030*s2);
+     const a2=j/7*Math.PI*2;ctx.beginPath();
+     ctx.moveTo(cpl[0],cpl[1]-.38*s2);
+     ctx.quadraticCurveTo(cpl[0]+Math.cos(a2)*.30*s2,cpl[1]-.85*s2,
+      cpl[0]+Math.cos(a2)*.42*s2,cpl[1]-(.95+((j*37)%35)/100)*s2);ctx.stroke()}
+    ctx.restore()}
+   ctx.restore();
+   // opening frame + sign (corridor side)
+   [CAFE.open0,CAFE.open1].forEach(zz=>box(-2.78,-2.58,fy,fy+3.05,zz-.09,zz+.09,
+    '#5a3d22','#4a3018','#6b4a2a'));
+   box(-2.78,-2.58,fy+3.05,fy+3.30,CAFE.open0-.09,CAFE.open1+.09,
+    '#5a3d22','#4a3018','#6b4a2a');
+   if(fromCorridor){
+    const cs=proj([-2.56,fy+3.42,32.70]);
+    if(cs&&cs[2]>24){ctx.save();ctx.textAlign='center';
+     const sw2=Math.min(280,1.45*cs[2]),sh2=Math.max(32,.48*cs[2]);
+     ctx.fillStyle='rgba(58,38,20,.97)';rr(cs[0]-sw2/2,cs[1]-sh2/2,sw2,sh2,10);ctx.fill();
+     ctx.strokeStyle='rgba(232,207,150,.95)';ctx.lineWidth=2;ctx.stroke();
+     ctx.fillStyle='#fdf6e3';
+     ctx.font='700 '+Math.max(18,.32*cs[2])+'px "Hiragino Mincho ProN","Yu Mincho",serif';
+     ctx.fillText('休憩カフェ',cs[0],cs[1]+.11*cs[2]);ctx.restore()}}
+  }
  }
  // columns with sconces between bays (occlusion as you pass)
  for(let z=Math.ceil((camZ-11)/2.1)*2.1;z<Math.min(z1,camZ+11);z+=2.1){
   if(z<z0||zone.stairs||(zone.id==='D'&&z>SHOP_ARCH_Z-.4))continue;
   [-1,1].forEach(side=>{
+   if(zone.id==='D'&&side<0&&z>30.9&&z<34.5)return; // cafe opening
    const cx=side*(wallX-.30);
    // side faces first, then the corridor-facing front: a real pilaster
    poly([[cx,fy,z-.16],[side*wallX,fy,z-.16],[side*wallX,ceilY,z-.16],[cx,ceilY,z-.16]],
@@ -2638,10 +2867,11 @@ function drawCorridor(W,H,t){
  // benches, plants, bins along the corridor
  const props=drawCorridor._props?.[zone.id]||(()=>{const arr=[];
   zone.areas.forEach(i=>{const side=slotSide(i);
-   arr.push({kind:'bench',x:-side*1.85,z:routeZ(AREA_POS[i]),side});
+   if(i!==6)arr.push({kind:'bench',x:-side*1.85,z:routeZ(AREA_POS[i]),side});
    arr.push({kind:'plant',x:side*2.25,z:routeZ(AREA_POS[i])-2.55});
    arr.push({kind:'bin',x:-side*2.25,z:routeZ(AREA_POS[i])-2.45});
-   arr.push({kind:'plaque',areaId:AREAS[i].id,x:-side*(wallX-.06),z:routeZ(AREA_POS[i])-.4,side:-side})});
+   arr.push({kind:'plaque',areaId:AREAS[i].id,x:-side*(wallX-.06),
+    z:i===6?30.72:routeZ(AREA_POS[i])-.4,side:-side})}); // Antarctic plaque beside cafe opening
   if(zone.id==='A')arr.push({kind:'bench',x:-1.7,z:-3.3,side:1},{kind:'plant',x:2.35,z:-.9});
   (drawCorridor._props=drawCorridor._props||{})[zone.id]=arr;return arr})();
  [...props].sort((a,b)=>Math.abs(b.z-camZ)-Math.abs(a.z-camZ)).forEach(pr=>{
@@ -3739,22 +3969,24 @@ function hypeShow(){if(!showAnim)return;
 // elbow comes into frame instead of the arm stretching across the screen
 // like a rope (the old "long hand").
 function drawHand(x,y,len,ang,sleeve,opts){
+ // Relaxed hand seen from the back, fingers together and gently curved
+ // (stroking / reaching). No splayed stick fingers, nails or palm
+ // creases -- those read as creepy at phone size. Short, thick, simple.
  opts=opts||{};
- const skin=opts.skin||'#f0bd93',skinD=opts.skinD||'#cf8f63',
-       skinL=opts.skinL||'#ffd9b8';
+ const skin=opts.skin||'#e9b58d',skinD=opts.skinD||'#c98d5f',
+       skinL=opts.skinL||'#f6cfa8';
  const dirX=Math.cos(ang),dirY=Math.sin(ang);
- const wristX=x-dirX*len*.46,wristY=y-dirY*len*.46;
+ const wristX=x-dirX*len*.44,wristY=y-dirY*len*.44;
  let ox=opts.originX!=null?opts.originX:x+len*2.6,
      oy=opts.originY!=null?opts.originY:y+len*2.2;
- const maxArm=opts.maxArm||len*4.4;
+ const maxArm=opts.maxArm||len*4.2;
  const od=Math.hypot(wristX-ox,wristY-oy);
  if(od>maxArm){ox=wristX+(ox-wristX)*maxArm/od;oy=wristY+(oy-wristY)*maxArm/od}
- // elbow: midpoint pushed down/out so the arm bends, never a straight rod
  const mx=(ox+wristX)/2,my=(oy+wristY)/2;
  const pxn=-(wristY-oy)/(od||1),pyn=(wristX-ox)/(od||1);
- const bend=(opts.bend!=null?opts.bend:.16)*Math.min(od,len*3);
- const ex=mx+pxn*bend,ey=my+pyn*bend+len*.10;
- const cuffX=lerp(ex,wristX,.58),cuffY=lerp(ey,wristY,.58);
+ const bend=(opts.bend!=null?opts.bend:.13)*Math.min(od,len*3);
+ const ex=mx+pxn*bend,ey=my+pyn*bend+len*.08;
+ const cuffX=lerp(ex,wristX,.55),cuffY=lerp(ey,wristY,.55);
  const limb=(x0,y0,x1,y1,w0,w1,fill)=>{
   const dx=x1-x0,dy=y1-y0,d=Math.hypot(dx,dy)||1,nx=-dy/d,ny=dx/d;
   ctx.fillStyle=fill;ctx.beginPath();
@@ -3763,89 +3995,58 @@ function drawHand(x,y,len,ang,sleeve,opts){
   ctx.closePath();ctx.fill();
   ctx.beginPath();ctx.arc(x0,y0,w0/2,0,7);ctx.arc(x1,y1,w1/2,0,7);ctx.fill()};
  ctx.save();ctx.lineCap='round';ctx.lineJoin='round';
- // soft shadow under the arm
- ctx.save();ctx.globalAlpha=.22;ctx.translate(4,7);
- limb(ox,oy,ex,ey,len*.54,len*.42,'#10202e');
- limb(ex,ey,wristX,wristY,len*.42,len*.27,'#10202e');ctx.restore();
- // sleeve (upper arm + forearm to the cuff) with cloth shading
- const sg=ctx.createLinearGradient(ox,oy,cuffX,cuffY);
- sg.addColorStop(0,sleeve);sg.addColorStop(1,skinD);
- limb(ox,oy,ex,ey,len*.56,len*.44,sg);
- limb(ex,ey,cuffX,cuffY,len*.44,len*.36,sleeve);
- ctx.strokeStyle='rgba(255,255,255,.20)';ctx.lineWidth=Math.max(1.4,len*.035);
- ctx.beginPath();ctx.moveTo(ox,oy-len*.16);
- ctx.quadraticCurveTo(ex,ey-len*.15,cuffX,cuffY-len*.12);ctx.stroke();
- ctx.strokeStyle='rgba(0,0,0,.22)';
- ctx.beginPath();ctx.moveTo(ox,oy+len*.17);
- ctx.quadraticCurveTo(ex,ey+len*.15,cuffX,cuffY+len*.12);ctx.stroke();
- // cuff band
- limb(cuffX,cuffY,lerp(cuffX,wristX,.34),lerp(cuffY,wristY,.34),
-  len*.38,len*.34,'#f3ead8');
- ctx.strokeStyle='rgba(120,96,64,.55)';ctx.lineWidth=Math.max(1,len*.025);
- ctx.beginPath();ctx.moveTo(cuffX-len*.17,cuffY-len*.06);
- ctx.lineTo(cuffX+len*.17,cuffY+len*.06);ctx.stroke();
- // bare forearm: tapered, lit from above, shadow underneath
- const fg=ctx.createLinearGradient(cuffX,cuffY-len*.2,wristX,wristY+len*.2);
- fg.addColorStop(0,skinL);fg.addColorStop(.45,skin);fg.addColorStop(1,skinD);
- limb(lerp(cuffX,wristX,.30),lerp(cuffY,wristY,.30),wristX,wristY,
-  len*.32,len*.25,fg);
- // hand proper, in local coords: fingers +x, palm width across y
+ ctx.save();ctx.globalAlpha=.18;ctx.translate(3,6);
+ limb(ox,oy,ex,ey,len*.46,len*.36,'#10202e');
+ limb(ex,ey,wristX,wristY,len*.36,len*.23,'#10202e');ctx.restore();
+ // plain sleeve to a simple cuff, then bare forearm
+ limb(ox,oy,ex,ey,len*.48,len*.38,sleeve);
+ limb(ex,ey,cuffX,cuffY,len*.38,len*.31,sleeve);
+ ctx.strokeStyle='rgba(255,255,255,.16)';ctx.lineWidth=Math.max(1.2,len*.03);
+ ctx.beginPath();ctx.moveTo(ox,oy-len*.14);
+ ctx.quadraticCurveTo(ex,ey-len*.12,cuffX,cuffY-len*.10);ctx.stroke();
+ limb(cuffX,cuffY,lerp(cuffX,wristX,.30),lerp(cuffY,wristY,.30),
+  len*.33,len*.29,'#e9e2d2');
+ const fg=ctx.createLinearGradient(cuffX,cuffY-len*.16,wristX,wristY+len*.16);
+ fg.addColorStop(0,skinL);fg.addColorStop(.55,skin);fg.addColorStop(1,skinD);
+ limb(lerp(cuffX,wristX,.26),lerp(cuffY,wristY,.26),wristX,wristY,
+  len*.28,len*.215,fg);
+ // hand proper, local coords: fingers +x, back of hand to camera
  ctx.translate(x,y);ctx.rotate(ang);
- const pw=len*.50; // palm width
+ const pw=len*.42; // palm width, narrower than before
  const palmG=ctx.createLinearGradient(0,-pw/2,0,pw/2);
- palmG.addColorStop(0,skinL);palmG.addColorStop(.5,skin);palmG.addColorStop(1,skinD);
- // fingers first (behind palm edge), jointed, with nails
- const spread=opts.spread!=null?opts.spread:1;
- const curl=opts.curl!=null?opts.curl:.22;
- const fingers=[[-.36,.40],[-.12,.48],[.12,.45],[.36,.34]];
- fingers.forEach(([fy,fl],fi)=>{
-  const bx=len*.14,by=fy*pw;
-  const a1=(fy*spread*.55),a2=a1+curl*(fi===3?.7:1);
-  const jx=bx+Math.cos(a1)*len*fl*.55,jy=by+Math.sin(a1)*len*fl*.55;
-  const tx=jx+Math.cos(a2)*len*fl*.45,ty=jy+Math.sin(a2)*len*fl*.45;
-  ctx.strokeStyle=skin;ctx.lineWidth=len*.115;
-  ctx.beginPath();ctx.moveTo(bx,by);ctx.lineTo(jx,jy);ctx.lineTo(tx,ty);ctx.stroke();
-  ctx.strokeStyle=skinL;ctx.lineWidth=len*.045;
-  ctx.beginPath();ctx.moveTo(bx,by-len*.03);ctx.lineTo(jx,jy-len*.03);
-  ctx.lineTo(tx,ty-len*.02);ctx.stroke();
-  // knuckle crease + nail
-  ctx.strokeStyle='rgba(150,92,58,.55)';ctx.lineWidth=Math.max(1,len*.02);
-  ctx.beginPath();ctx.arc(jx,jy,len*.052,a2-.9,a2+.9);ctx.stroke();
-  ctx.save();ctx.translate(tx,ty);ctx.rotate(a2);
-  ctx.fillStyle='rgba(255,226,214,.95)';
-  ctx.beginPath();ctx.ellipse(-len*.018,-len*.012,len*.045,len*.034,0,0,7);ctx.fill();
-  ctx.restore()});
- // palm
+ palmG.addColorStop(0,skinL);palmG.addColorStop(.55,skin);palmG.addColorStop(1,skinD);
+ const spread=Math.min(.55,opts.spread!=null?opts.spread:.4);
+ const curl=opts.curl!=null?opts.curl:.30;
+ // four fingers together, thick and short, tips gently curving down;
+ // drawn as one soft mass with faint separations only at the tips
+ const fingers=[[-.33,.30],[-.11,.36],[.11,.34],[.33,.26]];
+ fingers.forEach(([fy,fl])=>{
+  const bx=len*.10,by=fy*pw;
+  const a1=fy*spread*.38,a2=a1+curl*.55;
+  const jx=bx+Math.cos(a1)*len*fl*.62,jy=by+Math.sin(a1)*len*fl*.62;
+  const tx=jx+Math.cos(a2)*len*fl*.38,ty=jy+Math.sin(a2)*len*fl*.38;
+  ctx.strokeStyle=skin;ctx.lineWidth=len*.108;
+  ctx.beginPath();ctx.moveTo(bx,by);
+  ctx.quadraticCurveTo(jx,jy,tx,ty);ctx.stroke()});
+ // palm over the finger bases
  ctx.fillStyle=palmG;ctx.beginPath();
- ctx.moveTo(-len*.48,-pw*.34);
- ctx.quadraticCurveTo(-len*.50,0,-len*.48,pw*.34);
- ctx.quadraticCurveTo(-len*.20,pw*.54,len*.10,pw*.50);
- ctx.quadraticCurveTo(len*.24,pw*.34,len*.22,0);
- ctx.quadraticCurveTo(len*.24,-pw*.34,len*.10,-pw*.50);
- ctx.quadraticCurveTo(-len*.20,-pw*.54,-len*.48,-pw*.34);
+ ctx.moveTo(-len*.46,-pw*.30);
+ ctx.quadraticCurveTo(-len*.48,0,-len*.46,pw*.30);
+ ctx.quadraticCurveTo(-len*.18,pw*.50,len*.08,pw*.46);
+ ctx.quadraticCurveTo(len*.20,pw*.30,len*.19,0);
+ ctx.quadraticCurveTo(len*.20,-pw*.30,len*.08,-pw*.46);
+ ctx.quadraticCurveTo(-len*.18,-pw*.50,-len*.46,-pw*.30);
  ctx.closePath();ctx.fill();
- // thenar (thumb) mound + palm creases
- ctx.fillStyle='rgba(255,217,184,.55)';
- ctx.beginPath();ctx.ellipse(-len*.16,pw*.24,len*.24,pw*.20,.5,0,7);ctx.fill();
- ctx.strokeStyle='rgba(150,92,58,.45)';ctx.lineWidth=Math.max(1,len*.022);
- ctx.beginPath();ctx.moveTo(-len*.34,pw*.30);
- ctx.quadraticCurveTo(-len*.05,pw*.10,len*.16,pw*.22);ctx.stroke();
- ctx.beginPath();ctx.moveTo(-len*.30,-pw*.26);
- ctx.quadraticCurveTo(len*.02,-pw*.34,len*.18,-pw*.20);ctx.stroke();
- // thumb across the palm side
+ // soft highlight along the back of the hand, no creases
+ ctx.fillStyle='rgba(255,224,196,.35)';
+ ctx.beginPath();ctx.ellipse(-len*.14,-pw*.10,len*.24,pw*.20,-.25,0,7);ctx.fill();
+ // thumb resting at the side, tip beside the palm (never across it)
  const thSide=opts.thumbSide||1;
- const tbx=-len*.18,tby=thSide*pw*.42;
- const tjx=tbx+len*.20,tjy=tby+thSide*pw*.30;
- const ttx=tjx+len*.20,tty=tjy-thSide*pw*.06;
- ctx.strokeStyle=skin;ctx.lineWidth=len*.135;
- ctx.beginPath();ctx.moveTo(tbx,tby);ctx.lineTo(tjx,tjy);ctx.lineTo(ttx,tty);ctx.stroke();
- ctx.strokeStyle=skinL;ctx.lineWidth=len*.05;
- ctx.beginPath();ctx.moveTo(tbx,tby-thSide*len*.035);
- ctx.lineTo(tjx,tjy-thSide*len*.035);ctx.lineTo(ttx,tty-thSide*len*.025);ctx.stroke();
- ctx.save();ctx.translate(ttx,tty);ctx.rotate(thSide*-.2);
- ctx.fillStyle='rgba(255,226,214,.95)';
- ctx.beginPath();ctx.ellipse(-len*.02,-len*.014,len*.05,len*.038,0,0,7);ctx.fill();
- ctx.restore();
+ const tbx=-len*.20,tby=thSide*pw*.38;
+ const ttx=tbx+len*.26,tty=tby+thSide*pw*.34;
+ ctx.strokeStyle=skin;ctx.lineWidth=len*.125;
+ ctx.beginPath();ctx.moveTo(tbx,tby);
+ ctx.quadraticCurveTo(tbx+len*.16,tby+thSide*pw*.30,ttx,tty);ctx.stroke();
  ctx.restore();
  return{wristX,wristY,elbowX:ex,elbowY:ey}}
 function drawShow(W,H,t){
@@ -3899,8 +4100,8 @@ function drawShow(W,H,t){
   syncjump:'複数頭のシンクロジャンプ',tailburst:'テールバースト！',
   ball:'ワイヤーボール・タッチ',ride:big?'トレーナーを乗せて回遊':'トレーナーを背に乗せて',
   skyrocket:'スカイロケット',tailsplash:'前列ずぶ濡れテールスプラッシュ！',highjump:'ハイジャンプ',
-  greet:'お散歩で登場',feeding:'餌やりタイム',stroll:'のんびりお散歩',
-  touch:'観客とふれあい',photo:'記念撮影タイム',bye:'おやつでお別れ',
+  greet:'みんなで入場行進',feeding:'餌やりタイム',stroll:'みんなでお散歩',
+  touch:'順番にふれあいタッチ',photo:'記念撮影タイム',bye:'おやつでお別れ',
   mpGreet:'満腹シャチ登場！（あくび）',mpSnack:'おやつキャッチ＆げっぷハート',mpBelly:'お腹ライドでごはんタイム',
   mpHeart:'ハート・ハイジャンプ',mpSplash:'しゃっくり・テールスプラッシュ',
   mpFinale:'お腹ライドで回遊＆うたた寝'}[act];
@@ -4052,6 +4253,31 @@ function drawShow(W,H,t){
   else if(act==='touch'){ax=W*.5;lean=Math.sin(t*2.2)*.05}
   else if(act==='photo'){ax=W*.46}
   else{ax=lerp(W*.52,W*.80,ap);bobA=Math.abs(Math.sin(t*5.6))*3.4}
+  // The troupe, not a solo animal: real feeding / walk events have a
+  // whole group following the keeper, gathering for food, with one or
+  // two indifferent ones doing their own thing (Suma / Nagasaki style).
+  const compN={penguin:6,seal:4,otter:4,capybara:3,turtle:3,bear:2,
+   fox:3,bird:5}[sp.type]||4;
+  const spacing=Math.min(aw*.85,W*.115);
+  for(let i=0;i<compN;i++){
+   const sc=.80+((i*37)%20)/100,indiff=i===compN-1&&act==='feeding';
+   let cx2,cy2=groundY+(i%2)*7,dir2=1,bob2=0;
+   if(indiff){cx2=W*.15;dir2=-1} // one always ignores the food
+   else if(act==='feeding'||act==='bye'){
+    cx2=ax+[-1.9,-1.0,1.15,1.95,-2.8,2.7][i%6]*spacing;
+    dir2=cx2<W*.64?1:-1;bob2=Math.abs(Math.sin(t*6.4+i*1.8))*3.4}
+   else if(act==='touch'||act==='photo'){
+    cx2=ax+[-2.1,-1.15,1.25,2.2,-3.1,3.1][i%6]*spacing;
+    bob2=Math.sin(t*2+i*1.6)*1.6}
+   else{ // greet / stroll: parade line following the keeper
+    cx2=ax-(i+1)*spacing;bob2=Math.abs(Math.sin(t*5.4+i*1.35))*3.6}
+   if(cx2<W*.05||cx2>W*.95)continue;
+   ctx.fillStyle='rgba(10,40,30,.26)';ctx.beginPath();
+   ctx.ellipse(cx2,cy2+4,aw*sc*.44,Math.max(2.5,showLen*.04),0,0,7);ctx.fill();
+   ctx.save();ctx.translate(cx2,cy2-bodyH*sc/2-bob2);
+   ctx.rotate(Math.sin(t*2.2+i*2.1)*.025);
+   fishShape({sp,dir:dir2,ph:1.1+i*.7,mode:'land',depth:.9},aw*sc,ah*sc,t);
+   ctx.restore()}
   // contact shadow on the stage
   ctx.fillStyle='rgba(10,40,30,.30)';ctx.beginPath();
   ctx.ellipse(ax,groundY+4,aw*.46,Math.max(3,showLen*.045),0,0,7);ctx.fill();
@@ -4068,6 +4294,15 @@ function drawShow(W,H,t){
    ctx.fillStyle='#e8f2f6';rr(tx2-trainerH*.30,groundY-trainerH*.26,trainerH*.22,trainerH*.24,4);ctx.fill();
    ctx.strokeStyle='rgba(20,90,140,.6)';ctx.lineWidth=2;
    ctx.beginPath();ctx.arc(tx2-trainerH*.19,groundY-trainerH*.26,trainerH*.11,Math.PI,0);ctx.stroke();
+   // tongs holding one fish out, like the real feeding experience
+   ctx.strokeStyle='#8a97a2';ctx.lineWidth=3;ctx.lineCap='round';
+   ctx.beginPath();ctx.moveTo(tx2-trainerH*.20,groundY-trainerH*.48);
+   ctx.lineTo(tx2-trainerH*.42,groundY-trainerH*.40);ctx.stroke();
+   ctx.save();ctx.translate(tx2-trainerH*.46,groundY-trainerH*.38);
+   ctx.rotate(.5);ctx.fillStyle='#c9d6dd';ctx.beginPath();
+   ctx.ellipse(0,0,10,4.6,0,0,7);ctx.fill();
+   ctx.beginPath();ctx.moveTo(-10,0);ctx.lineTo(-16,-5);ctx.lineTo(-16,5);
+   ctx.closePath();ctx.fill();ctx.restore();
    for(let i=0;i<3;i++){const fp=((ap*2.2+i/3)%1);
     const fx=lerp(tx2-trainerH*.25,ax+aw*.42,fp);
     const fy=lerp(groundY-trainerH*.42,groundY-bodyH*.72,fp)-Math.sin(fp*Math.PI)*34;
@@ -4078,10 +4313,8 @@ function drawShow(W,H,t){
     ctx.restore()}
    if(act==='bye')for(let i=0;i<4;i++)heart(ax+Math.sin(i*2.4+t)*26,groundY-bodyH-14-((t*22+i*17)%44),6,.75);
   }else if(act==='stroll'){
-   drawTrainer(ax-W*.19,groundY,trainerH,'wave',t);
-   ctx.strokeStyle='rgba(120,90,50,.55)';ctx.lineWidth=2.4;ctx.setLineDash([5,6]);
-   ctx.beginPath();ctx.moveTo(ax-W*.15,groundY-trainerH*.42);
-   ctx.quadraticCurveTo(ax-W*.05,groundY-bodyH*.55,ax-aw*.30,groundY-bodyH*.62);ctx.stroke();ctx.setLineDash([]);
+   // keeper leads, troupe follows in line -- the real penguin-walk shape
+   drawTrainer(Math.min(W*.92,ax+aw*.95),groundY,trainerH,'wave',t);
   }else if(act==='touch'){
    drawTrainer(W*.72,groundY,trainerH,'signal',t);
    // audience hands reaching in from the front row: short forearms with
@@ -4093,7 +4326,7 @@ function drawShow(W,H,t){
     const handX=hx+(ax-hx)*.10*hypeReach,handY=groundY+30-bobH*hypeReach;
     drawHand(handX,handY,26,Math.atan2(groundY-bodyH*.5-handY,ax-handX),
      ['#e85a6a','#2e7d6b','#f2b83a','#315a7a'][i%4],
-     {originX:hx,originY:H*.72,spread:.8})}
+     {originX:hx,originY:H*.72,spread:.4,curl:.35})}
    for(let i=0;i<6;i++)heart(ax+Math.sin(i*2.1+t*1.4)*34,groundY-bodyH-10-((t*26+i*19)%58),6.5,.8);
   }else if(act==='photo'){
    drawTrainer(W*.66,groundY,trainerH,'wave',t);
@@ -4106,6 +4339,33 @@ function drawShow(W,H,t){
   }else{ // greet
    drawTrainer(W*.64,groundY,trainerH,'signal',t);
   }
+  // assistant keeper at stage left (events always run with two staff)
+  drawTrainer(W*.13,groundY,trainerH*.94,
+   act==='feeding'||act==='bye'?'kneel':'wave',t+2.1);
+  if(act==='feeding'||act==='bye'){
+   ctx.fillStyle='#e8f2f6';rr(W*.13-trainerH*.30,groundY-trainerH*.26,
+    trainerH*.22,trainerH*.24,4);ctx.fill()}
+  // visitors lining the rope in front of the stage: adults, crouching
+  // children pointing, phones up -- the real event crowd, close in
+  const deckY=groundY+H*.105;
+  ctx.fillStyle='rgba(233,240,238,.96)';ctx.fillRect(0,groundY+H*.038,W,H*.075);
+  ctx.fillStyle='rgba(70,130,90,.30)';ctx.fillRect(0,groundY+H*.038,W,5);
+  for(let i=0;i<9;i++){
+   const vx2=W*(i+.5)/9+Math.sin(i*5.3)*6,child=i%3===1;
+   const vh=trainerH*(child?.58:.98)*(0.94+((i*29)%12)/100);
+   const vbob=Math.abs(Math.sin(t*2.4+i*1.9))*(child?3.2:1.4);
+   if(window.drawPersonSprite)
+    drawPersonSprite('visitor-'+(i%8),vx2,deckY-vbob,vh,i%2===0,.98)}
+  // rope barrier between visitors and animals, sagging between posts
+  const ropeY=groundY+H*.052;
+  ctx.strokeStyle='#c0392b';ctx.lineWidth=3.4;ctx.lineCap='round';
+  for(let i=0;i<6;i++){const x0=W*i/6,x1=W*(i+1)/6;
+   ctx.beginPath();ctx.moveTo(x0,ropeY);
+   ctx.quadraticCurveTo((x0+x1)/2,ropeY+9,x1,ropeY);ctx.stroke()}
+  for(let i=0;i<=6;i++){const px2=W*i/6;
+   ctx.strokeStyle='#5a6a74';ctx.lineWidth=3.6;
+   ctx.beginPath();ctx.moveTo(px2,ropeY-4);ctx.lineTo(px2,deckY);ctx.stroke();
+   ctx.fillStyle='#c9a35c';ctx.beginPath();ctx.arc(px2,ropeY-6,4.4,0,7);ctx.fill()}
  }else if(premium){
   const heart2=(hx,hy,hs,al)=>{ctx.save();ctx.globalAlpha=al;ctx.fillStyle='#ff7fa5';
    ctx.beginPath();ctx.moveTo(hx,hy+hs*.9);
@@ -4560,7 +4820,9 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden){resetInput
  else if(AC&&AC.state==='suspended'&&!S.muted)AC.resume().catch(()=>{})});
 cv.addEventListener('wheel',e=>{e.preventDefault();
  if(mode==='view')approachTarget=clamp01(approachTarget+(e.deltaY<0?.13:-.13));
- else if(mode==='walk'&&!sitting)pos=clamp(pos+(e.deltaY<0?.22:-.22)*Math.cos(yaw),ROUTE_MIN,ROUTE_MAX)},{passive:false});
+ else if(mode==='walk'&&!sitting){const step=e.deltaY<0?.85:-.85;autoZ=null;
+  pos=clamp(pos+step*Math.cos(yaw)/routeDeriv(pos),ROUTE_MIN,ROUTE_MAX);
+  lat+=step*Math.sin(yaw)/1.55;applyWalkCollision()}},{passive:false});
 // --- joystick: left thumb walks; knob follows the finger, springs back ---
 (function(){const joyEl=$('#joy'),knob=$('#joyKnob'),label=$('#joyLabel');
  if(!joyEl)return;let joyId=null;
@@ -4773,6 +5035,69 @@ function drawFureai(W,H,t,bob){
    ctx.beginPath();ctx.moveTo(p[0]+j*gh*.16,p[1]);
    ctx.quadraticCurveTo(p[0]+j*gh*.24,p[1]-gh*.6,
     p[0]+j*gh*.34+Math.sin(t*1.6+k+j)*gh*.05,p[1]-gh);ctx.stroke()}}
+ // --- other people: visitors behind a rope on the right, like the
+ // real event (queue / viewing line), children crouching in front ---
+ const personAt=(d,s,hM,name,flip)=>{
+  const feetP=projPt(d,s,0),topP=projPt(d,s,hM);
+  const hPx=feetP[1]-topP[1];
+  if(hPx<14||feetP[0]<-70||feetP[0]>W+70)return;
+  if(window.drawPersonSprite)drawPersonSprite(name,feetP[0],feetP[1],hPx,flip,.97)};
+ for(let i=0;i<7;i++){
+  const d=1.6+i*1.15+Math.sin(i*4.7)*.3,s=2.35+((i*31)%10)/22;
+  personAt(d,s,i%3===1?1.05:1.68,'visitor-'+(i%8),i%2===0)}
+ // rope line between you and the viewing visitors
+ ctx.strokeStyle='#c0392b';ctx.lineWidth=3;ctx.lineCap='round';
+ for(let d=.7;d<8.4;d+=1.1){
+  const A=projPt(d,1.92,.78),B=projPt(d+1.1,1.92,.78);
+  const M=projPt(d+.55,1.92,.70);
+  ctx.beginPath();ctx.moveTo(A[0],A[1]);
+  ctx.quadraticCurveTo(M[0],M[1],B[0],B[1]);ctx.stroke();
+  const post=projPt(d,1.92,0),postT=projPt(d,1.92,.82);
+  ctx.strokeStyle='#5a6a74';ctx.lineWidth=3;
+  ctx.beginPath();ctx.moveTo(post[0],post[1]);ctx.lineTo(postT[0],postT[1]);ctx.stroke();
+  ctx.strokeStyle='#c0392b';ctx.lineWidth=3}
+ // small event sign by the rope
+ const signP=projPt(2.1,1.98,0),signT=projPt(2.1,1.98,1.05);
+ if(signP[0]>-40&&signP[0]<W+40){
+  ctx.strokeStyle='#5a4632';ctx.lineWidth=3.4;
+  ctx.beginPath();ctx.moveTo(signP[0],signP[1]);ctx.lineTo(signT[0],signT[1]);ctx.stroke();
+  const sw3=Math.max(34,F*.62/2.1);
+  ctx.fillStyle='rgba(253,246,227,.97)';
+  rr(signT[0]-sw3/2,signT[1]-sw3*.62,sw3,sw3*.62,5);ctx.fill();
+  ctx.strokeStyle='rgba(201,163,92,.95)';ctx.lineWidth=1.6;ctx.stroke();
+  ctx.fillStyle='#274b66';ctx.textAlign='center';
+  ctx.font='700 '+Math.max(10,sw3*.24)+'px sans-serif';
+  ctx.fillText('ふれあい',signT[0],signT[1]-sw3*.24)}
+ // --- companion animals: the group, not one alone ---
+ const compN2={penguin:5,seal:3,otter:3,capybara:2,turtle:2,bear:1,
+  fox:2,bird:4}[sp.type]||3;
+ const [wR2,hR2]=creatureDims(sp,'land');
+ const compOff=[[1.0,1.15],[1.9,-1.0],[-.5,1.7],[2.8,.55],[.4,-1.8]];
+ const comps=[];
+ for(let i=0;i<compN2;i++){
+  const [od,os]=compOff[i%compOff.length];
+  const wander=Math.sin(t*.35+i*2.3)*.35;
+  const cd=fureai.dist+od+(fureai.together?i*.55:0)+wander*.4;
+  const cs=fureai.side+os+Math.cos(t*.28+i*1.9)*.22;
+  if(cd<.7)continue;
+  comps.push({d:cd,s:cs,i})}
+ comps.sort((a,b)=>b.d-a.d).forEach(({d,s:cs,i})=>{
+  const feetC=projPt(d,cs,0),topC=projPt(d,cs,sp.size*hR2/100);
+  const hPx=Math.max(5,feetC[1]-topC[1]);
+  const lenPxC=sp.size*F/(Math.max(.4,Math.hypot(d,cs))*100);
+  const bobC=Math.abs(Math.sin(t*3.4+i*1.7))*Math.min(4,hPx*.03);
+  ctx.fillStyle='rgba(20,40,24,.32)';ctx.beginPath();
+  ctx.ellipse(feetC[0],feetC[1]+2,lenPxC*wR2*.42,Math.max(2,hPx*.045),0,0,7);ctx.fill();
+  ctx.save();ctx.translate(feetC[0],feetC[1]-hPx/2-bobC);
+  fishShape({sp,dir:cs>fureai.side?-1:1,ph:1.4+i*.8,mode:'land',
+   depth:.92,flat:true},lenPxC*wR2*.92,hPx,t);
+  ctx.restore()});
+ // keeper beside the animal + assistant further back
+ const keeperD=fureai.dist+.55,keeperS=fureai.side+1.05;
+ const kFeet=projPt(keeperD,keeperS,0),kTop=projPt(keeperD,keeperS,1.68);
+ if(kFeet[1]-kTop[1]>20)drawTrainer(kFeet[0],kFeet[1],kFeet[1]-kTop[1],
+  Math.sin(t*.5)>0?'wave':'signal',t);
+ personAt(fureai.dist+2.6,fureai.side-1.5,1.68,'visitor-3',true);
  // --- the animal, at its real size and distance ---
  const distTot=fureaiDist();
  const [wRatio,hRatio]=creatureDims(sp,'land');
@@ -4826,7 +5151,7 @@ function drawFureai(W,H,t,bob){
   const ang=Math.atan2(ty-hy,tx-hx)+(feed?-.25:.15);
   drawHand(hx,hy,handLen,ang,'#274b66',{
    originX:W*1.06,originY:H*1.10,maxArm:W*.60,
-   spread:feed?.45:1.05,curl:feed?.55:.18,thumbSide:1});
+   spread:feed?.30:.50,curl:feed?.45:.32,thumbSide:1});
   if(feed&&reach>.4){ // food resting on the palm, eaten at the end
    const eaten=animAge>1.25;
    if(!eaten){ctx.save();ctx.translate(hx+handLen*.16,hy-handLen*.20);
@@ -5072,7 +5397,7 @@ const AREA_SPEECHES={
  pacific:['大きな海だね…！','青が深くて吸い込まれそう','大きい魚、迫力あるね','群れで泳ぐとすごいね','水面の光がきれい','こんなに広い水槽、初めて','遠くまで見渡せるね','ゆったり回遊してる'],
  deep:['真っ暗でドキドキする…','光ってる！発光してるね','深海の生き物、形が不思議','静かで神秘的だね','目が光って見えた！','こんな深い海に住んでるんだ','ゆっくり漂ってるね','ちょっと怖いけど見ちゃう'],
  arctic:['流氷の海だ、寒そう！','氷の上でのんびりしてる','白い世界がまぶしいね','冷たい海の生き物だね','氷の割れ目から顔出してる','北極ってこんな感じなんだ','もふもふで暖かそう','水の中、冷たそう…'],
- antarctic:['氷棚が大きくて圧倒される','雪山まで見えるね','白と青のコントラストがきれい','氷の上でくつろいでるね','泳ぐとすごく速いね','南極の海は冷たそう','ぽてぽて歩いてる、かわいい','ここだけ冬みたいだね']};
+ antarctic:['雪の斜面を滑ってるね','展示の氷壁がきれいだね','白と青のコントラストがきれい','氷の上でくつろいでるね','プールを泳ぐとすごく速いね','水が冷たそうだね','ぽてぽて歩いてる、かわいい','ここだけ冬みたいだね']};
 let _lastSpeech='',_lastSpeechAt=0;
 function visitorSpeech(){const pool=[...(AREA_SPEECHES[cur]||[])];
  const owned=ownedInArea(cur);

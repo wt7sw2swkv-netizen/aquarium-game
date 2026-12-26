@@ -129,7 +129,7 @@ window.drawPhotoSprite=function(e,w,h,t){
  ctx.drawImage(src,-dw/2,-dh/2,dw,dh);
  ctx.restore();return true;
 };
-const BG={river:'assets/bg/river.jpg',fresh:'assets/bg/fresh.jpg',coral:'assets/bg/coral.jpg',pacific:'assets/bg/pacific.jpg?v=32',deep:'assets/bg/deep.jpg',arctic:'assets/bg/arctic.jpg',antarctic:'assets/bg/antarctic.jpg?v=32'};
+const BG={river:'assets/bg/river.jpg',fresh:'assets/bg/fresh.jpg',coral:'assets/bg/coral.jpg',pacific:'assets/bg/pacific.jpg?v=32',deep:'assets/bg/deep.jpg',arctic:'assets/bg/arctic.jpg',antarctic:'assets/bg/antarctic.jpg?v=42'};
 window.drawPhotoBg=function(W,H,waterY,t,cur,a,walkFrac,par){
  const im=img(BG[cur]);if(!im.complete||!im.naturalWidth)return false;
  // back wall plane: oversized so gaze/approach parallax never shows an edge;
@@ -141,15 +141,16 @@ window.drawPhotoBg=function(W,H,waterY,t,cur,a,walkFrac,par){
  const scale=Math.max(W*1.3/im.naturalWidth,H*1.12/im.naturalHeight);
  const dw=im.naturalWidth*scale/tx,dh=im.naturalHeight*scale/ty;
  const px=W/2-dw/2-yaw*W*.05;
- if(cur==='fresh'){
-  // Align the photo's own waterline (37% down the image) with the tank's
+ if(cur==='fresh'||cur==='antarctic'){
+  // Align the photo's own waterline (fresh 37%, antarctic exhibit pool
+  // 50% down the image) with the tank's
   // waterY, and cover the glass window (W*tx x H*ty screen px) instead of
   // the whole screen: otherwise the cover-crop puts the shore far above
   // waterY and land animals (capybara) float over grass/sky.
   const sc=Math.max(W*tx/im.naturalWidth,H*ty/im.naturalHeight)*1.10;
   const fw=im.naturalWidth*sc/tx,fh=im.naturalHeight*sc/ty;
   const fx=W/2-fw/2-yaw*W*.05;
-  const fy=waterY-(im.naturalHeight*.37*sc)/ty;
+  const fy=waterY-(im.naturalHeight*(cur==='antarctic'?.50:.37)*sc)/ty;
   ctx.drawImage(im,fx,fy,fw,fh);
  }else ctx.drawImage(im,px,(H-dh)/2,dw,dh);
  if(cur==='deep'){ctx.fillStyle='rgba(2,10,24,.10)';ctx.fillRect(0,0,W,H)}
@@ -190,7 +191,7 @@ window.decorIcon=function(name){
  return origDecorIcon?origDecorIcon(name):'';
 };
 window.tutorialArt=function(i){
- const src=['assets/bg/coral.jpg','assets/bg/pacific.jpg?v=32','assets/bg/antarctic.jpg?v=32','assets/bg/fresh.jpg'][i]||'assets/bg/coral.jpg';
+ const src=['assets/bg/coral.jpg','assets/bg/pacific.jpg?v=32','assets/bg/antarctic.jpg?v=42','assets/bg/fresh.jpg'][i]||'assets/bg/coral.jpg';
  return '<img decoding="async" src="'+src+'" alt="" style="width:100%;height:190px;object-fit:cover;border-radius:16px;display:block;box-shadow:0 8px 24px #0004">';
 };
 // preload current + neighbour backgrounds/sprites lazily
