@@ -4,7 +4,7 @@
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="水族館ゲーム">
 <link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
-<link rel="icon" href="assets/icons/icon-192.png"><link rel="stylesheet" href="css/style.css?v=35"></head>
+<link rel="icon" href="assets/icons/icon-192.png"><link rel="stylesheet" href="css/style.css?v=36"></head>
 <body><div id="app">
 <header><button type="button" id="nameBtn" aria-label="水族館名と設定"></button><div id="coins"></div><button type="button" id="dayBtn" aria-label="昼と夜を切り替え">夜</button><button id="soundBtn" aria-label="音"></button></header>
 <div id="status"></div>
@@ -13,7 +13,7 @@
 <button type="button" id="backBtn" hidden>← 戻る</button>
 <button type="button" id="sitBtn" hidden>座る</button>
 <button type="button" id="hypeBtn" hidden aria-label="拍手と歓声で観客を盛り上げる"><span class="hypeMain">拍手・歓声！</span><span class="hypeSub">押すと観客が盛り上がる</span></button>
-<div id="shopBar" hidden><div class="shopPlaque"><b>満腹シャチ</b><span id="shopMeta"></span></div><button type="button" id="shopBuyBtn" onclick="buyManpukuPlush()">買う 1,800</button></div>
+<div id="shopBar" hidden><div id="shopProducts" role="listbox" aria-label="売店の商品"></div><div class="shopBuyRow"><div class="shopPlaque"><b id="shopName">満腹シャチぬいぐるみ</b><span id="shopMeta"></span></div><button type="button" id="shopBuyBtn" onclick="buyShopProduct()">買う 1,800</button></div></div>
 <div id="fureaiBar" hidden><button type="button" onclick="touchFureai()">触る</button><button type="button" onclick="feedFureai()">餌をあげる</button><button type="button" id="togetherBtn" onclick="toggleTogether()">並んで歩く</button></div></main>
 <nav id="areas" aria-label="エリア"></nav>
 <nav id="menu" aria-label="メニュー">
@@ -22,4 +22,4 @@
 <button data-act="decor"><span class="ic" data-icon="decor"></span><span>飾り</span></button><button data-act="shop"><span class="ic" data-icon="shop"></span><span>売店</span></button><button data-act="manage"><span class="ic" data-icon="manage"></span><span>経営</span></button>
 <button data-act="photo"><span class="ic" data-icon="photo"></span><span>写真</span></button><button data-act="settings"><span class="ic" data-icon="settings"></span><span>設定</span></button></nav>
 </div><div id="toast" role="status" aria-live="polite"></div><div id="modal" hidden><div id="sheet"><button type="button" id="close" aria-label="閉じる"></button><div id="sheetBody"></div></div></div>
-<script defer src="js/data.js?v=35"></script><script defer src="js/realism-patch.js?v=35"></script><script defer src="js/photo-icons.js?v=35"></script><script defer src="js/photo-world.js?v=35"></script><script defer src="js/main.js?v=35"></script></body></html>
+<script defer src="js/data.js?v=36"></script><script defer src="js/realism-patch.js?v=36"></script><script defer src="js/photo-icons.js?v=36"></script><script defer src="js/photo-world.js?v=36"></script><script defer src="js/main.js?v=36"></script></body></html>
