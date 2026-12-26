@@ -203,14 +203,16 @@ function drawDecorReal(name,t){
   ctx.beginPath();ctx.moveTo(-27,0);ctx.quadraticCurveTo(0,16,27,0);ctx.stroke()}
  else rock(0,8,80,50,'#7a8a96',6);
  ctx.restore()}
-function drawVisitorsReal(W,H,t){
- const people=[{x:.10,h:86,skin:'#f2c49b',hair:'#2a2018',top:'#315a7a',bottom:'#26313c',child:0},
-  {x:.27,h:58,skin:'#f7cf9f',hair:'#17120e',top:'#e85a6a',bottom:'#f2d06b',child:1},
-  {x:.44,h:92,skin:'#e8b88a',hair:'#3a2a1c',top:'#e8ecee',bottom:'#3a4a5a',child:0,phone:1},
-  {x:.62,h:84,skin:'#f2c49b',hair:'#101418',top:'#2e7d6b',bottom:'#222c36',child:0},
-  {x:.79,h:60,skin:'#f7cf9f',hair:'#241a12',top:'#f2b83a',bottom:'#315a8a',child:1,point:1},
-  {x:.93,h:88,skin:'#d99e6a',hair:'#0f1418',top:'#5a4a7a',bottom:'#1e2832',child:0}];
- people.forEach((p,i)=>{const x=W*p.x+Math.sin(t*.45+i*1.7)*4,base=H+4,h=p.h,bob=Math.sin(t*1.6+i)*1.2;
+function drawVisitorsReal(W,H,t,pxPerCm){
+ // heights in cm on the same linear scale as every creature
+ const people=[{x:.10,cm:168,skin:'#f2c49b',hair:'#2a2018',top:'#315a7a',bottom:'#26313c',child:0},
+  {x:.27,cm:122,skin:'#f7cf9f',hair:'#17120e',top:'#e85a6a',bottom:'#f2d06b',child:1},
+  {x:.44,cm:176,skin:'#e8b88a',hair:'#3a2a1c',top:'#e8ecee',bottom:'#3a4a5a',child:0,phone:1},
+  {x:.62,cm:164,skin:'#f2c49b',hair:'#101418',top:'#2e7d6b',bottom:'#222c36',child:0},
+  {x:.79,cm:128,skin:'#f7cf9f',hair:'#241a12',top:'#f2b83a',bottom:'#315a8a',child:1,point:1},
+  {x:.93,cm:171,skin:'#d99e6a',hair:'#0f1418',top:'#5a4a7a',bottom:'#1e2832',child:0}];
+ const scale=pxPerCm||.55;
+ people.forEach((p,i)=>{const x=W*p.x+Math.sin(t*.45+i*1.7)*4,base=H+4,h=p.cm*scale,bob=Math.sin(t*1.6+i)*1.2;
   ctx.save();ctx.translate(x,base+bob);ctx.globalAlpha=.96;
   ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();ctx.ellipse(0,2,h*.24,5,0,0,7);ctx.fill();
   // legs / shoes

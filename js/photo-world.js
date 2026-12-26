@@ -51,9 +51,11 @@ window.drawPhotoSprite=function(e,w,h,t){
  if(!im.complete||!im.naturalWidth)return false;
  const exact=EXACT.includes(e.sp.id)||e.sp.type==='penguin';
  const ar=im.naturalWidth/im.naturalHeight;
- // w = body length px from the unified real-size scale; fit inside (w x h*1.7)
+ // w/h already carry the strict linear real size; never inflate a small
+ // species to a minimum. Only shrink if the sprite is far taller than the
+ // species' real body height.
  let dw=w,dh=dw/ar;
- const maxH=Math.max(h*1.7,w*0.55);if(dh>maxH){dh=maxH;dw=dh*ar}
+ const maxH=Math.max(h*1.3,w*0.34);if(dh>maxH){dh=maxH;dw=dh*ar}
  ctx.save();ctx.scale(e.dir,1);
  ctx.rotate(Math.sin(t*2.2+e.ph)*0.045);
  const wag=Math.sin(t*4.2+e.ph);
@@ -73,9 +75,12 @@ window.drawPhotoBg=function(W,H,waterY,t,cur,a,walkFrac,par){
  // back wall plane: oversized so gaze/approach parallax never shows an edge;
  // it moves least of all layers, fish and foreground move more.
  const ap=par&&par.ap||0,yaw=par&&par.yaw||0;
- const scale=Math.max(W*(1.24+ap*.14)/im.naturalWidth,H*1.08/im.naturalHeight);
- const dw=im.naturalWidth*scale,dh=im.naturalHeight*scale;
- const px=-(dw-W)*(0.5+(walkFrac||0)*0.5)-yaw*W*.035;
+ // compensate the tank transform so the back-wall photo is not stretched:
+ // cover the visible glass area in screen px, then convert to tank coords
+ const tx=par&&par.tx||1,ty=par&&par.ty||1;
+ const scale=Math.max(W*1.3/im.naturalWidth,H*1.12/im.naturalHeight);
+ const dw=im.naturalWidth*scale/tx,dh=im.naturalHeight*scale/ty;
+ const px=W/2-dw/2-yaw*W*.05;
  ctx.save();
  if(cur==='deep')ctx.filter='brightness(.92) saturate(1.02) contrast(1.04)';
  ctx.drawImage(im,px,(H-dh)/2,dw,dh);
