@@ -99,8 +99,10 @@ window.drawPhotoSprite=function(e,w,h,t){
  // species to a minimum. Only shrink if the sprite is far taller than the
  // species' real body height.
  let dw=w,dh=dw/ar;
- const maxH=e.manpuku?Math.max(h*2.1,w*0.75):Math.max(h*1.3,w*0.34);if(dh>maxH){dh=maxH;dw=dh*ar}
- if(e.sp.id==='pacific-20'&&!e.flat){dw=w;dh=h*1.2} // oarfish ribbon body
+ // w is the real reference length at this distance; do not shrink it just
+ // because the sprite's fins/tentacles make it taller than the body core.
+ const maxH=e.manpuku?Math.max(h*2.1,w*0.75):Math.max(h*1.45,w*0.62);
+ if(dh>maxH){dh=maxH;dw=dh*ar}
  // Corridor projection: w is the foreshortened body length along the
  // tank axis and h the true body height. A side-profile plane seen
  // obliquely compresses in length only, so draw exactly w x h instead
