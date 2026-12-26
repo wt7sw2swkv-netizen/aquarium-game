@@ -1,0 +1,120 @@
+// Photoreal sprites (AI-generated, chroma-keyed) + real photo backgrounds (Wikimedia Commons, see CREDITS.md)
+// Pseudo open-world: connected aquarium hall you walk through by dragging.
+(function(){
+const EXACT=['coral-0','coral-1','coral-11','coral-12','coral-13','coral-14','coral-16','coral-17','coral-19','coral-20',
+'pacific-0','pacific-1','pacific-2','pacific-3','pacific-4','pacific-5','pacific-12','pacific-13','pacific-16','pacific-20',
+'fresh-0','fresh-1','fresh-2','fresh-3','fresh-4','fresh-6','fresh-7','fresh-8','fresh-20',
+'deep-0','deep-1','deep-7','arctic-0','arctic-1','arctic-4','arctic-5','arctic-9','arctic-17',
+'antarctic-17','river-4','river-18'];
+const imgCache={};
+function img(src){if(!imgCache[src]){const i=new Image();i.src=src;imgCache[src]=i}return imgCache[src]}
+function hash(s){let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))%360;return h}
+function spriteFor(sp,mode){
+ if(sp.type==='penguin')return mode==='land'?(sp.id==='antarctic-1'?'antarctic-1-land':'antarctic-0-land'):'antarctic-0-swim';
+ if(EXACT.includes(sp.id))return sp.id;
+ const t=sp.type;
+ if(t==='seal')return 'arctic-9';
+ if(t==='whale')return 'antarctic-17';
+ if(t==='dolphin')return sp.id==='arctic-5'?'arctic-5':'pacific-2';
+ if(t==='orca')return 'pacific-3';
+ if(t==='shark')return 'pacific-12';
+ if(t==='ray')return 'pacific-1';
+ if(t==='jelly')return 'coral-20';
+ if(t==='turtle')return 'coral-19';
+ if(t==='octopus'||t==='squid')return t==='squid'?'deep-1':'coral-16';
+ if(t==='garden_eel')return 'coral-14';
+ if(t==='eel')return 'pacific-16';
+ if(t==='discus')return 'fresh-4';
+ if(t==='puffer')return 'coral-11';
+ if(t==='seahorse')return 'coral-13';
+ if(t==='lobster'||t==='shrimp')return 'coral-17';
+ if(t==='salamander')return 'river-18';
+ if(t==='capybara')return 'fresh-0';
+ if(t==='otter')return 'fresh-1';
+ if(t==='bear')return 'arctic-0';
+ if(t==='fox')return 'arctic-17';
+ if(t==='angler')return 'deep-0';
+ if(t==='fish'){
+   if(sp.area==='coral')return 'coral-1';
+   if(sp.area==='fresh')return sp.size<10?'fresh-6':'fresh-3';
+   if(sp.area==='river')return 'river-4';
+   if(sp.area==='deep')return 'deep-7';
+   return 'pacific-5';
+ }
+ return null;
+}
+window.photoSpriteFor=spriteFor;
+window.drawPhotoSprite=function(e,w,h,t){
+ const name=spriteFor(e.sp,e.mode);if(!name)return false;
+ const im=img('assets/sprites/'+name+'.webp');
+ if(!im.complete||!im.naturalWidth)return false;
+ const exact=EXACT.includes(e.sp.id)||e.sp.type==='penguin';
+ const ar=im.naturalWidth/im.naturalHeight;
+ let dw=w*1.9,dh=dw/ar;
+ const maxH=h*2.6;if(dh>maxH){dh=maxH;dw=dh*ar}
+ ctx.save();ctx.scale(e.dir,1);
+ ctx.rotate(Math.sin(t*2.2+e.ph)*0.045);
+ const wag=Math.sin(t*4.2+e.ph);
+ ctx.transform(1,0,wag*0.035,1,0,0); // gentle body undulation
+ const depth=e.depth||0.75;
+ let f='';
+ if(!exact)f+='hue-rotate('+(hash(e.sp.id)%140-70)+'deg) saturate(1.05) ';
+ if(depth<0.45)f+='blur(1.1px) saturate(.72) brightness(1.08)';
+ else if(depth>0.85)f+='saturate(1.12) contrast(1.03)';
+ if(f)ctx.filter=f;
+ ctx.drawImage(im,-dw/2,-dh/2,dw,dh);
+ ctx.restore();return true;
+};
+const BG={river:'assets/bg/river.jpg',fresh:'assets/bg/fresh.jpg',coral:'assets/bg/coral.jpg',pacific:'assets/bg/pacific.jpg',deep:'assets/bg/deep.jpg',arctic:'assets/bg/arctic.jpg',antarctic:'assets/bg/antarctic.jpg'};
+window.drawPhotoBg=function(W,H,waterY,t,cur,a,walkFrac){
+ const im=img(BG[cur]);if(!im.complete||!im.naturalWidth)return false;
+ const scale=Math.max(W*1.18/im.naturalWidth,H/im.naturalHeight);
+ const dw=im.naturalWidth*scale,dh=im.naturalHeight*scale;
+ const px=-(dw-W)*(0.5+(walkFrac||0)*0.5);
+ ctx.save();
+ if(cur==='deep')ctx.filter='brightness(.75) saturate(.9)';
+ ctx.drawImage(im,px,(H-dh)/2,dw,dh);
+ ctx.restore();
+ // water tint so creatures sit in the same water
+ const g=ctx.createLinearGradient(0,waterY,0,H);
+ g.addColorStop(0,'rgba(90,190,230,.16)');g.addColorStop(1,'rgba(4,40,80,.42)');
+ ctx.fillStyle=g;ctx.fillRect(0,waterY,W,H-waterY);
+ if(a.land){const g2=ctx.createLinearGradient(0,0,0,waterY);
+  g2.addColorStop(0,'rgba(255,255,255,.05)');g2.addColorStop(1,'rgba(255,255,255,0)');
+  ctx.fillStyle=g2;ctx.fillRect(0,0,W,waterY)}
+ return true;
+};
+const DECOR_PHOTO={'サンゴ':'decor-d0','宝箱':'decor-d5','沈没船':'decor-d6','イソギンチャク':'decor-d9'};
+window.drawPhotoDecor=function(name,t){
+ const f=DECOR_PHOTO[name];if(!f)return false;
+ const im=img('assets/sprites/'+f+'.webp');
+ if(!im.complete||!im.naturalWidth)return false;
+ const ar=im.naturalWidth/im.naturalHeight,dw=150,dh=dw/ar;
+ ctx.save();ctx.shadowColor='rgba(0,0,0,.4)';ctx.shadowBlur=12;ctx.shadowOffsetY=8;
+ ctx.drawImage(im,-dw/2,-dh,dw,dh);ctx.restore();return true;
+};
+// dex / gacha thumbnails: real sprite photo
+const origSpeciesArt=window.speciesArt;
+window.speciesArt=function(sp,got){
+ const name=spriteFor(sp,'water');
+ if(name&&got)return '<img src="assets/sprites/'+name+'.webp" alt="" style="width:100%;height:74px;object-fit:contain;background:linear-gradient(#7fd0ee,#146b9c);border-radius:11px;display:block">';
+ if(name&&!got)return '<img src="assets/sprites/'+name+'.webp" alt="" style="width:100%;height:74px;object-fit:contain;background:linear-gradient(#7fd0ee,#146b9c);border-radius:11px;display:block;filter:brightness(0) opacity(.55)">';
+ return origSpeciesArt?origSpeciesArt(sp,got):'';
+};
+const origDecorIcon=window.decorIcon;
+window.decorIcon=function(name){
+ const f=DECOR_PHOTO[name];
+ if(f)return '<img src="assets/sprites/'+f+'.webp" alt="" style="width:100%;height:74px;object-fit:contain;background:linear-gradient(#7fd0ee,#146b9c);border-radius:11px;display:block">';
+ return origDecorIcon?origDecorIcon(name):'';
+};
+window.tutorialArt=function(i){
+ const src=['assets/bg/coral.jpg','assets/bg/pacific.jpg','assets/bg/antarctic.jpg','assets/bg/river.jpg'][i]||'assets/bg/coral.jpg';
+ return '<img src="'+src+'" alt="" style="width:100%;height:190px;object-fit:cover;border-radius:16px;display:block;box-shadow:0 8px 24px #0004">';
+};
+// preload current + neighbour backgrounds/sprites lazily
+window.preloadArea=function(areaId){
+ if(BG[areaId])img(BG[areaId]);
+ (window.SPECIES||[]).filter(s=>s.area===areaId).forEach(s=>{const n=spriteFor(s,'water');if(n)img('assets/sprites/'+n+'.webp');
+  const n2=spriteFor(s,'land');if(n2&&n2!==n)img('assets/sprites/'+n2+'.webp')});
+};
+})();

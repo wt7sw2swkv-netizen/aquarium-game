@@ -1,10 +1,31 @@
 const $=s=>document.querySelector(s), cv=$('#tank'), ctx=cv.getContext('2d');
 const AREAS=window.AREAS, SPECIES=window.SPECIES, DECOR=window.DECOR;
+// Fallbacks so a stale/mixed cache can never leave the bottom menu dead.
+window.realIcon=window.realIcon||(()=> '');window.starIcons=window.starIcons||(r=>'');
+window.speciesArt=window.speciesArt||(()=> '');window.decorIcon=window.decorIcon||(()=> '');window.tutorialArt=window.tutorialArt||(()=> '');
+if(typeof palette==='undefined')window.palette=()=>({top:'#2a6a9e',mid:'#5a96bd',belly:'#eef8ff',fin:'#3a729e'});
+['drawBackdropDetails','drawVisitorsReal','drawFoodReal','drawDecorReal'].forEach(k=>{if(typeof window[k]!=='function')window[k]=()=>{}});
 const byId=id=>SPECIES.find(s=>s.id===id), areaById=id=>AREAS.find(a=>a.id===id);
 let S; try{S=JSON.parse(localStorage.getItem('aquarium-save-v1'))}catch(e){}
 if(!S||S.v!==1){S={v:1,name:'マイ水族館',coins:8000,area:'coral',owned:{},levels:{},discovered:[],decor:[],admission:800,staff:1,full:{},water:100,happy:70,visitors:0,last:Date.now(),night:false,volume:.8,muted:false,tutorial:0,pity:0,claimed:[]};
 ['coral-0','coral-6','pacific-10','antarctic-1','fresh-0'].forEach(id=>{S.owned[id]=1;S.discovered.push(id)});}
+// Normalize older saves so a missing field cannot break a menu screen.
+S=Object.assign({name:'マイ水族館',coins:8000,area:'coral',admission:800,staff:1,water:100,happy:70,visitors:0,night:false,volume:.8,muted:false,tutorial:0,pity:0},S);
+['owned','levels','full'].forEach(k=>{if(!S[k]||typeof S[k]!=='object')S[k]={}});
+['discovered','decor','claimed'].forEach(k=>{if(!Array.isArray(S[k]))S[k]=[]});
 let cur=S.area, zoom=1, panX=0, panY=0, entities=[], foods=[], bubbles=[], showAnim=null, dragDecor=null;
+let walkX=Math.max(0,AREAS.findIndex(a=>a.id===cur)), walkTarget=walkX, walking=0;
+const areaIndex=id=>AREAS.findIndex(a=>a.id===id);
+// Modal + bottom-menu binding first, before any drawing/audio code can fail.
+const modal=$('#modal'),body=$('#sheetBody');
+function open(html){body.innerHTML=html;modal.hidden=false}function close(){modal.hidden=true}
+let lastMenuTap=0,lastMenuAct='';
+function menuAction(act){const now=Date.now();if(act===lastMenuAct&&now-lastMenuTap<450)return;lastMenuTap=now;lastMenuAct=act;
+try{audio()}catch(e){}
+const fn={gacha:gachaUI,feed:feedUI,dex:dexUI,show:showUI,decor:decorUI,manage:manageUI,photo:photoUI,settings:settingsUI}[act];
+if(fn)try{fn()}catch(e){console.error(e);toast('開けなかった。もう一度押してね')}}
+$('#menu').addEventListener('click',e=>{const b=e.target.closest('#menu button[data-act]');if(!b)return;e.preventDefault();menuAction(b.dataset.act)});
+function setArea(id,saveIt=true){if(cur===id)return;cur=id;S.area=cur;spawn();if(window.preloadArea)preloadArea(cur);const nx=AREAS[areaIndex(cur)+1],pv=AREAS[areaIndex(cur)-1];if(nx&&window.preloadArea)preloadArea(nx.id);if(pv&&window.preloadArea)preloadArea(pv.id);if(saveIt)save();renderHead()}
 const save=()=>{S.last=Date.now();localStorage.setItem('aquarium-save-v1',JSON.stringify(S));renderHead()};
 const ownedList=()=>Object.keys(S.owned).filter(id=>S.owned[id]>0).map(byId).filter(Boolean);
 const capacity=()=>30+S.staff*10+S.decor.length*2, totalCount=()=>Object.values(S.owned).reduce((a,b)=>a+b,0);
@@ -13,25 +34,25 @@ function renderHead(){$('#nameBtn').innerHTML=realIcon('pencil')+'<span></span>'
 $('#status').innerHTML=`<span>幸福 ${Math.round(S.happy)}%｜水質 ${Math.round(S.water)}%｜来館 ${S.visitors}</span><span>図鑑 ${S.discovered.length}/143｜${totalCount()}/${capacity()}匹</span>`;
 document.querySelectorAll('#areas button').forEach(b=>b.classList.toggle('on',b.dataset.id===cur));}
 $('#areas').innerHTML=AREAS.map(a=>`<button data-id="${a.id}">${a.name}</button>`).join('');
-document.querySelectorAll('#areas button').forEach(b=>b.onclick=()=>{cur=b.dataset.id;S.area=cur;zoom=1;panX=panY=0;spawn();save();sfx(520)});
+document.querySelectorAll('#areas button').forEach(b=>b.onclick=()=>{walkTarget=areaIndex(b.dataset.id);zoom=1;panX=panY=0;sfx(520)});
 function resize(){const r=cv.parentElement.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);cv.width=r.width*d;cv.height=r.height*d;ctx.setTransform(d,0,0,d,0,0)}addEventListener('resize',resize);
 // idle income
 (function(){const sec=Math.min(8*3600,(Date.now()-(S.last||Date.now()))/1000),gain=Math.floor(sec/60)*(20+S.admission/40)*(1+S.decor.length*.05);if(gain>10){S.coins+=gain;setTimeout(()=>toast('放置収入 +'+gain+'コイン'),600)}})();
 function spawn(){entities=[];const list=ownedList().filter(s=>s.area===cur);const a=areaById(cur);
 list.forEach((sp,i)=>{const n=Math.min(S.owned[sp.id],sp.size<20?6:3);for(let k=0;k<n;k++){const depth=.25+Math.random()*.75;entities.push({sp,x:Math.random(),y:.25+Math.random()*.6,depth,dir:Math.random()<.5?-1:1,ph:Math.random()*9,mode:sp.land?'land':'water',timer:Math.random()*8})}});
 if(!entities.length)entities=[];bubbles=Array.from({length:35},()=>({x:Math.random(),y:Math.random(),r:1+Math.random()*3,s:.02+Math.random()*.05}));}
-spawn();
+spawn();if(window.preloadArea)preloadArea(cur);
 // audio: synth BGM + soft murmur noise + sfx, first tap enables
-let AC,master;function audio(){if(AC)return;AC=new(window.AudioContext||window.webkitAudioContext)();master=AC.createGain();master.gain.value=S.muted?0:S.volume;master.connect(AC.destination);
+let AC,master;function audio(){if(AC)return;try{AC=new(window.AudioContext||window.webkitAudioContext)();master=AC.createGain();master.gain.value=S.muted?0:S.volume;master.connect(AC.destination);
 const notes=[261.6,329.6,392,493.9,392,329.6];let i=0;setInterval(()=>{if(!AC||S.muted)return;const o=AC.createOscillator(),g=AC.createGain();o.type='sine';o.frequency.value=notes[i++%notes.length];g.gain.setValueAtTime(.035,AC.currentTime);g.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+2.4);o.connect(g).connect(master);o.start();o.stop(AC.currentTime+2.5)},2400);
 const len=AC.sampleRate*2,buf=AC.createBuffer(1,len,AC.sampleRate),d=buf.getChannelData(0);for(let j=0;j<len;j++)d[j]=(Math.random()*2-1)*.25;
-const src=AC.createBufferSource();src.buffer=buf;src.loop=true;const f=AC.createBiquadFilter();f.type='bandpass';f.frequency.value=500;const g=AC.createGain();g.gain.value=.012;src.connect(f).connect(g).connect(master);src.start();}
-addEventListener('pointerdown',()=>{audio();if(AC&&AC.state==='suspended')AC.resume()},{once:false});
+const src=AC.createBufferSource();src.buffer=buf;src.loop=true;const f=AC.createBiquadFilter();f.type='bandpass';f.frequency.value=500;const g=AC.createGain();g.gain.value=.012;src.connect(f).connect(g).connect(master);src.start();}catch(e){AC=null}}
+addEventListener('pointerdown',()=>{try{audio();if(AC&&AC.state==='suspended')AC.resume()}catch(e){}},{once:false});
 function sfx(fr=660,dur=.15){if(!AC||S.muted)return;const o=AC.createOscillator(),g=AC.createGain();o.frequency.value=fr;g.gain.setValueAtTime(.08,AC.currentTime);g.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+dur);o.connect(g).connect(master);o.start();o.stop(AC.currentTime+dur)}
 function cheer(){[523,659,784,1046].forEach((f,i)=>setTimeout(()=>sfx(f,.35),i*130))}
 // drawing helpers
 function rr(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r)}
-function fishShape(e,w,h,t){const sp=e.sp,p=palette(sp),depth=e.depth||.75;
+function fishShape(e,w,h,t){if(window.drawPhotoSprite&&drawPhotoSprite(e,w,h,t))return;const sp=e.sp,p=palette(sp),depth=e.depth||.75;
 ctx.save();ctx.scale(e.dir,1);const wag=Math.sin(t*4.2+e.ph),wag2=Math.sin(t*4.2+e.ph-1.1);
 const grad=bodyGrad(p,h,depth);
 function bodyPath(hh,pointed=0){ctx.beginPath();
@@ -280,25 +301,30 @@ ctx.restore()}
 
 let lastT=0;
 function draw(ts){requestAnimationFrame(draw);const t=ts/1000,dt=Math.min(.05,t-(lastT||t));lastT=t;const W=cv.clientWidth,H=cv.clientHeight;if(!W)return;if(cv.width!==W*Math.min(devicePixelRatio||1,2))resize();
+// pseudo open-world walk: drag to move through the connected hall
+walkX+=(walkTarget-walkX)*Math.min(1,dt*3.2);walking=Math.abs(walkTarget-walkX);
+const nearArea=AREAS[Math.max(0,Math.min(AREAS.length-1,Math.round(walkX)))];
+if(nearArea.id!==cur)setArea(nearArea.id);
 const a=areaById(cur),landH=a.land?H*a.land:0,waterY=landH;
 ctx.save();ctx.translate(W/2+panX,H/2+panY);ctx.scale(zoom,zoom);ctx.translate(-W/2,-H/2);
 // sky / land
 let g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,S.night?'#10243d':a.sky[0]);g.addColorStop(1,S.night?'#1b3a5c':a.sky[1]);ctx.fillStyle=g;ctx.fillRect(-W,-H,W*3,H*3);
-if(a.land){ctx.fillStyle=a.ground;ctx.beginPath();ctx.moveTo(-W,waterY);for(let x=-W;x<=W*2;x+=40)ctx.lineTo(x,waterY-18-Math.sin(x*.01+cur.length)*14-(cur==='antarctic'?35:0));ctx.lineTo(W*2,waterY+8);ctx.lineTo(-W,waterY+8);ctx.fill();
+const photoBg=window.drawPhotoBg&&drawPhotoBg(W,H,waterY,t,cur,a,walkX-Math.round(walkX));
+if(a.land&&!photoBg){ctx.fillStyle=a.ground;ctx.beginPath();ctx.moveTo(-W,waterY);for(let x=-W;x<=W*2;x+=40)ctx.lineTo(x,waterY-18-Math.sin(x*.01+cur.length)*14-(cur==='antarctic'?35:0));ctx.lineTo(W*2,waterY+8);ctx.lineTo(-W,waterY+8);ctx.fill();
 if(cur==='antarctic'){ctx.fillStyle='#ffffff';for(let i=0;i<5;i++){ctx.beginPath();ctx.moveTo(W*i/4-80,waterY);ctx.lineTo(W*i/4+40,waterY-H*.34);ctx.lineTo(W*i/4+170,waterY);ctx.fill()}}
 if(cur==='arctic'){ctx.fillStyle='#f4fbff';for(let i=0;i<7;i++){rr(W*i/6-30,waterY-16-(i%3)*8,110,24,12);ctx.fill()}}
 if(cur==='river'||cur==='fresh'){ctx.fillStyle='#2e7d4f';for(let i=0;i<9;i++){const x=W*i/8;ctx.fillRect(x,waterY-H*.22,8,H*.22);ctx.beginPath();ctx.arc(x+4,waterY-H*.25,34,0,7);ctx.fill()}}}
 // water
-g=ctx.createLinearGradient(0,waterY,0,H);g.addColorStop(0,a.water[0]);g.addColorStop(1,S.night?'#04101f':a.water[1]);ctx.globalAlpha=.96;ctx.fillStyle=g;ctx.fillRect(-W,waterY,W*3,H-waterY+H);ctx.globalAlpha=1;
+if(!photoBg){g=ctx.createLinearGradient(0,waterY,0,H);g.addColorStop(0,a.water[0]);g.addColorStop(1,S.night?'#04101f':a.water[1]);ctx.globalAlpha=.96;ctx.fillStyle=g;ctx.fillRect(-W,waterY,W*3,H-waterY+H);ctx.globalAlpha=1;}
 // light rays + depth haze
 if(cur!=='deep'){ctx.fillStyle='rgba(255,255,255,.10)';for(let i=0;i<5;i++){ctx.beginPath();const x=W*(.12+i*.2)+Math.sin(t*.3+i)*12;ctx.moveTo(x,waterY);ctx.lineTo(x+46,waterY);ctx.lineTo(x-30,H);ctx.lineTo(x-90,H);ctx.fill()}}
 else{for(let i=0;i<50;i++){ctx.fillStyle=`rgba(140,220,255,${.3+Math.sin(t*2+i)*.3})`;ctx.beginPath();ctx.arc((i*97)%W,waterY+((i*61)%Math.max(1,H-waterY)),1.8,0,7);ctx.fill()}}
 // ground / coral silhouettes
-ctx.fillStyle=cur==='coral'?'#d9b77c':a.ground;ctx.beginPath();ctx.ellipse(W/2,H+30,W*.75,90,0,Math.PI,0);ctx.fill();
-if(cur==='coral'){['#ff7f9e','#ff9f43','#c56cf0'].forEach((c,i)=>{ctx.strokeStyle=c;ctx.lineWidth=7;for(let k=0;k<6;k++){const x=W*(.08+i*.35+k*.035);ctx.beginPath();ctx.moveTo(x,H);ctx.quadraticCurveTo(x+18,H-55,x-8,H-95-k*7);ctx.stroke()}})}
+if(!photoBg){ctx.fillStyle=cur==='coral'?'#d9b77c':a.ground;ctx.beginPath();ctx.ellipse(W/2,H+30,W*.75,90,0,Math.PI,0);ctx.fill();}
+if(cur==='coral'&&!photoBg){['#ff7f9e','#ff9f43','#c56cf0'].forEach((c,i)=>{ctx.strokeStyle=c;ctx.lineWidth=7;for(let k=0;k<6;k++){const x=W*(.08+i*.35+k*.035);ctx.beginPath();ctx.moveTo(x,H);ctx.quadraticCurveTo(x+18,H-55,x-8,H-95-k*7);ctx.stroke()}})}
 drawBackdropDetails(W,H,waterY,t,cur,a);
 // decor (behind/front by y)
-S.decor.filter(d=>d.area===cur).forEach(d=>{const m=DECOR.find(x=>x.id===d.id);ctx.save();ctx.translate(d.x*W,d.y*H);ctx.scale(d.scale||1,d.scale||1);ctx.rotate(d.rot||0);drawDecorReal(m?m.name:'岩',t);ctx.restore()});
+S.decor.filter(d=>d.area===cur).forEach(d=>{const m=DECOR.find(x=>x.id===d.id);ctx.save();ctx.translate(d.x*W,d.y*H);ctx.scale(d.scale||1,d.scale||1);ctx.rotate(d.rot||0);if(!(window.drawPhotoDecor&&drawPhotoDecor(m?m.name:'岩',t)))drawDecorReal(m?m.name:'岩',t);ctx.restore()});
 // bubbles only in water
 ctx.strokeStyle='rgba(255,255,255,.65)';bubbles.forEach(b=>{b.y-=b.s*dt;if(b.y<0)b.y=1;const y=waterY+b.y*(H-waterY);ctx.beginPath();ctx.arc(b.x*W+Math.sin(t+b.x*9)*4,y,b.r,0,7);ctx.stroke()});
 // food only in water
@@ -313,7 +339,7 @@ if(sp.land){if(e.timer<0){e.mode=e.mode==='land'?'water':'land';e.timer=5+Math.r
  else{e.x+=e.dir*speed*dt*10;if(e.x<.05||e.x>.95)e.dir*=-1;e.y=Math.min(.92,(waterY+55)/H+Math.sin(t+e.ph)*.02)}}
 else if(sp.type==='garden_eel'){e.x=e.x;e.y=.96;e.dir=1}
 else{e.x+=e.dir*speed*dt*10;if(e.x<.04||e.x>.96)e.dir*=-1;const minY=(waterY+42)/H;e.y+=Math.sin(t*.7+e.ph)*.0007;e.y=Math.max(minY,Math.min(.9,e.y))}
-const x=e.x*W,y=e.y*H+(sp.land&&e.mode==='land'?-h*.45:Math.sin(t*2+e.ph)*4);
+const x=e.x*W-(walkX-areaIndex(cur))*W*.55,y=e.y*H+(sp.land&&e.mode==='land'?-h*.45:Math.sin(t*2+e.ph)*4);
 ctx.save();ctx.translate(x,y);ctx.globalAlpha=1; // never translucent
 ctx.shadowColor='rgba(0,0,0,.35)';ctx.shadowBlur=10*e.depth;ctx.shadowOffsetY=8*e.depth;
 if(e.depth<.45)ctx.filter='blur(1.2px) saturate(.75) brightness(1.05)';else if(e.depth>.85)ctx.filter='saturate(1.15)';
@@ -321,6 +347,26 @@ fishShape(e,w,h,t);ctx.restore()});
 if(!entities.length){ctx.fillStyle='#ffffffdd';ctx.font='bold 17px sans-serif';ctx.textAlign='center';ctx.fillText('このエリアは空きです。下のガチャで迎えよう',W/2,H*.55)}
 // visitors (realistic people outside glass)
 drawVisitorsReal(W,H,t);
+// aquarium hall: sign, floor reflection, walk minimap
+ctx.save();
+const bob=walking>.02?Math.sin(t*9)*3:0;
+ctx.fillStyle='rgba(6,32,52,.82)';rr(W*.5-118,14+bob*.3,236,40,12);ctx.fill();
+ctx.strokeStyle='rgba(255,255,255,.35)';ctx.stroke();
+ctx.fillStyle='#fff';ctx.font='bold 19px sans-serif';ctx.textAlign='center';
+ctx.fillText(a.name+(cur==='pacific'?' ・ ショープール':''),W*.5,41+bob*.3);
+ctx.font='11px sans-serif';ctx.fillStyle='#bfe6ff';ctx.fillText(a.desc,W*.5,52+bob*.3);
+// floor
+const fg=ctx.createLinearGradient(0,H-54,0,H);fg.addColorStop(0,'rgba(10,30,48,0)');fg.addColorStop(1,'rgba(8,24,40,.88)');
+ctx.fillStyle=fg;ctx.fillRect(0,H-54,W,54);
+ctx.strokeStyle='rgba(255,255,255,.20)';for(let i=0;i<7;i++){const fx=((i/6-(walkX%1)*.16)%1)*W;ctx.beginPath();ctx.moveTo(fx,H);ctx.lineTo(fx+(fx-W/2)*.25,H-52);ctx.stroke()}
+// minimap of connected hall
+AREAS.forEach((ar,i)=>{const mx=W*.5+(i-(AREAS.length-1)/2)*34,my=H-24;
+ ctx.fillStyle=i===areaIndex(cur)?'#ffb020':'rgba(255,255,255,.45)';
+ ctx.beginPath();ctx.arc(mx,my,i===areaIndex(cur)?7:4.5,0,7);ctx.fill();
+ if(i===areaIndex(cur)){ctx.fillStyle='#fff';ctx.font='bold 10px sans-serif';ctx.fillText(ar.name,mx,my-12)}});
+if(walking<=.02){ctx.fillStyle='rgba(255,255,255,.85)';ctx.font='12px sans-serif';
+ ctx.fillText('← ドラッグで館内を歩く ・ ピンチで水槽に近づく →',W*.5,H-62)}
+ctx.restore();
 // glass reflection
 const gg=ctx.createLinearGradient(0,0,W,H);gg.addColorStop(0,'rgba(255,255,255,.16)');gg.addColorStop(.35,'rgba(255,255,255,0)');gg.addColorStop(1,'rgba(255,255,255,.07)');ctx.fillStyle=gg;ctx.fillRect(0,0,W,H);const vg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.34,W/2,H/2,Math.max(W,H)*.78);vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,12,28,.34)');ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);ctx.fillStyle='rgba(255,255,255,.10)';ctx.beginPath();ctx.moveTo(W*.08,0);ctx.lineTo(W*.30,0);ctx.lineTo(W*.10,H);ctx.lineTo(-W*.04,H);ctx.closePath();ctx.fill();
 if(showAnim)drawShow(W,H,t);
@@ -351,13 +397,12 @@ dragDecor=[...S.decor].reverse().find(d=>d.area===cur&&Math.abs(d.x-x)<.09&&Math
 cv.addEventListener('pointermove',e=>{if(!pointers.has(e.pointerId))return;const old=pointers.get(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
 if(pointers.size===2){const p=[...pointers.values()],d=Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);if(pinchD)zoom=Math.max(1,Math.min(2.6,zoom*d/pinchD));pinchD=d;if(zoom===1)panX=panY=0}
 else if(dragDecor){const r=cv.getBoundingClientRect();dragDecor.x=(e.clientX-r.left)/r.width;dragDecor.y=(e.clientY-r.top)/r.height}
-else if(zoom>1){panX+=e.clientX-old.x;panY+=e.clientY-old.y}});
+else if(zoom>1){panX+=e.clientX-old.x;panY+=e.clientY-old.y}
+else{walkTarget=Math.max(0,Math.min(AREAS.length-1,walkTarget-(e.clientX-old.x)/cv.clientWidth*1.15))}});
 const endP=e=>{pointers.delete(e.pointerId);pinchD=0;if(dragDecor){dragDecor=null;save()}};
 cv.addEventListener('pointerup',endP);cv.addEventListener('pointercancel',endP);
 cv.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(1,Math.min(2.6,zoom*(e.deltaY<0?1.08:.92)));if(zoom===1)panX=panY=0},{passive:false});
-// modal UI
-const modal=$('#modal'),body=$('#sheetBody');
-function open(html){body.innerHTML=html;modal.hidden=false}function close(){modal.hidden=true}
+// modal UI (open/close and menu binding are defined near the top)
 $('#close').onclick=close;modal.addEventListener('click',e=>{if(e.target===modal)close()});
 const rarityName=r=>starIcons(r);document.querySelectorAll('[data-icon]').forEach(e=>e.innerHTML=realIcon(e.dataset.icon));$('#close').innerHTML=realIcon('close');
 function pick(pool,premium){let r=Math.random(),rar;if(premium){rar=r<.12?4:r<.45?3:2}else{rar=r<.03?4:r<.15?3:r<.45?2:1}
@@ -424,7 +469,7 @@ function toggleMute(){S.muted=!S.muted;if(master)master.gain.value=S.muted?0:S.v
 function resetGame(){if(confirm('本当にリセットしますか？')){localStorage.removeItem('aquarium-save-v1');location.reload()}}
 const tut=[['ようこそ','下のボタンで7つのエリアを切り替えます。'],['ガチャで集める','通常・エリア指定・プレミアムガチャで143種を集めよう。'],['来館者とコイン','来館者が増えるとコインが貯まります。飾りとショーで人気アップ。'],['餌とお世話','エリアごとに餌をあげて、水質と幸福を保とう。']];
 function tutorial(i){S.tutorial=1;save();open(`<h2>${tut[i][0]}（${i+1}/4）</h2><div class="tutorialWrap">${tutorialArt(i)}</div><p>${tut[i][1]}</p>${i<3?`<button class="btn" onclick="tutorial(${i+1})">次へ</button>`:`<button class="btn" onclick="close()">はじめる</button>`}<button class="btn alt" onclick="close()">スキップ</button>`)}
-document.querySelectorAll('#menu button').forEach(b=>b.onclick=()=>{audio();({gacha:gachaUI,feed:feedUI,dex:dexUI,show:showUI,decor:decorUI,manage:manageUI,photo:photoUI,settings:settingsUI})[b.dataset.act]()});
+// Bottom menu is bound by delegation near the top of this file.
 $('#nameBtn').onclick=settingsUI;$('#dayBtn').onclick=()=>{S.night=!S.night;save()};
 $('#soundBtn').onclick=()=>{audio();toggleMute();close()};
 // visitors / economy tick + speech
