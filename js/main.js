@@ -1432,7 +1432,13 @@ function drawCorridor(W,H,t){
  const tankOrder=[...zone.areas].sort((a,b)=>Math.abs(AREA_POS[b]-pos)-Math.abs(AREA_POS[a]-pos));
  tankOrder.forEach(i=>{const a=AREAS[i],side=slotSide(i),dim=tankDim(a.id);
   const zc=routeZ(AREA_POS[i]), baseY=fy+.55, topY=baseY+dim.h/100;
-  const depthM=dim.d/100, surfF=a.land?a.land:.07;
+  const depthM=dim.d/100;
+  // Land exhibits: put the physical waterline/shore at eye level
+  // (1.65m above the hall floor), not at a.land of a very tall window.
+  // The old fraction put Antarctic/Arctic shores ~2.5m up, so penguins
+  // and seals stood near the top of the glass while walking past.
+  // Fully aquatic tanks keep their surface near the top of the window.
+  const surfF=a.land?clamp((topY-(fy+1.65))/(dim.h/100),.30,.82):.07;
   // wider window for bigger tanks, but never past the hall end walls
   const halfLen=Math.max(1.55,Math.min(clamp(dim.w/100*.32,1.9,2.5),
    zc-(z0+.25),(z1-.25)-zc));
@@ -1462,7 +1468,7 @@ function drawCorridor(W,H,t){
   if(im&&im.complete&&im.naturalWidth){
    const strips=(window.__perfLevel||0)>=2?8:(window.__perfLevel||0)>=1?11:16;
    // align the photo's own waterline with the tank surface where known
-   const wl={river:.42,fresh:.37,arctic:.36}[a.id];
+   const wl={river:.42,fresh:.34,arctic:.36}[a.id];
    let srcY=0,srcH=im.naturalHeight;
    if(wl){const r=Math.min(1,wl/surfF,(1-wl)/(1-surfF));
     srcH=im.naturalHeight*r;srcY=wl*im.naturalHeight-surfF*srcH}
@@ -1607,21 +1613,67 @@ function drawCorridor(W,H,t){
           fMax=clamp(1-thickCm/(2*dim.d)-.04,.5,.95);
     let fBase=sp.size>250?.34+h2*.20:sp.size>70?.44+h2*.30:.54+h2*.34;
     if(bottomTypes.includes(sp.type))fBase=.34+h2*.44;
-    if(sp.land)fBase=lerp(.64+h2*.22,.28+h2*.20,landF); // shore is at back
+    // Shore is the back strip (f<shoreF), open water in front of it.
+    // Cross the bank edge only around the middle of the land/water
+    // transition, so the body is not standing on the shore plane while
+    // its height is still down in the water (or vice versa).
+    if(sp.land)fBase=lerp(.68+h2*.18,.34+h2*.16,smooth01(landF));
     let f=clamp(fBase+(sp.land||bottomTypes.includes(sp.type)?0
      :Math.sin(t*.11+phase)*.035)+(k%3-1)*.028,fMin,fMax);
-    // vertical layer by habitat, centre kept inside the water column
+    // Vertical layer by habitat. v is measured down the glass, so a
+    // larger v is lower. Fish used to be spread over the WHOLE column
+    // including right under the surface, which read as "everything is
+    // up at the top" in tall windows. Keep each type in its natural
+    // band of the water column (0 = surface, 1 = floor): big cruisers
+    // upper-middle but fully submerged, ordinary fish middle-to-lower,
+    // eels lower, rays just over the floor, bottom types on the floor.
+    const halfHV=hCm/(2*dim.h), waterSpan=1-surfF;
+    const layerV=layer=>surfF+waterSpan*layer;
     let vBase;
-    const landV=surfF-hCm/(2*dim.h);
-    const swimV=surfF+hCm/dim.h*(sp.type==='capybara'?.16:.34);
+    const landV=surfF-halfHV; // feet exactly on the shore plane
+    // Swimming land animals: back/head break the surface, most of the
+    // body below it (capybara sits a little higher than penguins/seals).
+    const swimV=surfF+(hCm/dim.h)*(sp.type==='capybara'?.22:.30);
     if(sp.land)vBase=lerp(swimV,landV,landF);
-    else if(bottomTypes.includes(sp.type))vBase=1-hCm/(2*dim.h);
-    else if(sp.type==='ray')vBase=.88-hCm/(2*dim.h);
-    else{const minV=surfF+hCm/(2*dim.h)+.02,maxV=1-hCm/(2*dim.h)-.02;
-     vBase=maxV>minV?lerp(minV,maxV,h3):(surfF+1)/2}
+    else if(bottomTypes.includes(sp.type))vBase=1-halfHV; // on the floor
+    else if(sp.type==='ray')vBase=layerV(.86)-halfHV*.4;
+    else{
+     // Band by real centre height above the hall floor, not only by
+     // fraction of the water column: in the 4m Pacific window a
+     // "middle" fraction still put most fish well above eye level.
+     // Ordinary fish now cruise around/below eye height (1.62m),
+     // big cruisers a little higher, eels low. The clamp below still
+     // keeps the whole body under the surface and off the floor.
+     const yBand=(sp.type==='jelly')?[1.55,2.05]
+      :(sp.type==='dolphin'||sp.type==='orca'||sp.type==='whale'
+        ||sp.type==='shark'||sp.type==='turtle')?[1.75,2.35]
+      :(sp.type==='eel'||sp.type==='salamander')?[.85,1.15]
+      :(sp.type==='discus'||sp.type==='seahorse')?[1.15,1.65]
+      :sp.size<25?[1.05,1.55]:[1.15,1.80];
+     // In shallow land exhibits, also stay a clear margin under the
+     // 1.65m waterline instead of crowding just beneath the surface.
+     const surfY=topY-surfF*(dim.h/100);
+     const centreY=Math.min(fy+lerp(yBand[0],yBand[1],h3),surfY-.30);
+     vBase=(topY-centreY)/(dim.h/100)}
     const bobV=sp.land||bottomTypes.includes(sp.type)?0
-     :Math.sin(t*.6+phase)*.008;
-    const v=clamp(vBase+bobV+(k%2?.014:-.014),.02,.995);
+     :Math.sin(t*.6+phase)*.006;
+    let v=vBase+bobV+(sp.land||bottomTypes.includes(sp.type)?0
+     :(k%2?.010:-.010));
+    if(sp.land){
+     // Never sink through the shore or float above it in land mode;
+     // in swim mode keep the belly off the floor where the body fits.
+     const floorV=1-halfHV-.01;
+     v=landF>=.98?landV:clamp(v,Math.min(swimV,landV)-.01,
+       Math.max(floorV,swimV));
+    }else if(bottomTypes.includes(sp.type)){
+     v=1-halfHV; // exact floor contact, no bob/offset
+    }else{
+     // Whole body inside the water: top below the surface, belly
+     // above the floor. Bodies taller than the water column centre
+     // in it instead of poking out of the top of the tank.
+     const minV=surfF+halfHV+.015,maxV=1-halfHV-.015;
+     v=maxV>minV?clamp(v,minV,maxV):(surfF+1)/2;
+    }
     // swim along the tank axis at a natural pace; centre range leaves
     // room for the whole body, and the body foreshortens while turning
     const winCm=halfLen*200;
@@ -1698,11 +1750,13 @@ function drawCorridor(W,H,t){
    ctx.fillStyle=ice?'rgba(226,244,252,.88)':'rgba(4,26,40,.58)';
    ctx.beginPath();ctx.ellipse(s[0],s[1],.40*s[2],(ice?.34:.52)*s[2],0,Math.PI,0);ctx.fill();
    if(!ice&&a.id!=='deep'){ctx.strokeStyle='rgba(4,26,40,.52)';ctx.lineCap='round';
+    // kelp stays below the surface even in the shallower land exhibits
+    const kelpH=Math.min(1.25,(1-surfF)*(dim.h/100)*.82);
     for(let j=0;j<4;j++){ctx.lineWidth=Math.max(1.6,.035*s[2]);
      const bx=s[0]+(j-1.5)*.13*s[2];
      ctx.beginPath();ctx.moveTo(bx,s[1]);
-     ctx.quadraticCurveTo(bx+Math.sin(t*1.3+j+k*3)*.05*s[2],s[1]-.8*s[2],
-      bx+Math.sin(t*1.1+j*2)*.08*s[2],s[1]-1.25*s[2]);ctx.stroke()}}});
+     ctx.quadraticCurveTo(bx+Math.sin(t*1.3+j+k*3)*.05*s[2],s[1]-kelpH*.64*s[2],
+      bx+Math.sin(t*1.1+j*2)*.08*s[2],s[1]-kelpH*s[2]);ctx.stroke()}}});
   // glass sheen + reflected ceiling lights, sweeping as you walk / look
   const sheenX=W*(.30+((pos-AREA_POS[i])*.35-yawE*.55));
   const sg=ctx.createLinearGradient(sheenX,0,sheenX+W*.32,H);
