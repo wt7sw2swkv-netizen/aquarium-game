@@ -1,11 +1,16 @@
-const $=s=>document.querySelector(s), cv=$('#tank'), ctx=cv.getContext('2d');
+const $=s=>document.querySelector(s), cv=$('#tank');
+// alpha:false lets the compositor skip blending the full-screen canvas;
+// desynchronized cuts input-to-photon latency on supporting browsers.
+let ctx=cv.getContext('2d',{alpha:false,desynchronized:true});
+ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='medium';
 const AREAS=window.AREAS, SPECIES=window.SPECIES, DECOR=window.DECOR;
 // Fallbacks so a stale/mixed cache can never leave the bottom menu dead.
 window.realIcon=window.realIcon||(()=> '');window.starIcons=window.starIcons||(r=>'');
 window.speciesArt=window.speciesArt||(()=> '');window.decorIcon=window.decorIcon||(()=> '');window.tutorialArt=window.tutorialArt||(()=> '');
 if(typeof palette==='undefined')window.palette=()=>({top:'#2a6a9e',mid:'#5a96bd',belly:'#eef8ff',fin:'#3a729e'});
 ['drawBackdropDetails','drawVisitorsReal','drawFoodReal','drawDecorReal'].forEach(k=>{if(typeof window[k]!=='function')window[k]=()=>{}});
-const byId=id=>SPECIES.find(s=>s.id===id), areaById=id=>AREAS.find(a=>a.id===id);
+const _spMap=new Map(SPECIES.map(s=>[s.id,s])),_arMap=new Map(AREAS.map(a=>[a.id,a]));
+const byId=id=>_spMap.get(id), areaById=id=>_arMap.get(id);
 let S; try{S=JSON.parse(localStorage.getItem('aquarium-save-v1'))}catch(e){}
 if(!S||S.v!==1){S={v:1,name:'マイ水族館',coins:8000,area:'coral',owned:{},levels:{},discovered:[],decor:[],admission:800,staff:1,full:{},water:100,happy:70,visitors:0,last:Date.now(),night:false,volume:.8,muted:false,tutorial:0,pity:0,claimed:[]};
 ['coral-0','coral-6','pacific-10','antarctic-1','fresh-0'].forEach(id=>{S.owned[id]=1;S.discovered.push(id)});}
@@ -28,7 +33,10 @@ S.decor=S.decor.filter(d=>d&&DECOR.some(x=>x.id===d.id)&&AREAS.some(a=>a.id===d.
  .map(d=>({id:d.id,area:d.area,x:_num(d.x,.5,.03,.97),y:_num(d.y,.78,.05,.97),
   scale:_num(d.scale,1,.4,2),rot:_num(d.rot,0,-6.3,6.3)}));
 const escHtml=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const calmMotion=()=>!!S.calm||(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
+let _reducedMotion=false;
+try{const _mq=matchMedia('(prefers-reduced-motion: reduce)');_reducedMotion=_mq.matches;
+ _mq.addEventListener&&_mq.addEventListener('change',e=>_reducedMotion=e.matches)}catch(e){}
+const calmMotion=()=>!!S.calm||_reducedMotion;
 let cur=S.area, entities=[], foods=[], bubbles=[], showAnim=null, dragDecor=null;
 // First-person state. Two modes:
 //  'walk' = corridor with tanks on BOTH sides; pos = position along the corridor
@@ -132,8 +140,12 @@ const areaIndex=id=>AREAS.findIndex(a=>a.id===id);
 // One bench opposite each tank (same spots the corridor drawing uses) plus
 // a lobby bench. Sitting lowers the eye to seat height and turns you to
 // face the tank; standing restores your exact previous spot and heading.
-const BENCHES=AREA_POS.map((rp,i)=>({area:i,rp:rp+2.75/4.2,x:-slotSide(i)*1.85,z:routeZ(rp)+2.75,side:slotSide(i)}));
-BENCHES.push({area:-1,rp:-3.3/4.2,x:-1.7,z:-3.3,side:1});
+// Bench sits OPPOSITE the tank centre (same route position, other wall),
+// so sitting faces the glass front-on with the fish in view. (It used to
+// sit 2.75m past the tank, so you faced the wall and the name plate.)
+const BENCHES=AREA_POS.map((rp,i)=>({area:i,rp,x:-slotSide(i)*1.85,
+ z:routeZ(rp),side:slotSide(i),
+ tx:slotSide(i)*2.1,tz:routeZ(rp)})); // target: centre of that tank's glass
 let sitting=false,sitF=0,sitReturn=null,sitBench=null;
 function nearestBench(){if(mode!=='walk')return null;
  const camX=lat*1.55,camZ=routeZ(pos);let best=null,bd=1e9;
@@ -141,16 +153,25 @@ function nearestBench(){if(mode!=='walk')return null;
  return bd<2.1?best:null}
 function sitDown(b){if(!b||sitting)return;sitting=true;sitBench=b;
  sitReturn={pos,lat,yaw:yawTarget,pitch:pitchTarget};
- autoZ=null;velZ=0;velLat=0;
- yawTarget=b.side*1.38;pitchTarget=.06;sfx(392,.25);
+ autoZ=null;velZ=0;velLat=0;turnYaw=0;
+ // Face the tank centre exactly from the seated eye position.
+ const seatX=clamp(b.x/1.55,-.84,.84)*1.55,seatZ=b.z;
+ const dx=b.tx-seatX,dz=b.tz-seatZ;
+ yawTarget=Math.atan2(dx,dz);
+ const dim=tankDim(AREAS[b.area].id),floorY=zoneAt(b.rp).floorY;
+ const tankCY=floorY+.55+dim.h/200,seatedEyeY=floorY+1.12;
+ pitchTarget=Math.atan2(tankCY-seatedEyeY,Math.hypot(dx,dz));
+ sfx(392,.25);
  const sb=$('#sitBtn');if(sb)sb.textContent='立つ';toast('座った')}
 function standUp(){if(!sitting)return;sitting=false;
  if(sitReturn){pos=sitReturn.pos;lat=sitReturn.lat;yawTarget=sitReturn.yaw;pitchTarget=sitReturn.pitch}
  sitReturn=null;sitBench=null;velZ=0;velLat=0;sfx(520,.2);
  const sb=$('#sitBtn');if(sb)sb.textContent='座る'}
+let _sitBtnState='';
 function syncSitBtn(){const sb=$('#sitBtn');if(!sb)return;
- sb.hidden=!(sitting||nearestBench());
- sb.textContent=sitting?'立つ':'座る'}
+ const st=sitting?'stand':nearestBench()?'sit':'hide';
+ if(st===_sitBtnState)return;_sitBtnState=st; // no DOM writes on steady frames
+ sb.hidden=st==='hide';sb.textContent=st==='stand'?'立つ':'座る'}
 // Modal + bottom-menu binding first, before any drawing/audio code can fail.
 const modal=$('#modal'),body=$('#sheetBody');
 // NOTE: never name these open/close. Inline onclick="close()" resolves
@@ -192,24 +213,59 @@ function setArea(id,saveIt=true){if(cur===id)return;cur=id;S.area=cur;spawn();
  const idle=window.requestIdleCallback||(f=>setTimeout(f,600));
  idle(()=>{if(nx&&window.preloadArea)preloadArea(nx.id);if(pv&&window.preloadArea)preloadArea(pv.id)},{timeout:2500});
  if(saveIt)save();renderHead()}
-const save=()=>{S.last=Date.now();try{localStorage.setItem('aquarium-save-v1',JSON.stringify(S))}catch(e){}renderHead()};
-const ownedList=()=>Object.keys(S.owned).filter(id=>S.owned[id]>0).map(byId).filter(Boolean);
+let _ownedCache=null,_ownedByArea=null,_decorCache=null;
+function invalidateOwned(){_ownedCache=null;_ownedByArea=null;_decorCache=null;
+ window.__ownedForPreload=S.owned}
+const save=()=>{S.last=Date.now();invalidateOwned();
+ try{localStorage.setItem('aquarium-save-v1',JSON.stringify(S))}catch(e){}renderHead()};
+const ownedList=()=>{if(!_ownedCache)_ownedCache=Object.keys(S.owned)
+ .filter(id=>S.owned[id]>0).map(byId).filter(Boolean);return _ownedCache};
+const ownedInArea=id=>{if(!_ownedByArea){_ownedByArea={};
+  ownedList().forEach(sp=>{(_ownedByArea[sp.area]=_ownedByArea[sp.area]||[]).push(sp)})}
+ return _ownedByArea[id]||[]};
+const decorInArea=id=>{if(!_decorCache||_decorCache.id!==id)
+ _decorCache={id,list:S.decor.filter(d=>d.area===id)};return _decorCache.list};
 const capacity=()=>30+S.staff*10+S.decor.length*2, totalCount=()=>Object.values(S.owned).reduce((a,b)=>a+b,0);
 function toast(t){const e=$('#toast');e.textContent=t;e.style.opacity=1;setTimeout(()=>e.style.opacity=0,2200)}
-function renderHead(){$('#nameBtn').innerHTML=realIcon('pencil')+'<span></span>';$('#nameBtn span').textContent=S.name;$('#coins').innerHTML=realIcon('coin')+'<span>'+Math.floor(S.coins).toLocaleString()+'</span>';$('#dayBtn').textContent=S.night?'昼':'夜';$('#soundBtn').innerHTML=realIcon(S.muted?'mute':'sound');
-$('#status').innerHTML=`<span>幸福 ${Math.round(S.happy)}%｜水質 ${Math.round(S.water)}%｜来館 ${S.visitors}</span><span>図鑑 ${S.discovered.length}/143｜${totalCount()}/${capacity()}匹</span>`;
-document.querySelectorAll('#areas button').forEach(b=>b.classList.toggle('on',b.dataset.id===cur));}
+let _headSig='';
+function renderHead(){const sig=[S.name,Math.floor(S.coins),S.night,S.muted,
+ Math.round(S.happy),Math.round(S.water),S.visitors,S.discovered.length,
+ totalCount(),capacity(),cur].join('|');
+ if(sig===_headSig)return;_headSig=sig; // skip innerHTML churn when unchanged
+ $('#nameBtn').innerHTML=realIcon('pencil')+'<span></span>';$('#nameBtn span').textContent=S.name;$('#coins').innerHTML=realIcon('coin')+'<span>'+Math.floor(S.coins).toLocaleString()+'</span>';$('#dayBtn').textContent=S.night?'昼':'夜';$('#soundBtn').innerHTML=realIcon(S.muted?'mute':'sound');
+ $('#status').innerHTML=`<span>幸福 ${Math.round(S.happy)}%｜水質 ${Math.round(S.water)}%｜来館 ${S.visitors}</span><span>図鑑 ${S.discovered.length}/143｜${totalCount()}/${capacity()}匹</span>`;
+ document.querySelectorAll('#areas button').forEach(b=>b.classList.toggle('on',b.dataset.id===cur));}
 $('#areas').innerHTML=AREAS.map(a=>`<button data-id="${a.id}">${a.name}</button>`).join('');
 document.querySelectorAll('#areas button').forEach(b=>b.onclick=()=>{const i=areaIndex(b.dataset.id);sfx(520);if(sitting)standUp();
  if(mode==='view'){setArea(b.dataset.id);walkX=AREA_POS[i];approachTarget=.5;yawTarget=0}
  else{autoZ=AREA_POS[i]-.15;yawTarget=Math.abs(autoZ-pos)>.8?(autoZ>pos?0:Math.PI):slotSide(i)*.55}});
-let qualityDpr=Math.min(devicePixelRatio||1,2),frameMsAvg=16,qualityCooldown=0;
+// Adaptive quality: start a touch under full DPR (big pixel saving on
+// iPhone, near-invisible), step down quickly if draw time runs long,
+// recover slowly. __perfLevel also trims particles/detail in helpers.
+let qualityDpr=Math.min(devicePixelRatio||1,1.75),drawMsAvg=8,frameCount=0,qualityHold=0;
+window.__perfLevel=0;
+let viewW=0,viewH=0;
 function resize(){const r=cv.parentElement.getBoundingClientRect(),d=qualityDpr;
- cv.width=Math.max(1,Math.round(r.width*d));cv.height=Math.max(1,Math.round(r.height*d));ctx.setTransform(d,0,0,d,0,0)}
+ viewW=r.width;viewH=r.height;
+ const w=Math.max(1,Math.round(r.width*d)),h=Math.max(1,Math.round(r.height*d));
+ if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
+ ctx.setTransform(d,0,0,d,0,0);ctx.imageSmoothingQuality='medium'}
 addEventListener('resize',resize);addEventListener('orientationchange',()=>setTimeout(resize,120));
+let frameMsAvg=16;
+function adaptQuality(drawMs,intervalMs){drawMsAvg=drawMsAvg*.88+Math.min(60,drawMs)*.12;
+ if(intervalMs>0&&intervalMs<100)frameMsAvg=frameMsAvg*.9+intervalMs*.1;
+ if(++frameCount<40||qualityHold>0){qualityHold--;return}
+ frameCount=0;
+ const maxDpr=Math.min(devicePixelRatio||1,2);
+ if((drawMsAvg>13||(frameMsAvg>24&&drawMsAvg>7))&&qualityDpr>1){ // cannot hold 60fps: shed pixels first
+  qualityDpr=Math.max(1,qualityDpr-.25);qualityHold=3;
+  window.__perfLevel=qualityDpr<=1.25?2:1;resize()}
+ else if(drawMsAvg<6.5&&frameMsAvg<19&&qualityDpr<maxDpr){
+  qualityDpr=Math.min(maxDpr,qualityDpr+.25);qualityHold=6;
+  window.__perfLevel=qualityDpr>=1.6?0:1;resize()}}
 // idle income
 (function(){const sec=Math.min(8*3600,(Date.now()-(S.last||Date.now()))/1000),gain=Math.floor(sec/60)*(20+S.admission/40)*(1+S.decor.length*.05);if(gain>10){S.coins+=gain;setTimeout(()=>toast('放置収入 +'+gain+'コイン'),600)}})();
-function spawn(){entities=[];const list=ownedList().filter(s=>s.area===cur);const a=areaById(cur);
+function spawn(){invalidateOwned();entities=[];const list=ownedInArea(cur);const a=areaById(cur);
 list.forEach((sp,i)=>{const n=Math.min(S.owned[sp.id],sp.size<20?6:3);
  // Species-typical layer: bottom dwellers hug the sand, jellyfish drift
  // mid-water, small fish school at one shared depth/heading per species.
@@ -222,6 +278,7 @@ list.forEach((sp,i)=>{const n=Math.min(S.owned[sp.id],sp.size<20?6:3);
    depth:schooling?schoolDepth+(k%3)*.04:.25+Math.random()*.75,
    dir:schooling?schoolDir:(Math.random()<.5?-1:1),ph:Math.random()*9,
    mode:sp.land?'land':'water',landF:sp.land?1:0,timer:4+Math.random()*8})}});
+entities.sort((x,y)=>x.depth-y.depth); // depth is static: sort once, not per frame
 bubbles=Array.from({length:cur==='deep'?12:30},()=>({x:Math.random(),y:Math.random(),r:.8+Math.random()*2.6,s:.015+Math.random()*.04}));}
 spawn();if(window.preloadArea)preloadArea(cur);
 // audio: synth BGM + soft murmur noise + sfx, first tap enables
@@ -237,6 +294,13 @@ function sfx(fr=660,dur=.15){if(!AC||S.muted)return;const o=AC.createOscillator(
 function cheer(){[523,659,784,1046].forEach((f,i)=>setTimeout(()=>sfx(f,.35),i*130))}
 // drawing helpers
 function rr(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r)}
+let _glowCv=null;
+function drawGlow(x,y,r,alpha){ // cached radial glow: no gradient alloc per light/frame
+ if(!_glowCv){_glowCv=document.createElement('canvas');_glowCv.width=_glowCv.height=128;
+  const g=_glowCv.getContext('2d'),gr=g.createRadialGradient(64,64,2,64,64,64);
+  gr.addColorStop(0,'rgba(255,220,160,.55)');gr.addColorStop(1,'rgba(255,220,160,0)');
+  g.fillStyle=gr;g.fillRect(0,0,128,128)}
+ const pa=ctx.globalAlpha;ctx.globalAlpha=alpha;ctx.drawImage(_glowCv,x-r,y-r,r*2,r*2);ctx.globalAlpha=pa}
 function fishShape(e,w,h,t){if(window.drawPhotoSprite&&drawPhotoSprite(e,w,h,t))return;const sp=e.sp,p=palette(sp),depth=e.depth||.75;
 ctx.save();ctx.scale(e.dir,1);const wf=wagFreq(sp,e.mode),wag=Math.sin(t*wf+e.ph),wag2=Math.sin(t*wf+e.ph-1.1);
 const grad=bodyGrad(p,h,depth);
@@ -576,7 +640,7 @@ function updateMovement(dt){
   if(step!==lastStep){lastStep=step;
    const sd=stairFrac(pos)*STAIR_RUN;
    footstep(false,onSt,onSt&&sd>2.34&&sd<3.33)}}
- syncSitBtn();
+ if((updateMovement._f=(updateMovement._f||0)+1)%4===0||sitting)syncSitBtn();
  yaw=wrapYaw(yaw+wrapYaw(yawTarget-yaw)*Math.min(1,dt*9));
  pitch+=(pitchTarget-pitch)*Math.min(1,dt*8);
  turnYaw*=Math.pow(.22,dt); // corner turn settles into the new corridor
@@ -617,7 +681,13 @@ function drawCorridor(W,H,t){
     clipped.push([a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,NEAR])}}
   return clipped}
  function poly(pts,fill,stroke,lw){const c=clipCam(pts);if(c.length<3)return null;
-  const s=c.map(projC);ctx.beginPath();ctx.moveTo(s[0][0],s[0][1]);
+  const s=c.map(projC);
+  // frustum cull: skip rasterizing planes entirely off-screen
+  let mnx=1e9,mxx=-1e9,mny=1e9,mxy=-1e9;
+  for(const p of s){if(p[0]<mnx)mnx=p[0];if(p[0]>mxx)mxx=p[0];
+   if(p[1]<mny)mny=p[1];if(p[1]>mxy)mxy=p[1]}
+  if(mxx<-40||mnx>W+40||mxy<-40||mny>H+40)return s;
+  ctx.beginPath();ctx.moveTo(s[0][0],s[0][1]);
   s.slice(1).forEach(p=>ctx.lineTo(p[0],p[1]));ctx.closePath();
   if(fill){ctx.fillStyle=fill;ctx.fill()}
   if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw||1.4;ctx.lineJoin='round';ctx.stroke()}
@@ -626,7 +696,10 @@ function drawCorridor(W,H,t){
   if(ca[2]<NEAR&&cb[2]<NEAR)return;
   if(ca[2]<NEAR){const f=(NEAR-ca[2])/(cb[2]-ca[2]);ca=[ca[0]+(cb[0]-ca[0])*f,ca[1]+(cb[1]-ca[1])*f,NEAR]}
   if(cb[2]<NEAR){const f=(NEAR-cb[2])/(ca[2]-cb[2]);cb=[cb[0]+(ca[0]-cb[0])*f,cb[1]+(ca[1]-cb[1])*f,NEAR]}
-  const A=projC(ca),B=projC(cb);ctx.strokeStyle=style;ctx.lineWidth=lw||1.4;ctx.lineCap='round';
+  const A=projC(ca),B=projC(cb);
+  if(Math.max(A[0],B[0])<-30||Math.min(A[0],B[0])>W+30||
+     Math.max(A[1],B[1])<-30||Math.min(A[1],B[1])>H+30)return;
+  ctx.strokeStyle=style;ctx.lineWidth=lw||1.4;ctx.lineCap='round';
   ctx.beginPath();ctx.moveTo(A[0],A[1]);ctx.lineTo(B[0],B[1]);ctx.stroke()}
  const lerp3=(A,B,f)=>[A[0]+(B[0]-A[0])*f,A[1]+(B[1]-A[1])*f,A[2]+(B[2]-A[2])*f];
  // ===== hall shell: real planes/materials, both directions (360 view) =====
@@ -637,10 +710,11 @@ function drawCorridor(W,H,t){
  const wallX=zone.id==='A'?3.05:2.65;
  const sz0=routeZ(3.82), sz1=routeZ(4.48);
  // stair tread layout shared by geometry below
- const stairSegs=[];
- for(let i=0;i<9;i++)stairSegs.push({z:sz0+i*.26,d:.26,h:(i+1)*.16,flight:1});
- stairSegs.push({z:sz0+2.34,d:.99,h:1.6,landing:true});
- for(let i=0;i<9;i++)stairSegs.push({z:sz0+3.33+i*.26,d:.26,h:(11+i)*.16,flight:2});
+ const stairSegs=drawCorridor._segs||(drawCorridor._segs=(()=>{const a=[];
+  for(let i=0;i<9;i++)a.push({z:sz0+i*.26,d:.26,h:(i+1)*.16,flight:1});
+  a.push({z:sz0+2.34,d:.99,h:1.6,landing:true});
+  for(let i=0;i<9;i++)a.push({z:sz0+3.33+i*.26,d:.26,h:(11+i)*.16,flight:2});
+  return a})());
  const stairProfileY=z=>{ // foot height of the stair surface at world z
   if(z<=sz0)return 0;if(z>=sz1)return 3.2;
   const seg=stairSegs.find(q=>z>=q.z&&z<q.z+q.d);return seg?seg.h:3.2};
@@ -681,9 +755,7 @@ function drawCorridor(W,H,t){
    // wall lights washing the treads
    for(let z=sz0+.65;z<sz1;z+=1.3){
     const y=stairProfileY(z),c=proj([side*(wallX-.06),y+2.05,z]);
-    if(c){const halo=ctx.createRadialGradient(c[0],c[1],1,c[0],c[1],.62*c[2]);
-     halo.addColorStop(0,'rgba(255,218,155,.40)');halo.addColorStop(1,'rgba(255,218,155,0)');
-     ctx.fillStyle=halo;ctx.beginPath();ctx.arc(c[0],c[1],.62*c[2],0,7);ctx.fill();
+    if(c){drawGlow(c[0],c[1],.62*c[2],.8);
      ctx.fillStyle='rgba(255,232,180,.98)';ctx.beginPath();
      ctx.arc(c[0],c[1],Math.max(1.4,.038*c[2]),0,7);ctx.fill()}}
   });
@@ -706,11 +778,12 @@ function drawCorridor(W,H,t){
   const fg=ctx.createLinearGradient(0,vy,0,H);fg.addColorStop(0,'#1d4a6a');fg.addColorStop(1,'#040d18');
   floorSlab(z0,z1,fy,fg);
   // checker stone tiles (subtle) + grout, scrolling under your feet
-  for(let z=Math.floor(z0/1.05)*1.05,row=0;z<z1;z+=1.05,row++){
+  const tileZ0=Math.max(z0,camZ-13),tileZ1=Math.min(z1,camZ+13);
+  for(let z=Math.floor(tileZ0/1.05)*1.05,row=Math.floor(tileZ0/1.05);z<tileZ1;z+=1.05,row++){
    for(let col=0;col<6;col++){if((row+col)%2)continue;
     const x0=-wallX+col*(wallX*2/6),x1=x0+wallX*2/6;
-    poly([[x0,fy+.006,Math.max(z,z0)],[x1,fy+.006,Math.max(z,z0)],
-          [x1,fy+.006,Math.min(z+1.05,z1)],[x0,fy+.006,Math.min(z+1.05,z1)]],
+    poly([[x0,fy+.006,Math.max(z,tileZ0)],[x1,fy+.006,Math.max(z,tileZ0)],
+          [x1,fy+.006,Math.min(z+1.05,tileZ1)],[x0,fy+.006,Math.min(z+1.05,tileZ1)]],
      'rgba(190,225,250,.055)')}}
   for(let z=Math.ceil(z0/1.05)*1.05;z<z1;z+=1.05)
    line3([-wallX,fy+.012,z],[wallX,fy+.012,z],'rgba(205,235,252,.20)',1.3);
@@ -739,9 +812,7 @@ function drawCorridor(W,H,t){
      'rgba(10,36,56,.9)','rgba(201,163,92,.28)',1.1);
     line3([x,ceilY-.20,z-.75],[x,ceilY-.20,z+.75],'rgba(255,232,180,.9)',3.4);
     const c=proj([x,ceilY-.25,z]);
-    if(c){const halo=ctx.createRadialGradient(c[0],c[1],2,c[0],c[1],W*.30*c[2]/220);
-     halo.addColorStop(0,'rgba(255,220,160,.15)');halo.addColorStop(1,'rgba(255,220,160,0)');
-     ctx.fillStyle=halo;ctx.fillRect(c[0]-W*.3,c[1]-H*.16,W*.6,H*.32)}
+    if(c){drawGlow(c[0],c[1],W*.30*c[2]/220,.32)}
     const pool=proj([x,fy+.015,z]);
     if(pool){const pg=ctx.createRadialGradient(pool[0],pool[1],2,pool[0],pool[1],1.05*pool[2]);
      pg.addColorStop(0,'rgba(255,226,170,.13)');pg.addColorStop(1,'rgba(255,226,170,0)');
@@ -914,6 +985,10 @@ function drawCorridor(W,H,t){
   const glassQuad=[glassPt(0,0),glassPt(1,0),glassPt(1,1),glassPt(0,1)];
   const glassScreen=clipCam(glassQuad).map(projC);
   if(glassScreen.length>=3)tankQuads.push({areaId:a.id,pts:glassScreen.map(p=>[p[0],p[1]])});
+  // whole tank off-screen (behind you / past the corner): skip its interior
+  const gxs=glassScreen.map(p=>p[0]),gys=glassScreen.map(p=>p[1]);
+  const gb={x0:Math.min(...gxs),x1:Math.max(...gxs),y0:Math.min(...gys),y1:Math.max(...gys)};
+  if(glassScreen.length<3||gb.x1<-30||gb.x0>W+30||gb.y1<-30||gb.y0>H+30)return;
   // wall reveal / jamb from hall wall to the protruding glass edge
   poly([[side*wallX,fy,zc-2.0],[side*1.82,fy,zc-2.0],[side*1.82,ceilY,zc-2.0],[side*wallX,ceilY,zc-2.0]],
    '#0a2a46','rgba(201,163,92,.35)',1.4);
@@ -922,20 +997,19 @@ function drawCorridor(W,H,t){
   const gc=clipCam(glassQuad);
   if(gc.length>=3){const gs=gc.map(projC);ctx.beginPath();ctx.moveTo(gs[0][0],gs[0][1]);
    gs.slice(1).forEach(p=>ctx.lineTo(p[0],p[1]));ctx.closePath();ctx.clip()}
-  let wg2=ctx.createLinearGradient(0,0,0,H);wg2.addColorStop(0,a.water[0]);wg2.addColorStop(1,a.water[1]);
-  ctx.fillStyle=wg2;ctx.fillRect(0,0,W,H);
+  ctx.fillStyle=a.water[1];ctx.fillRect(gb.x0,gb.y0,gb.x1-gb.x0,gb.y1-gb.y0);
   // back wall photo, slice-warped onto the back plane
   const im=window.areaBgImg?areaBgImg(a.id):null;
   if(im&&im.complete&&im.naturalWidth){
-   const strips=16;ctx.filter='brightness(.95) saturate(.98)';
+   const strips=(window.__perfLevel||0)>=2?8:(window.__perfLevel||0)>=1?11:16;
    for(let k=0;k<strips;k++){const u0=k/strips,u1=(k+1)/strips;
     const T0=proj(backPt(u0,0)),T1=proj(backPt(u1,0)),B0=proj(backPt(u0,1));
     if(!T0||!T1||!B0)continue;
+    if(Math.max(T0[0],T1[0])<-20||Math.min(T0[0],T1[0])>W+20)continue;
     const srcW=im.naturalWidth*.92,srcX=im.naturalWidth*.04;
     ctx.drawImage(im,srcX+srcW*u0,0,srcW/strips+1,im.naturalHeight,
      Math.min(T0[0],T1[0])-.8,Math.min(T0[1],T1[1])-.8,
      Math.abs(T1[0]-T0[0])+1.6,Math.abs(B0[1]-T0[1])+1.6)}
-   ctx.filter='none';
    ctx.fillStyle=a.id==='deep'?'rgba(4,20,44,.30)':'rgba(24,96,160,.24)';
    poly([backPt(0,0),backPt(1,0),backPt(1,1),backPt(0,1)],ctx.fillStyle)}
   // inner walls / ceiling / floor connecting glass to back wall
@@ -975,7 +1049,7 @@ function drawCorridor(W,H,t){
    ctx.fillStyle='rgba(190,235,250,.16)';
    ctx.beginPath();ctx.ellipse(s[0]-rw*.3,s[1]-rh*.75,rw*.55,rh*.4,-.3,Math.PI,0);ctx.fill()})});
   // inhabitants: linear real size at their own 3D distance
-  const owned=ownedList().filter(s=>s.area===a.id).slice(0,6)
+  const owned=ownedInArea(a.id).slice(0,6)
    .map((sp,k)=>({sp,k,depth:.30+((k*37)%62)/100})).sort((x,y)=>x.depth-y.depth);
   const axis=[gF[0]-gN[0],0,gF[2]-gN[2]],axisLen=Math.hypot(axis[0],axis[2]);
   const axisU=[axis[0]/axisLen,0,axis[2]/axisLen];
@@ -983,7 +1057,7 @@ function drawCorridor(W,H,t){
   owned.forEach(({sp,k,depth})=>{
    if(depth>.60&&!hazed){hazed=true;
     ctx.fillStyle=a.id==='deep'?'rgba(6,30,66,.15)':'rgba(30,110,175,.12)';
-    ctx.fillRect(0,0,W,H)}
+    ctx.fillRect(gb.x0,gb.y0,gb.x1-gb.x0,gb.y1-gb.y0)}
    const pace=creaturePace(sp,sp.land&&k%2===0?'land':'water');
    const swim=Math.sin(t*(.10+pace*.16)+k*2.1+i)*(.05+pace*.10);
    const u=clamp(.32+((k*29)%40)/100+swim,.07,.93);
@@ -1011,8 +1085,8 @@ function drawCorridor(W,H,t){
     ctx.beginPath();ctx.ellipse(fl[0],fl[1],Math.max(2,bodyW*.44),Math.max(1.2,len*.045),0,0,7);
     ctx.fill();ctx.restore()}
    const e={sp,dir:1,ph:k*1.3,mode:landMode?'land':'water',depth};
+   if(s[0]<-len||s[0]>W+len||s[1]<-len||s[1]>H+len)return;
    ctx.save();ctx.translate(s[0],s[1]);ctx.rotate(ang);
-   ctx.shadowColor='rgba(0,0,0,.35)';ctx.shadowBlur=Math.min(12,len*.06);ctx.shadowOffsetY=Math.min(8,len*.04);
    fishShape(e,w,h,t);ctx.restore()});
   // foreground kelp / rock right behind the glass (strongest parallax)
   [.04,.96].forEach((u,k)=>{const s=proj(planePt(u,1,.97));if(!s)return;
@@ -1030,7 +1104,7 @@ function drawCorridor(W,H,t){
   sg.addColorStop(0,'rgba(255,255,255,0)');sg.addColorStop(.42,'rgba(255,255,255,.18)');
   sg.addColorStop(.60,'rgba(255,255,255,.04)');sg.addColorStop(.80,'rgba(255,255,255,.10)');
   sg.addColorStop(1,'rgba(255,255,255,0)');
-  ctx.fillStyle=sg;ctx.fillRect(0,0,W,H);
+  ctx.fillStyle=sg;ctx.fillRect(gb.x0,gb.y0,gb.x1-gb.x0,gb.y1-gb.y0);
   ctx.restore();
   // thick glass edge, brass frame, sill ledge, wall reveal shadow
   const frameW=p=>Math.max(2.2,.055*p);
@@ -1073,37 +1147,43 @@ function drawCorridor(W,H,t){
    ctx.restore()}
  });
  // columns with sconces between bays (occlusion as you pass)
- for(let z=Math.ceil((camZ-2)/2.1)*2.1;z<z1;z+=2.1){
+ for(let z=Math.ceil((camZ-11)/2.1)*2.1;z<Math.min(z1,camZ+11);z+=2.1){
   if(z<z0||zone.stairs)continue;
   [-1,1].forEach(side=>{
    poly([[side*(wallX-.30),fy,z-.16],[side*wallX,fy,z-.16],[side*wallX,ceilY,z-.16],[side*(wallX-.30),ceilY,z-.16]],
     'rgba(10,40,64,.96)','rgba(201,163,92,.35)',1.2);
    const sc=proj([side*(wallX-.34),fy+2.65,z]);
-   if(sc){const halo=ctx.createRadialGradient(sc[0],sc[1],1,sc[0],sc[1],.55*sc[2]);
-    halo.addColorStop(0,'rgba(255,216,150,.42)');halo.addColorStop(1,'rgba(255,216,150,0)');
-    ctx.fillStyle=halo;ctx.beginPath();ctx.arc(sc[0],sc[1],.55*sc[2],0,7);ctx.fill();
+   if(sc){drawGlow(sc[0],sc[1],.55*sc[2],.85);
     ctx.fillStyle='rgba(255,226,170,.95)';ctx.beginPath();
     ctx.arc(sc[0],sc[1],Math.max(1.4,.035*sc[2]),0,7);ctx.fill()}})}
  // benches, plants, bins, info stands along the corridor
- const props=[];
- zone.areas.forEach(i=>{const side=slotSide(i);
-  props.push({kind:'bench',x:-side*1.85,z:routeZ(AREA_POS[i])+2.75});
-  props.push({kind:'plant',x:side*2.25,z:routeZ(AREA_POS[i])-2.55});
-  props.push({kind:'info',x:side*1.95,z:routeZ(AREA_POS[i])+2.55});
-  props.push({kind:'bin',x:-side*2.25,z:routeZ(AREA_POS[i])-2.45});
-  props.push({kind:'poster',x:-side*(wallX-.06),z:routeZ(AREA_POS[i])-.4,side:-side})});
- if(zone.id==='A')props.push({kind:'bench',x:-1.7,z:-3.3},{kind:'plant',x:2.35,z:-.9});
- props.sort((a,b)=>Math.abs(b.z-camZ)-Math.abs(a.z-camZ)).forEach(pr=>{
-  const base=proj([pr.x,fy,pr.z]);if(!base||base[2]<24)return;const s=base[2];
+ const props=drawCorridor._props?.[zone.id]||(()=>{const arr=[];
+  zone.areas.forEach(i=>{const side=slotSide(i);
+   arr.push({kind:'bench',x:-side*1.85,z:routeZ(AREA_POS[i]),side});
+   arr.push({kind:'plant',x:side*2.25,z:routeZ(AREA_POS[i])-2.55});
+   arr.push({kind:'info',x:side*1.95,z:routeZ(AREA_POS[i])+2.55});
+   arr.push({kind:'bin',x:-side*2.25,z:routeZ(AREA_POS[i])-2.45});
+   arr.push({kind:'poster',x:-side*(wallX-.06),z:routeZ(AREA_POS[i])-.4,side:-side})});
+  if(zone.id==='A')arr.push({kind:'bench',x:-1.7,z:-3.3,side:1},{kind:'plant',x:2.35,z:-.9});
+  (drawCorridor._props=drawCorridor._props||{})[zone.id]=arr;return arr})();
+ [...props].sort((a,b)=>Math.abs(b.z-camZ)-Math.abs(a.z-camZ)).forEach(pr=>{
+  const base=proj([pr.x,fy,pr.z]);if(!base||base[2]<24)return;
+  if(base[0]<-220||base[0]>W+220||base[1]<-220||base[1]>H+220)return;const s=base[2];
   ctx.save();
   if(pr.kind==='bench'){
-   ctx.fillStyle='rgba(0,0,0,.4)';ctx.beginPath();ctx.ellipse(base[0],base[1],.95*s,.10*s,0,0,7);ctx.fill();
-   [-.16,0,.16].forEach(dz=>poly([[pr.x-.85,fy+.46,pr.z+dz-.06],[pr.x+.85,fy+.46,pr.z+dz-.06],
-    [pr.x+.85,fy+.46,pr.z+dz+.06],[pr.x-.85,fy+.46,pr.z+dz+.06]],'#8a6844','rgba(40,24,12,.6)',1.1));
-   [.58,.74,.90].forEach(hy=>poly([[pr.x-.85,fy+hy,pr.z+.28+(hy-.58)*.18],[pr.x+.85,fy+hy,pr.z+.28+(hy-.58)*.18],
-    [pr.x+.85,fy+hy+.09,pr.z+.30+(hy-.58)*.18],[pr.x-.85,fy+hy+.09,pr.z+.30+(hy-.58)*.18]],'#75552f'));
-   [-.72,.72].forEach(dx=>{line3([pr.x+dx,fy,pr.z-.18],[pr.x+dx,fy+.46,pr.z-.18],'#26313c',Math.max(2,.05*s));
-    line3([pr.x+dx,fy,pr.z+.30],[pr.x+dx,fy+.94,pr.z+.38],'#26313c',Math.max(2,.05*s))});
+   // Oriented facing the tank: seat runs along the corridor (z), backrest
+   // against the opposite wall, front edge toward the glass.
+   const sd=pr.side||1,backX=pr.x-sd*.30,frontX=pr.x+sd*.28;
+   ctx.fillStyle='rgba(0,0,0,.4)';ctx.beginPath();ctx.ellipse(base[0],base[1],.62*s,.10*s,0,0,7);ctx.fill();
+   [-.18,0,.18].forEach(off=>{const sx=pr.x+sd*off;
+    poly([[sx-.055,fy+.46,pr.z-.85],[sx+.055,fy+.46,pr.z-.85],
+     [sx+.055,fy+.46,pr.z+.85],[sx-.055,fy+.46,pr.z+.85]],'#8a6844','rgba(40,24,12,.6)',1.1)});
+   [.58,.74,.90].forEach(hy=>{const bx=backX-sd*(hy-.58)*.18;
+    poly([[bx,fy+hy,pr.z-.85],[bx,fy+hy,pr.z+.85],
+     [bx,fy+hy+.09,pr.z+.85],[bx,fy+hy+.09,pr.z-.85]],'#75552f')});
+   [-.72,.72].forEach(dz=>{
+    line3([frontX,fy,pr.z+dz],[frontX,fy+.46,pr.z+dz],'#26313c',Math.max(2,.05*s));
+    line3([backX,fy,pr.z+dz],[backX-sd*.07,fy+.94,pr.z+dz],'#26313c',Math.max(2,.05*s))});
   }else if(pr.kind==='plant'){
    ctx.fillStyle='rgba(0,0,0,.4)';ctx.beginPath();ctx.ellipse(base[0],base[1],.34*s,.07*s,0,0,7);ctx.fill();
    const potG=ctx.createLinearGradient(base[0]-.28*s,0,base[0]+.28*s,0);
@@ -1258,9 +1338,9 @@ function drawHall(W,H,t,top,bot,tankX,tankW,ap){
   const im=areaBgImg(AREAS[ni].id);if(!im.complete||!im.naturalWidth)return;
   const sw=Math.abs(frac)*W*.42,sx=side>0?W-sw:0;
   ctx.save();ctx.beginPath();ctx.rect(sx,top+8,sw,bot-top-16);ctx.clip();
-  ctx.filter='brightness(.62) saturate(.85)';
   const sc=Math.max(sw/im.naturalWidth,(bot-top)/im.naturalHeight);
   ctx.drawImage(im,sx+(sw-im.naturalWidth*sc)/2,top,im.naturalWidth*sc,im.naturalHeight*sc);
+  ctx.fillStyle='rgba(4,24,44,.42)';ctx.fillRect(sx,top+8,sw,bot-top-16);
   ctx.restore();
   ctx.fillStyle='rgba(255,255,255,.75)';ctx.font='bold 11px sans-serif';ctx.textAlign='center';
   ctx.fillText(AREAS[ni].name,sx+sw/2,top+24)});
@@ -1284,15 +1364,11 @@ function draw(ts){requestAnimationFrame(draw);
  // saves battery and keeps the sheet itself buttery on iPhone.
  if(document.hidden)return;
  if(!modal.hidden&&ts-lastDrawTs<90)return;
- const frameMs=lastDrawTs?ts-lastDrawTs:16;lastDrawTs=ts;
- // Adaptive resolution: if frames run long, step the pixel ratio down
- // (2 -> 1.5 -> 1.25) instead of letting walking stutter; recover slowly.
- frameMsAvg=frameMsAvg*.92+Math.min(80,frameMs)*.08;qualityCooldown-=frameMs;
- if(qualityCooldown<=0){
-  if(frameMsAvg>26&&qualityDpr>1.25){qualityDpr=qualityDpr>1.5?1.5:1.25;qualityCooldown=4000;resize()}
-  else if(frameMsAvg<15&&qualityDpr<Math.min(devicePixelRatio||1,2)){qualityDpr=Math.min(devicePixelRatio||1,qualityDpr+.25);qualityCooldown=8000;resize()}}
- const t=ts/1000,dt=Math.min(.05,t-(lastT||t));lastT=t;const W=cv.clientWidth,H=cv.clientHeight;if(!W)return;
- if(cv.width!==Math.round(W*qualityDpr))resize();
+ const intervalMs=lastDrawTs?ts-lastDrawTs:16;lastDrawTs=ts;
+ const drawStart=performance.now();
+ const t=ts/1000,dt=Math.min(.05,t-(lastT||t));lastT=t;
+ if(!viewW)resize();
+ const W=viewW,H=viewH;if(!W)return;
 // first-person: joystick walks/runs the corridor; frontal view steps to the glass
 updateMovement(dt);
 if(mode==='view')approach+=(approachTarget-approach)*Math.min(1,dt*3.4);
@@ -1302,7 +1378,7 @@ const bobAmp=3.4;
 const bob=(calmMotion()?0:(moving?Math.sin(stepPhase)*bobAmp*(.4+speedNorm):Math.sin(t*1.4)*.8))*(1-sitF*.85); // head bob / breathing, calm when seated
 const roll=(moving&&!calmMotion())?Math.sin(stepPhase*.5)*.006:0;
 if(mode==='walk'){ctx.save();ctx.translate(W/2,H/2+bob);ctx.rotate(roll);ctx.translate(-W/2,-H/2);
- drawCorridor(W,H,t);ctx.restore();return}
+ drawCorridor(W,H,t);ctx.restore();adaptQuality(performance.now()-drawStart,intervalMs);return}
 const a=areaById(cur),landH=a.land?H*a.land:0,waterY=landH;
 const ap=approach;
 // Frontal tank at strict linear real scale. pxPerCm is the SAME for every
@@ -1334,16 +1410,16 @@ if(cur==='river'||cur==='fresh'){ctx.fillStyle='#2e7d4f';for(let i=0;i<9;i++){co
 if(!photoBg){g=ctx.createLinearGradient(0,waterY,0,H);g.addColorStop(0,a.water[0]);g.addColorStop(1,S.night?'#04101f':a.water[1]);ctx.globalAlpha=.96;ctx.fillStyle=g;ctx.fillRect(-W,waterY,W*3,H-waterY+H);ctx.globalAlpha=1;}
 // light rays + depth haze
 if(cur!=='deep'){ctx.fillStyle='rgba(255,255,255,.10)';for(let i=0;i<5;i++){ctx.beginPath();const x=W*(.12+i*.2)+Math.sin(t*.3+i)*12;ctx.moveTo(x,waterY);ctx.lineTo(x+46,waterY);ctx.lineTo(x-30,H);ctx.lineTo(x-90,H);ctx.fill()}}
-else{for(let i=0;i<50;i++){ctx.fillStyle=`rgba(140,220,255,${.3+Math.sin(t*2+i)*.3})`;ctx.beginPath();ctx.arc((i*97)%W,waterY+((i*61)%Math.max(1,H-waterY)),1.8,0,7);ctx.fill()}}
+else{const dn=(window.__perfLevel||0)>=1?26:50;for(let i=0;i<dn;i++){ctx.fillStyle=`rgba(140,220,255,${.3+Math.sin(t*2+i)*.3})`;ctx.beginPath();ctx.arc((i*97)%W,waterY+((i*61)%Math.max(1,H-waterY)),1.8,0,7);ctx.fill()}}
 // ground / coral silhouettes
 if(!photoBg){ctx.fillStyle=cur==='coral'?'#d9b77c':a.ground;ctx.beginPath();ctx.ellipse(W/2,H+30,W*.75,90,0,Math.PI,0);ctx.fill();}
 if(cur==='coral'&&!photoBg){['#ff7f9e','#ff9f43','#c56cf0'].forEach((c,i)=>{ctx.strokeStyle=c;ctx.lineWidth=7;for(let k=0;k<6;k++){const x=W*(.08+i*.35+k*.035);ctx.beginPath();ctx.moveTo(x,H);ctx.quadraticCurveTo(x+18,H-55,x-8,H-95-k*7);ctx.stroke()}})}
 drawBackdropDetails(W,H,waterY,t,cur,a);
 // decor at physical size (cm), same px-per-cm as the creatures
-const DECOR_CM={'サンゴ':75,'岩':115,'流木':150,'水草':85,'貝殻':42,'宝箱':82,'沈没船':240,
+const DECOR_CM=draw._decorCm||(draw._decorCm={'サンゴ':75,'岩':115,'流木':150,'水草':85,'貝殻':42,'宝箱':82,'沈没船':240,
  'トンネル':190,'アーチ':175,'イソギンチャク':48,'海藻':120,'砂山':150,'氷山':230,'雪だるま':105,
- '滝':180,'橋':210,'灯台':260,'気泡柱':70,'光の柱':70,'洞窟':200,'柱':150,'ボール':58};
-S.decor.filter(d=>d.area===cur).forEach(d=>{const m=DECOR.find(x=>x.id===d.id);
+ '滝':180,'橋':210,'灯台':260,'気泡柱':70,'光の柱':70,'洞窟':200,'柱':150,'ボール':58});
+decorInArea(cur).forEach(d=>{const m=DECOR.find(x=>x.id===d.id);
  const cm=(DECOR_CM[m?m.name:'岩']||95)*(d.scale||1);
  const sc=(cm*depthPxPerCm(.45+d.y*.5)/135)/tScale; // decor art is ~135px wide
  ctx.save();ctx.translate(d.x*W-yaw*W*(.02+d.y*.14),d.y*H);
@@ -1351,20 +1427,20 @@ S.decor.filter(d=>d.area===cur).forEach(d=>{const m=DECOR.find(x=>x.id===d.id);
  if(!(window.drawPhotoDecor&&drawPhotoDecor(m?m.name:'岩',t)))drawDecorReal(m?m.name:'岩',t);
  ctx.restore()});
 // bubbles only in water
-ctx.strokeStyle='rgba(255,255,255,.65)';bubbles.forEach(b=>{b.y-=b.s*dt;if(b.y<0)b.y=1;const y=waterY+b.y*(H-waterY);ctx.beginPath();ctx.arc(b.x*W+Math.sin(t+b.x*9)*4,y,b.r,0,7);ctx.stroke()});
+ctx.strokeStyle='rgba(255,255,255,.65)';bubbles.forEach((b,bi)=>{if((window.__perfLevel||0)>=2&&bi%2)return;b.y-=b.s*dt;if(b.y<0)b.y=1;const y=waterY+b.y*(H-waterY);ctx.beginPath();ctx.arc(b.x*W+Math.sin(t+b.x*9)*4,y,b.r,0,7);ctx.stroke()});
 // food only in water
 foods=foods.filter(f=>t-f.t<4);foods.forEach((f,i)=>{const sc=(4.5*depthPxPerCm(.8)/22)/tScale;
  ctx.save();ctx.translate(f.x*W-yaw*W*.12+Math.sin(t*2+i)*4,waterY+((t-f.t)*.08+f.y)*(H-waterY));
  ctx.scale(sc,sc*yComp);drawFoodReal(0,0,i,t);ctx.restore()});
 // entities sorted by depth
-entities.sort((x,y)=>x.depth-y.depth).forEach(e=>{const sp=e.sp;e.timer-=dt;
+const _calm=calmMotion();entities.forEach(e=>{const sp=e.sp;e.timer-=dt;
 const depthForScale=sp.land&&e.mode==='land'?.82:e.depth;
 const len=realLengthPx(sp.size,depthPxPerCm(depthForScale)); // screen px, linear
 let w=len/tScale,h=len*.5/tScale;
 if(sp.type==='penguin'){if(e.mode==='land'){h=len/tScale;w=h*.58}else{w=len/tScale;h=len*.34/tScale}}
 else if(sp.type==='jelly')h=len*.92/tScale;
 else if(sp.type==='capybara')h=len*.52/tScale;
-const speed=creatureSpeedFrac(sp,e.mode,dim.w)*(.55+e.depth*.45)*(calmMotion()?.65:1);
+const speed=creatureSpeedFrac(sp,e.mode,dim.w)*(.55+e.depth*.45)*(_calm?.65:1);
 // Fresh food draws nearby fish in (gentle steering, no teleporting).
 const foodPull=foods.length&&!sp.land&&sp.size<160?foods[0].x:null;
 if(sp.land){if(e.timer<0){e.mode=e.mode==='land'?'water':'land';e.timer=6+Math.random()*8}
@@ -1387,12 +1463,11 @@ else{let spMul=1;
 const x=e.x*W-yaw*W*(.02+e.depth*.16),
  y=e.y*H+(sp.land?-h*.45*e.landF:Math.sin(t*.9+e.ph)*2/yScale)
   +(sp.type==='garden_eel'?(e.retract||0)*h*.45:0);
+if(x<-w||x>W+w||y<-h||y>H+h)return; // off-glass cull
 // cast shadow on the tank floor: grounds the fish in the volume
 ctx.save();ctx.fillStyle=`rgba(2,16,30,${.08+e.depth*.20})`;
 ctx.beginPath();ctx.ellipse(x+w*.05,H*.968,w*.46,Math.max(1.2/tScale,w*.05),0,0,7);ctx.fill();ctx.restore();
 ctx.save();ctx.translate(x,y);ctx.scale(1,yComp);ctx.globalAlpha=1; // never translucent
-ctx.shadowColor='rgba(0,0,0,.35)';ctx.shadowBlur=10*e.depth/tScale;ctx.shadowOffsetY=8*e.depth/tScale;
-if(e.depth<.45)ctx.filter='blur(1.2px) saturate(.75) brightness(1.05)';else if(e.depth>.85)ctx.filter='saturate(1.15)';
 fishShape(e,w,h,t);ctx.restore()});
 if(!entities.length){ctx.save();ctx.textAlign='center';
  ctx.fillStyle='rgba(5,22,36,.82)';rr(W/2-104,H*.52,208,46,12);ctx.fill();
@@ -1485,9 +1560,7 @@ if(Math.abs(frac2)>.13){const px=W/2-frac2*W*1.18,pw=W*(.055+Math.abs(frac2)*.13
  ctx.fillStyle=pg;ctx.beginPath();ctx.moveTo(px-pw*.62,0);ctx.lineTo(px+pw*.62,0);
  ctx.lineTo(px+pw*.5,H);ctx.lineTo(px-pw*.5,H);ctx.closePath();ctx.fill();
  ctx.fillStyle='rgba(255,214,140,.85)';ctx.beginPath();ctx.arc(px,H*.20,3.2,0,7);ctx.fill();
- const halo=ctx.createRadialGradient(px,H*.20,2,px,H*.20,34);
- halo.addColorStop(0,'rgba(255,214,140,.4)');halo.addColorStop(1,'rgba(255,214,140,0)');
- ctx.fillStyle=halo;ctx.beginPath();ctx.arc(px,H*.20,34,0,7);ctx.fill()}
+ drawGlow(px,H*.20,34,.8)}
 // other visitors in front of you; you walk past them as you approach the glass
 if(ap<.82){ctx.save();ctx.globalAlpha=Math.min(1,(.82-ap)/.5)*.97;
  // visitors stand between you and the glass: closer than the tank, so a
@@ -1512,7 +1585,7 @@ ctx.restore();
 const gg=ctx.createLinearGradient(0,0,W,H);gg.addColorStop(0,'rgba(255,255,255,.16)');gg.addColorStop(.35,'rgba(255,255,255,0)');gg.addColorStop(1,'rgba(255,255,255,.07)');ctx.save();rr(tankX,top,tankW,tankH,lerp(20,6,ap));ctx.clip();ctx.fillStyle=gg;ctx.fillRect(0,0,W,H);ctx.restore();const vg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.34,W/2,H/2,Math.max(W,H)*.78);vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,12,28,.34)');ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);ctx.fillStyle='rgba(255,255,255,.10)';ctx.beginPath();ctx.moveTo(W*.08,0);ctx.lineTo(W*.30,0);ctx.lineTo(W*.10,H);ctx.lineTo(-W*.04,H);ctx.closePath();ctx.fill();
 if(viewTrans>0){ctx.fillStyle=`rgba(3,14,26,${viewTrans*.42})`;ctx.fillRect(0,0,W,H)}
 if(showAnim)drawShow(W,H,t);
-ctx.restore();}
+ctx.restore();adaptQuality(performance.now()-drawStart,intervalMs)}
 requestAnimationFrame(draw);
 // --- Show: stadium pool ringed by stands, trainer signals, real repertoire ---
 // Dolphin: hurdle jump / spin jump / ball-touch high jump / trainer ride.
@@ -1598,7 +1671,7 @@ function drawCrowd(W,H,t,excite){
 function splashBurst(x,y,scale,phase,big){
  // deterministic droplets with gravity + mist + expanding ripples
  if(phase<0||phase>1)return;
- const n=big?90:56;
+ const n=(window.__perfLevel||0)>=1?(big?54:34):(big?90:56);
  for(let i=0;i<n;i++){const seed=(i*37)%101/101,ang=-Math.PI*(.12+seed*.76);
   const v=(big?230:165)*scale*(0.45+((i*53)%97)/97*.85);
   const px=x+Math.cos(ang)*v*phase,py=y+Math.sin(ang)*v*phase+330*scale*phase*phase;
@@ -1612,19 +1685,20 @@ function splashBurst(x,y,scale,phase,big){
  [0.5,0.85,1.25].forEach((f,k)=>{ctx.beginPath();
   ctx.ellipse(x,y,(26+phase*150*f)*scale,(6+phase*30*f)*scale,0,0,7);ctx.stroke()})}
 function drawShow(W,H,t){
- const DUR=12.6,p=(t-showAnim.t)/DUR;
+ const DUR=15,p=(t-showAnim.t)/DUR;
  if(p>1){showAnim=null;return}
  const sp=showAnim.sp,big=showAnim.big;
- const acts=sp.type==='orca'?['signal','skyrocket','tailsplash','highjump','ride']
-  :sp.type==='dolphin'?['signal','hurdle','spin','ball','ride']
-  :['signal','hurdle','spin','ball','ride'];
+ const acts=sp.type==='orca'?['signal','skyrocket','tailburst','tailsplash','highjump','ride']
+  :sp.type==='dolphin'?['signal','syncjump','spin','ball','hurdle','ride']
+  :['signal','syncjump','spin','ball','hurdle','ride'];
  const actDur=DUR/acts.length,ai=Math.min(acts.length-1,Math.floor((t-showAnim.t)/actDur));
  const act=acts[ai],ap=((t-showAnim.t)-ai*actDur)/actDur;
  if(showAnim.actIdx!==ai){showAnim.actIdx=ai;
-  if(act==='signal')whistle();else{whistle();setTimeout(()=>splashSound(big),act==='tailsplash'?650:420);cheer()}}
+  if(act==='signal')whistle();else{whistle();setTimeout(()=>splashSound(big),act==='tailsplash'||act==='tailburst'?650:420);cheer()}}
  const actName={signal:'トレーナーの合図',hurdle:'ハードルジャンプ',spin:'スピンジャンプ',
-  ball:'ボールタッチ・ハイジャンプ',ride:big?'トレーナーを乗せて回遊':'トレーナーを背に乗せて',
-  skyrocket:'スカイロケット',tailsplash:'テールスプラッシュ！',highjump:'ハイジャンプ'}[act];
+  syncjump:'複数頭のシンクロジャンプ',tailburst:'テールバースト！',
+  ball:'ワイヤーボール・タッチ',ride:big?'トレーナーを乗せて回遊':'トレーナーを背に乗せて',
+  skyrocket:'スカイロケット',tailsplash:'前列ずぶ濡れテールスプラッシュ！',highjump:'ハイジャンプ'}[act];
  const excite=act==='signal'?.25:.55+Math.sin(Math.min(1,ap)*Math.PI)*.45;
  // --- stadium: sky, stands, pool ---
  const sky=ctx.createLinearGradient(0,0,0,H*.5);
@@ -1637,13 +1711,51 @@ function drawShow(W,H,t){
   ctx.fillStyle='rgba(255,255,255,.85)';
   [[.16,.06,52],[.42,.045,38],[.66,.08,44]].forEach(([fx,fy,r])=>{
    ctx.beginPath();ctx.ellipse(W*fx,H*fy,r,r*.34,0,0,7);ctx.ellipse(W*fx+r*.5,H*fy+4,r*.62,r*.28,0,0,7);ctx.fill()})}
- // roof arc + banners + light beams
- ctx.strokeStyle='rgba(10,42,68,.85)';ctx.lineWidth=13;
- ctx.beginPath();ctx.arc(W/2,H*.52,W*.72,Math.PI*1.12,Math.PI*1.88);ctx.stroke();
- ctx.strokeStyle='rgba(201,163,92,.8)';ctx.lineWidth=2.4;
- ctx.beginPath();ctx.arc(W/2,H*.52,W*.72,Math.PI*1.12,Math.PI*1.88);ctx.stroke();
+ // Roofed stadium (Suma-style): big canopy over the stands, truss ribs,
+ // support columns, fascia sign; sea/sky glimpsed at both open sides.
+ const stadiumName=sp.type==='orca'?'オルカスタディアム':'ドルフィンスタディアム';
+ ctx.fillStyle='rgba(8,34,56,.55)';ctx.fillRect(0,H*.10,W,H*.40); // shaded stands
+ ctx.save();
+ const roofG=ctx.createLinearGradient(0,0,0,H*.16);
+ roofG.addColorStop(0,'#eef4f8');roofG.addColorStop(.7,'#b9cdd9');roofG.addColorStop(1,'#7e9db2');
+ ctx.fillStyle=roofG;ctx.beginPath();
+ ctx.moveTo(-W*.04,H*.155);ctx.quadraticCurveTo(W/2,-H*.055,W*1.04,H*.155);
+ ctx.lineTo(W*1.04,H*.185);ctx.quadraticCurveTo(W/2,-H*.02,-W*.04,H*.185);
+ ctx.closePath();ctx.fill();
+ ctx.strokeStyle='rgba(70,105,130,.55)';ctx.lineWidth=2;
+ for(let i=0;i<=8;i++){const fx=i/8;
+  ctx.beginPath();ctx.moveTo(W*fx,H*(.155-.19*Math.sin(fx*Math.PI)));
+  ctx.lineTo(W*fx,H*(.185-.19*Math.sin(fx*Math.PI)));ctx.stroke()}
+ ctx.strokeStyle='rgba(201,163,92,.9)';ctx.lineWidth=2.6;
+ ctx.beginPath();ctx.moveTo(-W*.04,H*.185);
+ ctx.quadraticCurveTo(W/2,-H*.02,W*1.04,H*.185);ctx.stroke();
+ // fascia sign under the canopy
+ ctx.fillStyle='rgba(6,34,58,.94)';rr(W*.5-118,H*.028,236,34,9);ctx.fill();
+ ctx.strokeStyle='rgba(201,163,92,.9)';ctx.lineWidth=1.5;ctx.stroke();
+ ctx.fillStyle='#fdf6e3';ctx.textAlign='center';
+ ctx.font='600 17px "Hiragino Mincho ProN","Yu Mincho",serif';
+ ctx.fillText(stadiumName,W*.5,H*.028+23);
+ // support columns at both ends of the roof
+ [-1,1].forEach(sd=>{const cx=W/2+sd*W*.485;
+  const cg=ctx.createLinearGradient(cx-9,0,cx+9,0);
+  cg.addColorStop(0,'#5a7688');cg.addColorStop(.5,'#d5e4ec');cg.addColorStop(1,'#4a6478');
+  ctx.fillStyle=cg;ctx.fillRect(cx-8,H*.14,16,H*.46);
+  ctx.fillStyle='rgba(201,163,92,.85)';ctx.fillRect(cx-10,H*.14,20,5)});
+ ctx.restore();
  drawCrowd(W,H,t,excite);
  const poolY=H*.60;
+ // Front rows in ponchos: the famous soak zone, right at the pool edge.
+ ctx.save();
+ ctx.fillStyle='rgba(10,70,120,.88)';ctx.fillRect(0,poolY-H*.052,W,H*.052);
+ ctx.fillStyle='rgba(255,255,255,.85)';ctx.font='700 10px sans-serif';ctx.textAlign='left';
+ ctx.fillText('前列は濡れます',10,poolY-H*.056);
+ for(let i=0;i<14;i++){const x=W*(i+.5)/14,bob2=Math.abs(Math.sin(t*2.2+i*1.9))*(2+excite*4);
+  const py=poolY-bob2,pon=['#ffd94a','#7fd4ee','#f2f6f8','#ffb3c8'][i%4];
+  ctx.fillStyle=pon;ctx.beginPath();
+  ctx.moveTo(x-11,py);ctx.quadraticCurveTo(x,py-H*.052,x+11,py);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#f2c49b';ctx.beginPath();ctx.arc(x,py-H*.040,5.2,0,7);ctx.fill();
+  ctx.fillStyle=pon;ctx.beginPath();ctx.arc(x,py-H*.044,6.4,Math.PI,0);ctx.fill()}
+ ctx.restore();
  // stage platform at the back of the pool
  ctx.fillStyle='#e8f2f6';rr(W*.30,poolY-H*.028,W*.40,H*.034,8);ctx.fill();
  ctx.fillStyle='rgba(20,90,140,.35)';rr(W*.30,poolY+H*.002,W*.40,5,3);ctx.fill();
@@ -1670,6 +1782,30 @@ function drawShow(W,H,t){
  const arc=(x0,x1,hgt)=>{const x=lerp(x0,x1,ap),y=poolY-Math.sin(ap*Math.PI)*hgt;
   const rot=Math.atan2(-Math.cos(ap*Math.PI)*hgt*Math.PI,(x1-x0))*0.9;return[x,y,rot]};
  let trainerPose='signal',trainerX=W*.5,trainerY=poolY-H*.028;
+ // Companion animals: the troupe performs together, not solo.
+ const drawCompanion=(cx,cy,rot,scale,alpha,flip)=>{
+  ctx.save();ctx.globalAlpha=alpha;ctx.translate(cx,cy);ctx.rotate(rot);
+  if(flip)ctx.scale(-1,1);
+  fishShape({sp,dir:1,ph:2.2,mode:'water',depth:.8},showLen*scale,showLen*.36*scale,t);
+  ctx.restore()};
+ const jumpActs=['hurdle','spin','highjump','ball','syncjump'];
+ if(jumpActs.includes(act)){
+  [-1,1].forEach(sd=>{const ph=clamp(ap+sd*.10,0,1);
+   const cx=lerp(W*.14,W*.86,ph)+sd*W*.055;
+   const cy=poolY-Math.sin(ph*Math.PI)*H*(big?.36:.30);
+   const rot=Math.atan2(-Math.cos(ph*Math.PI)*H*.3*Math.PI,W*.72)*.85;
+   drawCompanion(cx,cy,rot,.80,.88,false);
+   if(ph>.02&&ph<.2)splashBurst(lerp(W*.14,W*.86,0)+sd*W*.055,poolY+4,.7,ph*3,big)});
+ }else if(act==='signal'||act==='ride'){
+  [-1,1].forEach(sd=>{const cx=act==='ride'?lerp(W*.12,W*.88,ap)+sd*W*.17:W*.5+sd*W*.24;
+   const cy=poolY+Math.sin(t*2.2+sd*2)*3+showLen*.10;
+   drawCompanion(cx,cy,0,.82,.92,sd<0&&act==='signal')});
+ }
+ // second trainer with the fish bucket, signalling from stage left
+ drawTrainer(W*.36,trainerY,trainerH*.96,act==='signal'?'signal':'wave',t+1.3);
+ ctx.fillStyle='#e8f2f6';rr(W*.36+trainerH*.16,trainerY-trainerH*.30,trainerH*.20,trainerH*.24,4);ctx.fill();
+ ctx.strokeStyle='rgba(20,90,140,.6)';ctx.lineWidth=2;
+ ctx.beginPath();ctx.arc(W*.36+trainerH*.26,trainerY-trainerH*.30,trainerH*.10,Math.PI,0);ctx.stroke();
  if(act==='signal'){
   // animal surfaces in front of the stage, trainer gives the hand signal
   const bobY=poolY+Math.sin(t*2.2)*3;
@@ -1678,6 +1814,38 @@ function drawShow(W,H,t){
   ctx.strokeStyle='rgba(255,255,255,.6)';ctx.lineWidth=2;
   ctx.beginPath();ctx.ellipse(W*.5,poolY+4,showLen*.55,9,0,0,7);ctx.stroke();
   drawTrainer(trainerX,trainerY,trainerH,'signal',t);
+ }else if(act==='syncjump'){
+  // three abreast, same arc, noses up together (companions drawn above)
+  const [x,y,rot]=arc(W*.14,W*.86,H*.34);
+  splashBurst(W*.14,poolY+4,.95,ap*2.1,false);
+  ctx.save();ctx.translate(x,y);ctx.rotate(rot);
+  fishShape(e,showLen,showLen*.36,t);ctx.restore();
+  splashBurst(W*.86,poolY+4,1.1,(ap-.72)*3.4,false);
+  drawTrainer(trainerX,trainerY,trainerH,ap>.75?'wave':'signal',t);
+ }else if(act==='tailburst'){
+  // Orca breaches sideways and bursts a fan of spray off its tail fluke
+  // toward the front rows.
+  const breach=Math.sin(clamp(ap*1.15,0,1)*Math.PI);
+  const x=lerp(W*.34,W*.62,ap),y=poolY-breach*H*.24;
+  ctx.save();ctx.translate(x,y);ctx.rotate(-.55+ap*1.15);
+  fishShape(e,showLen,showLen*.36,t);ctx.restore();
+  splashBurst(W*.34,poolY+6,1.5,ap*1.9,true);
+  if(ap>.30){const f=clamp((ap-.30)/.55,0,1);
+   for(let i=0;i<80;i++){const seed=(i*53)%101/101,seed2=(i*37)%89/89;
+    const ang=-Math.PI*(.15+seed*.75),v=(240+seed2*260)*f;
+    const px=x-showLen*.42+Math.cos(ang)*v*.9;
+    const py=y+Math.sin(ang)*v*.55+300*f*f;
+    if(py>poolY+8)continue;
+    ctx.fillStyle=`rgba(240,252,255,${.9*(1-f*.5)})`;
+    ctx.beginPath();ctx.arc(px,py,1.6+seed2*3.4,0,7);ctx.fill()}
+   // sheet of water reaching the poncho front row
+   ctx.fillStyle=`rgba(190,235,255,${.20*f})`;
+   ctx.beginPath();ctx.moveTo(x-showLen*.4,y);
+   ctx.quadraticCurveTo(W*.5,poolY-H*.30*f,W*.92,poolY-H*.02);
+   ctx.lineTo(W*.08,poolY-H*.02);
+   ctx.quadraticCurveTo(W*.4,poolY-H*.22*f,x-showLen*.4,y);ctx.fill()}
+  splashBurst(x+showLen*.3,poolY+6,1.45,(ap-.68)*3.2,true);
+  drawTrainer(trainerX,trainerY,trainerH,ap>.7?'wave':'signal',t);
  }else if(act==='hurdle'||act==='spin'||act==='highjump'){
   // hurdle bar across the pool
   if(act==='hurdle'){ctx.strokeStyle='#e8ecee';ctx.lineWidth=5;ctx.lineCap='round';
@@ -1690,7 +1858,6 @@ function drawShow(W,H,t){
   splashBurst(W*.14,poolY+4,big?1.25:.9,ap*2.1,big);
   ctx.save();ctx.translate(x,y);ctx.rotate(rot);
   if(act==='spin')ctx.scale(Math.cos(ap*Math.PI*4)*.92+.08,1); // barrel roll
-  ctx.shadowColor='rgba(0,30,60,.4)';ctx.shadowBlur=14;ctx.shadowOffsetY=12;
   fishShape(e,showLen,showLen*.36,t);ctx.restore();
   // droplets trailing off the body
   for(let i=0;i<22;i++){const seed=(i*41)%97/97;
@@ -1701,8 +1868,13 @@ function drawShow(W,H,t){
  }else if(act==='ball'){
   // hanging ball on a long bar; nose touches it at the peak, ball swings
   const ballX=W*.56,ballY=poolY-H*.415,swing=ap>.5?Math.sin((ap-.5)*Math.PI*3)*.5*(1-ap):0;
-  ctx.strokeStyle='rgba(40,60,80,.9)';ctx.lineWidth=3.4;
-  ctx.beginPath();ctx.moveTo(W*.5,H*.045);ctx.lineTo(ballX+Math.sin(swing)*44,ballY-17);ctx.stroke();
+  // ball hangs from a wire strung across the stadium roof
+  ctx.strokeStyle='rgba(40,60,80,.9)';ctx.lineWidth=2.2;
+  ctx.beginPath();ctx.moveTo(W*.03,H*.10);ctx.lineTo(ballX+Math.sin(swing)*44,ballY-17);
+  ctx.lineTo(W*.97,H*.10);ctx.stroke();
+  ctx.strokeStyle='rgba(40,60,80,.55)';ctx.lineWidth=1.4;
+  ctx.beginPath();ctx.moveTo(ballX+Math.sin(swing)*44,ballY-17);
+  ctx.lineTo(ballX+Math.sin(swing)*44,H*.06);ctx.stroke();
   const bx=ballX+Math.sin(swing)*44,by=ballY+Math.abs(Math.sin(swing))*8;
   const bg2=ctx.createRadialGradient(bx-6,by-7,3,bx,by,19);
   bg2.addColorStop(0,'#ffb3ab');bg2.addColorStop(.5,'#ff4757');bg2.addColorStop(1,'#c81e3a');
@@ -1711,7 +1883,6 @@ function drawShow(W,H,t){
   const [x,y,rot]=arc(W*.20,W*.80,H*.40);
   splashBurst(W*.20,poolY+4,.95,ap*2.1,false);
   ctx.save();ctx.translate(x,y);ctx.rotate(rot*.82);
-  ctx.shadowColor='rgba(0,30,60,.4)';ctx.shadowBlur=14;ctx.shadowOffsetY=12;
   fishShape(e,showLen,showLen*.36,t);ctx.restore();
   if(ap>.44&&ap<.62){ctx.strokeStyle=`rgba(255,230,150,${1-Math.abs(ap-.53)*9})`;ctx.lineWidth=3;
    ctx.beginPath();ctx.arc(bx,by,26+Math.abs(ap-.53)*160,0,7);ctx.stroke()}
@@ -1722,7 +1893,6 @@ function drawShow(W,H,t){
   const rise=Math.sin(Math.min(1,ap*1.15)*Math.PI*.5);
   const oy=poolY+showLen*.30-rise*showLen*.78;
   ctx.save();ctx.translate(W*.5,oy);ctx.rotate(-Math.PI/2+Math.sin(ap*Math.PI)*.35);
-  ctx.shadowColor='rgba(0,30,60,.45)';ctx.shadowBlur=16;ctx.shadowOffsetY=14;
   fishShape(e,showLen,showLen*.36,t);ctx.restore();
   splashBurst(W*.5,poolY+6,1.5,ap*1.7,true);
   const launch=clamp((ap-.30)/.62,0,1);
@@ -1756,19 +1926,19 @@ function drawShow(W,H,t){
    ctx.quadraticCurveTo(x-showLen*.85,y+14+k*10,x-showLen*1.25,y+6+k*13);ctx.stroke()}
   splashBurst(x-showLen*.5,poolY+6,.8,.35+Math.sin(t*5)*.12,big);
   ctx.save();ctx.translate(x,y+showLen*.10);
-  ctx.shadowColor='rgba(0,30,60,.4)';ctx.shadowBlur=12;ctx.shadowOffsetY=10;
   fishShape(e,showLen,showLen*.36,t);ctx.restore();
   drawTrainer(x+showLen*.06,y-showLen*.10,trainerH,'ride',t);
  }
  // title plate + act name + progress dots
  ctx.save();ctx.textAlign='center';
- ctx.fillStyle='rgba(5,22,36,.78)';rr(W*.5-104,12,208,46,13);ctx.fill();
+ const plateW=Math.min(W*.88,320);
+ ctx.fillStyle='rgba(5,22,36,.78)';rr(W*.5-plateW/2,H*.135,plateW,46,13);ctx.fill();
  ctx.strokeStyle='rgba(201,163,92,.85)';ctx.lineWidth=1.4;ctx.stroke();
  ctx.fillStyle='#fdf6e3';ctx.font='600 16px "Hiragino Mincho ProN","Yu Mincho",serif';
- ctx.fillText(showAnim.title,W*.5,98);
- ctx.font='11px sans-serif';ctx.fillStyle='#e8cf96';ctx.fillText(actName,W*.5,115);
+ ctx.fillText(actName,W*.5,H*.135+21);
+ ctx.font='11px sans-serif';ctx.fillStyle='#e8cf96';ctx.fillText(showAnim.title,W*.5,H*.135+38);
  acts.forEach((_,i)=>{ctx.fillStyle=i===ai?'#ffb020':'rgba(255,255,255,.5)';
-  ctx.beginPath();ctx.arc(W*.5+(i-(acts.length-1)/2)*16,68,i===ai?5:3.4,0,7);ctx.fill()});
+  ctx.beginPath();ctx.arc(W*.5+(i-(acts.length-1)/2)*16,H*.135+58,i===ai?5:3.4,0,7);ctx.fill()});
  ctx.restore();
  const vg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.42,W/2,H/2,Math.max(W,H)*.82);
  vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,16,36,.30)');
@@ -1923,8 +2093,8 @@ function grow(id){const cost=200*((S.levels[id]||1));if(S.coins<cost)return toas
 function showUI(){if(window.preloadTrainers)preloadTrainers();const dolphin=SPECIES.find(s=>s.name==='バンドウイルカ'),orca=SPECIES.find(s=>s.name==='シャチ');
 const cap=SPECIES.filter(s=>S.owned[s.id]&&['dolphin','orca','seal','penguin','otter','whale'].includes(s.type));
 openModal(`<h2>ショー</h2>
-<button class="btn" ${S.owned[dolphin.id]?'':'disabled'} onclick="startShow('${dolphin.id}','イルカショー',false)">イルカショー ${S.owned[dolphin.id]?'':'（バンドウイルカが必要）'}</button>
-<button class="btn" ${S.owned[orca.id]?'':'disabled'} onclick="startShow('${orca.id}','シャチショー',true)">シャチショー ${S.owned[orca.id]?'':'（シャチが必要）'}</button>
+<button class="btn" ${S.owned[dolphin.id]?'':'disabled'} onclick="startShow('${dolphin.id}','ドルフィンスタディアム',false)">ドルフィンスタディアム｜イルカパフォーマンス ${S.owned[dolphin.id]?'':'（バンドウイルカが必要）'}</button>
+<button class="btn" ${S.owned[orca.id]?'':'disabled'} onclick="startShow('${orca.id}','オルカスタディアム',true)">オルカスタディアム｜シャチパフォーマンス ${S.owned[orca.id]?'':'（シャチが必要）'}</button>
 <button class="btn alt" ${cap.length?'':'disabled'} onclick="startShow('${cap.length?cap[Math.floor(Math.random()*cap.length)].id:''}','おまかせパフォーマンスショー',false)">おまかせパフォーマンス ${cap.length?'':'（ショーできる生き物が必要）'}</button>
 `)}
 function startShow(id,title,big){if(!id)return;closeModal();enterView('pacific');approach=.3;approachTarget=.3;

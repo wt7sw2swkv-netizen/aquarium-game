@@ -10,12 +10,29 @@ const EXACT=['coral-0','coral-1','coral-11','coral-12','coral-13','coral-14','co
 'coral-2','coral-3','coral-6','coral-9','coral-10','coral-21','pacific-6','pacific-8','pacific-9','pacific-10','pacific-11','pacific-19',
 'arctic-3','arctic-10','arctic-11','arctic-12','arctic-14','antarctic-7','antarctic-14','antarctic-15'];
 const imgCache={};
+const EXACT_SET=new Set(EXACT);
+const spriteMemo=new Map();
+const tintCache=new Map(); // pre-filtered sprite variants: ctx.filter per fish per frame is the #1 iOS cost
+function tintedSprite(name,im,filter){
+ const key=name+'|'+filter;
+ let c=tintCache.get(key); if(c)return c;
+ const maxW=512,sc=Math.min(1,maxW/im.naturalWidth);
+ c=document.createElement('canvas');
+ c.width=Math.max(1,Math.round(im.naturalWidth*sc));
+ c.height=Math.max(1,Math.round(im.naturalHeight*sc));
+ const g=c.getContext('2d'); g.filter=filter; g.drawImage(im,0,0,c.width,c.height);
+ if(tintCache.size>140)tintCache.delete(tintCache.keys().next().value);
+ tintCache.set(key,c); return c}
 function img(src){if(!imgCache[src]){const i=new Image();i.decoding='async';i.src=src;imgCache[src]=i}return imgCache[src]}
 function hash(s){let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))%360;return h}
 function spriteFor(sp,mode){
+ const mk=sp.id+'|'+(mode||''); const memo=spriteMemo.get(mk);
+ if(memo!==undefined)return memo;
+ const r=spriteForRaw(sp,mode); spriteMemo.set(mk,r); return r}
+function spriteForRaw(sp,mode){
  if(sp.area==='deep')return sp.id; // all 20 deep species have dedicated photoreal sprites
  if(sp.type==='penguin')return mode==='land'?(sp.id==='antarctic-1'?'antarctic-1-land':'antarctic-0-land'):'antarctic-0-swim';
- if(EXACT.includes(sp.id))return sp.id;
+ if(EXACT_SET.has(sp.id))return sp.id;
  const t=sp.type;
  if(t==='seal')return 'arctic-9';
  if(t==='whale')return 'antarctic-17';
@@ -54,7 +71,9 @@ window.drawPersonSprite=function(name,x,baseY,heightPx,flip,alpha){
  if(!im.complete||!im.naturalWidth)return false;
  const ar=im.naturalWidth/im.naturalHeight,dh=heightPx,dw=dh*ar;
  ctx.save();ctx.globalAlpha=alpha==null?1:alpha;
- ctx.shadowColor='rgba(0,0,0,.42)';ctx.shadowBlur=Math.min(16,dh*.05);ctx.shadowOffsetY=Math.min(8,dh*.03);
+ // cheap ellipse contact shadow instead of shadowBlur (very slow on iOS)
+ ctx.fillStyle='rgba(0,0,0,.38)';ctx.beginPath();
+ ctx.ellipse(x,baseY+dh*.012,dw*.34,Math.max(1.5,dh*.022),0,0,7);ctx.fill();
  if(flip){ctx.translate(x,0);ctx.scale(-1,1);ctx.drawImage(im,-dw/2,baseY-dh,dw,dh)}
  else ctx.drawImage(im,x-dw/2,baseY-dh,dw,dh);
  ctx.restore();return true};
@@ -74,7 +93,7 @@ window.drawPhotoSprite=function(e,w,h,t){
  const name=spriteFor(e.sp,e.mode);if(!name)return false;
  const im=img('assets/sprites/'+name+'.webp');
  if(!im.complete||!im.naturalWidth)return false;
- const exact=EXACT.includes(e.sp.id)||e.sp.type==='penguin';
+ const exact=EXACT_SET.has(e.sp.id)||e.sp.type==='penguin';
  const ar=im.naturalWidth/im.naturalHeight;
  // w/h already carry the strict linear real size; never inflate a small
  // species to a minimum. Only shrink if the sprite is far taller than the
@@ -88,15 +107,16 @@ window.drawPhotoSprite=function(e,w,h,t){
  const wag=Math.sin(t*wf+e.ph);
  ctx.transform(1,0,wag*(e.sp.size>150?.018:.032),1,0,0);
  const depth=e.depth||0.75;
+ // Water attenuation quantized to 4 depth buckets and baked into a cached
+ // offscreen sprite once, instead of ctx.filter+blur on every fish/frame.
+ const bucket=depth<.42?0:depth<.62?1:depth<.82?2:3;
+ const att=[.68,.48,.28,.10][bucket];
  let f='';
  if(!exact)f+='hue-rotate('+(hash(e.sp.id)%56-28)+'deg) saturate(1.03) ';
- // continuous water attenuation: farther = bluer, paler, softer
- const att=1-depth;
- f+='saturate('+(1.12-att*.5).toFixed(2)+') brightness('+(1.02+att*.10).toFixed(2)+') contrast('+(1.04-att*.14).toFixed(2)+') ';
- if(depth<0.45)f+='blur(1.4px) ';
- else if(depth<0.65)f+='blur(.6px) ';
- if(f)ctx.filter=f;
- ctx.drawImage(im,-dw/2,-dh/2,dw,dh);
+ f+='saturate('+(1.12-att*.5).toFixed(2)+') brightness('+(1.02+att*.10).toFixed(2)+') contrast('+(1.04-att*.14).toFixed(2)+')';
+ if(bucket===0)f+=' blur(1.2px)'; else if(bucket===1)f+=' blur(.5px)';
+ const src=tintedSprite(name,im,f);
+ ctx.drawImage(src,-dw/2,-dh/2,dw,dh);
  ctx.restore();return true;
 };
 const BG={river:'assets/bg/river.jpg',fresh:'assets/bg/fresh.jpg',coral:'assets/bg/coral.jpg',pacific:'assets/bg/pacific.jpg',deep:'assets/bg/deep.jpg',arctic:'assets/bg/arctic.jpg',antarctic:'assets/bg/antarctic.jpg'};
@@ -111,17 +131,19 @@ window.drawPhotoBg=function(W,H,waterY,t,cur,a,walkFrac,par){
  const scale=Math.max(W*1.3/im.naturalWidth,H*1.12/im.naturalHeight);
  const dw=im.naturalWidth*scale/tx,dh=im.naturalHeight*scale/ty;
  const px=W/2-dw/2-yaw*W*.05;
- ctx.save();
- if(cur==='deep')ctx.filter='brightness(.92) saturate(1.02) contrast(1.04)';
  ctx.drawImage(im,px,(H-dh)/2,dw,dh);
- ctx.restore();
+ if(cur==='deep'){ctx.fillStyle='rgba(2,10,24,.10)';ctx.fillRect(0,0,W,H)}
  // water tint so creatures sit in the same water
- const g=ctx.createLinearGradient(0,waterY,0,H);
- g.addColorStop(0,cur==='deep'?'rgba(20,60,110,.10)':'rgba(90,190,230,.16)');g.addColorStop(1,cur==='deep'?'rgba(0,4,14,.38)':'rgba(4,40,80,.42)');
- ctx.fillStyle=g;ctx.fillRect(0,waterY,W,H-waterY);
- if(a.land){const g2=ctx.createLinearGradient(0,0,0,waterY);
+ const gk=cur+'|'+Math.round(waterY)+'|'+Math.round(H);
+ if(drawPhotoBg._gk!==gk){drawPhotoBg._gk=gk;
+  const g=ctx.createLinearGradient(0,waterY,0,H);
+  g.addColorStop(0,cur==='deep'?'rgba(20,60,110,.10)':'rgba(90,190,230,.16)');g.addColorStop(1,cur==='deep'?'rgba(0,4,14,.38)':'rgba(4,40,80,.42)');
+  drawPhotoBg._g=g;
+  const g2=ctx.createLinearGradient(0,0,0,waterY);
   g2.addColorStop(0,'rgba(255,255,255,.05)');g2.addColorStop(1,'rgba(255,255,255,0)');
-  ctx.fillStyle=g2;ctx.fillRect(0,0,W,waterY)}
+  drawPhotoBg._g2=g2}
+ ctx.fillStyle=drawPhotoBg._g;ctx.fillRect(0,waterY,W,H-waterY);
+ if(a.land){ctx.fillStyle=drawPhotoBg._g2;ctx.fillRect(0,0,W,waterY)}
  return true;
 };
 const DECOR_PHOTO={'サンゴ':'decor-d0','宝箱':'decor-d5','沈没船':'decor-d6','イソギンチャク':'decor-d9'};
@@ -130,7 +152,7 @@ window.drawPhotoDecor=function(name,t){
  const im=img('assets/sprites/'+f+'.webp');
  if(!im.complete||!im.naturalWidth)return false;
  const ar=im.naturalWidth/im.naturalHeight,dw=150,dh=dw/ar;
- ctx.save();ctx.shadowColor='rgba(0,0,0,.4)';ctx.shadowBlur=12;ctx.shadowOffsetY=8;
+ ctx.save();ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();ctx.ellipse(0,-2,dw*.38,7,0,0,7);ctx.fill();
  ctx.drawImage(im,-dw/2,-dh,dw,dh);ctx.restore();return true;
 };
 // dex / gacha thumbnails: real sprite photo
@@ -158,7 +180,7 @@ window.areaBgImg=function(id){return BG[id]?img(BG[id]):null};
 // lazily from the field guide / gacha thumbnails instead of up front.
 window.preloadArea=function(areaId){window.preloadPeople();
  if(BG[areaId])img(BG[areaId]);
- let owned={};try{owned=(JSON.parse(localStorage.getItem('aquarium-save-v1'))||{}).owned||{}}catch(e){}
+ let owned=window.__ownedForPreload||{};
  (window.SPECIES||[]).filter(s=>s.area===areaId&&owned[s.id]>0).forEach(s=>{
   const n=spriteFor(s,'water');if(n)img('assets/sprites/'+n+'.webp');
   const n2=spriteFor(s,'land');if(n2&&n2!==n)img('assets/sprites/'+n2+'.webp')});

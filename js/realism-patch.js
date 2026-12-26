@@ -1,8 +1,16 @@
 // Realism drawing helpers (generated/drawn, no external photo assets)
-function hexRgb(h){h=h.replace('#','');if(h.length===3)h=[...h].map(c=>c+c).join('');return[parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16)]}
-function mix(c1,c2,a){const A=hexRgb(c1),B=hexRgb(c2);return`rgb(${A.map((v,i)=>Math.round(v+(B[i]-v)*a)).join(',')})`}
+const _hexCache={},_mixCache=new Map(),_palCache=new Map(),_tintCache=new Map();
+function hexRgb(h){let v=_hexCache[h];if(v)return v;const s=h.replace('#','');
+ const e=s.length===3?[...s].map(c=>c+c).join(''):s;
+ v=[parseInt(e.slice(0,2),16),parseInt(e.slice(2,4),16),parseInt(e.slice(4,6),16)];
+ _hexCache[h]=v;return v}
+function mix(c1,c2,a){const k=c1+'|'+c2+'|'+a.toFixed(2);let v=_mixCache.get(k);
+ if(v)return v;const A=hexRgb(c1),B=hexRgb(c2);
+ v=`rgb(${A.map((x,i)=>Math.round(x+(B[i]-x)*a)).join(',')})`;
+ if(_mixCache.size>600)_mixCache.clear();_mixCache.set(k,v);return v}
 function shade(c,a){return a>0?mix(c,'#ffffff',a):mix(c,'#000000',-a)}
 function palette(sp){
+ const hit=_palCache.get(sp.id||sp.name);if(hit)return hit;
  const n=sp.name;let p={top:'#7fb7c9',mid:'#b8d8e2',belly:'#f4fbff',fin:'#6aa8bd',pattern:'none',pc:'#ffffff'};
  const set=(top,mid,belly,fin,pattern='none',pc='#fff')=>p={top,mid,belly,fin,pattern,pc};
  if(/クマノミ/.test(n))set('#ff6a1a','#ff8a2a','#ffb347','#ff7a22','bands','#ffffff');
@@ -43,12 +51,14 @@ function palette(sp){
  else if(sp.type==='shark')set('#5a6f7f','#8fa8b8','#f2f7fa','#718a9c');
  else if(sp.type==='whale')set('#2e4a66','#527a96','#d8e8f2','#3d6484');
  else if(sp.type==='jelly')set('#e88ab0','#f4a7c3','#ffe4ef','#f0b8d0');
- // depth attenuation: farther = bluer, paler
- return p;
+ _palCache.set(sp.id||sp.name,p);return p;
 }
-function depthTint(col,depth){ // depth .25 far .. 1 near
- const a=Math.max(0,(0.85-depth))*0.55; if(!a||col.startsWith('rgb'))return col;
- try{return mix(col,'#2a6a9e',a)}catch(e){return col}
+function depthTint(col,depth){ // depth .25 far .. 1 near, quantized + cached
+ const a=Math.round(Math.max(0,(0.85-depth))*0.55*20)/20;
+ if(!a||col.startsWith('rgb'))return col;
+ const k=col+'|'+a;let v=_tintCache.get(k);
+ if(!v){try{v=mix(col,'#2a6a9e',a)}catch(e){v=col}_tintCache.set(k,v)}
+ return v;
 }
 function eye(x,y,r){ctx.fillStyle='#f8fbff';ctx.beginPath();ctx.arc(x,y,r*1.25,0,7);ctx.fill();
  ctx.fillStyle='#1a2a3a';ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fill();
@@ -58,7 +68,7 @@ function eye(x,y,r){ctx.fillStyle='#f8fbff';ctx.beginPath();ctx.arc(x,y,r*1.25,0
 function bodyGrad(p,h,depth){const g=ctx.createLinearGradient(0,-h*.55,0,h*.55);
  g.addColorStop(0,depthTint(p.top,depth));g.addColorStop(.42,depthTint(p.mid,depth));
  g.addColorStop(.78,depthTint(p.belly,depth));g.addColorStop(1,depthTint(p.belly,depth));return g}
-function scales(w,h,p,depth){ctx.save();ctx.globalAlpha=.20;ctx.strokeStyle=depthTint(p.top,depth);ctx.lineWidth=Math.max(.7,h*.018);
+function scales(w,h,p,depth){if((window.__perfLevel||0)>=2||w<26)return;ctx.save();ctx.globalAlpha=.20;ctx.strokeStyle=depthTint(p.top,depth);ctx.lineWidth=Math.max(.7,h*.018);
  const sx=Math.max(6,w*.075),sy=Math.max(4,h*.13);
  for(let row=0;row<7;row++){const y=-h*.42+row*sy;for(let x=-w*.52+((row%2)*sx/2);x<w*.55;x+=sx){
   ctx.beginPath();ctx.arc(x,y,sx*.62,Math.PI*.08,Math.PI*.92);ctx.stroke()}}
@@ -88,7 +98,7 @@ function finShape(x,y,w,h,ang,col,alpha=.72){ctx.save();ctx.translate(x,y);ctx.r
  ctx.globalAlpha=alpha*.55;ctx.strokeStyle='rgba(255,255,255,.7)';ctx.lineWidth=1;
  for(let i=1;i<5;i++){ctx.beginPath();ctx.moveTo(0,h*.08);ctx.quadraticCurveTo(w*.5,-h*.3+i*h*.13,w*.96,-h*.05+i*h*.06);ctx.stroke()}
  ctx.restore()}
-function fur(w,h,p,n=46){ctx.save();ctx.globalAlpha=.28;ctx.lineWidth=1.1;
+function fur(w,h,p,n=46){if((window.__perfLevel||0)>=1)n=Math.min(n,22);ctx.save();ctx.globalAlpha=.28;ctx.lineWidth=1.1;
  for(let i=0;i<n;i++){const fx=((i*47)%100)/100-.5,fy=((i*31)%100)/100-.5;
   ctx.strokeStyle=i%2?shade(p.top.startsWith('#')?p.top:'#888',-.25):shade(p.mid.startsWith('#')?p.mid:'#aaa',.25);
   ctx.beginPath();ctx.moveTo(w*fx,h*fy);ctx.quadraticCurveTo(w*fx+5,h*fy+3,w*fx+10,h*fy+7);ctx.stroke()}
@@ -113,7 +123,23 @@ function coralBranch(x,y,s,col,t,seed){ctx.save();ctx.translate(x,y);ctx.strokeS
   ctx.fillStyle=shade(col.startsWith('#')?col:'#ff7f9e',.35);ctx.beginPath();ctx.arc(ex,ey,wd*.75,0,7);ctx.fill();
   branch(ex,ey,len*.72,ang-.45,wd*.72,d-1);branch(ex,ey,len*.72,ang+.4,wd*.72,d-1)};
  branch(0,0,s,-Math.PI/2,s*.16,4);ctx.restore()}
+let _backdropCache=null;
 function drawBackdropDetails(W,H,waterY,t,cur,a){
+ // This layer (rocks/kelp/particles/caustics/coral) is ~200 path fills.
+ // Render it to an offscreen canvas and refresh ~1.4x/sec for the shimmer,
+ // instead of rebuilding every path on every frame.
+ const key=cur+'|'+Math.round(W)+'|'+Math.round(H)+'|'+Math.round(waterY);
+ const now=performance.now();
+ if(!_backdropCache||_backdropCache.key!==key||now-_backdropCache.at>700){
+  const sc=1.5,cv2=_backdropCache&&_backdropCache.cv||document.createElement('canvas');
+  cv2.width=Math.max(1,Math.round(W*sc));cv2.height=Math.max(1,Math.round(H*sc));
+  const mainCtx=ctx;ctx=cv2.getContext('2d');
+  ctx.setTransform(sc,0,0,sc,0,0);ctx.clearRect(0,0,W,H);
+  try{drawBackdropDetailsRaw(W,H,waterY,t,cur,a)}finally{ctx=mainCtx}
+  _backdropCache={key,at:now,cv:cv2}}
+ ctx.drawImage(_backdropCache.cv,0,0,W,H);
+}
+function drawBackdropDetailsRaw(W,H,waterY,t,cur,a){
  // distant silhouettes (parallax layer)
  ctx.save();ctx.globalAlpha=.34;
  if(cur==='coral'||cur==='pacific'){rock(W*.14,H-28,W*.42,120,'#2a5a72',2);rock(W*.88,H-20,W*.48,150,'#1e4a66',5);
@@ -123,14 +149,16 @@ function drawBackdropDetails(W,H,waterY,t,cur,a){
  if(cur==='arctic'||cur==='antarctic'){rock(W*.12,H-18,240,70,'#b8d4e6',4);rock(W*.88,H-14,260,80,'#a8c8de',9)}
  ctx.restore();
  // suspended particles / plankton
- ctx.save();for(let i=0;i<70;i++){const x=((i*173)%1000)/1000*W+Math.sin(t*.25+i)*7;
+ ctx.save();const pn=(window.__perfLevel||0)>=2?24:(window.__perfLevel||0)>=1?44:70;
+ for(let i=0;i<pn;i++){const x=((i*173)%1000)/1000*W+Math.sin(t*.25+i)*7;
   const y=waterY+(((i*97)%1000)/1000)*(H-waterY)+Math.cos(t*.2+i*1.3)*5;
   ctx.fillStyle=`rgba(255,255,255,${.05+((i*7)%10)/90})`;ctx.beginPath();ctx.arc(x,y,.8+((i*13)%10)/6,0,7);ctx.fill()}
  ctx.restore();
  // caustics on sand / floor
  if(cur!=='deep'){ctx.save();ctx.globalAlpha=.16;ctx.strokeStyle='#fff';ctx.lineWidth=1.6;
-  for(let i=0;i<16;i++){ctx.beginPath();const y=H-12-((i*29)%58);
-   for(let x=0;x<=W;x+=28)ctx.lineTo(x,y+Math.sin(x*.035+t*1.4+i)*4);ctx.stroke()}ctx.restore()}
+  const cn=(window.__perfLevel||0)>=1?9:16;
+  for(let i=0;i<cn;i++){ctx.beginPath();const y=H-12-((i*29)%58);
+   for(let x=0;x<=W;x+=44)ctx.lineTo(x,y+Math.sin(x*.035+t*1.4+i)*4);ctx.stroke()}ctx.restore()}
  // foreground coral / plants (near layer, slight blur via alpha)
  ctx.save();
  if(cur==='coral'){coralBranch(W*.07,H,74,'#ff7f9e',t,1);coralBranch(W*.93,H,88,'#ff9f43',t,3);
@@ -145,7 +173,7 @@ function drawBackdropDetails(W,H,waterY,t,cur,a){
   for(let x=0;x<=W;x+=22)ctx.lineTo(x,waterY+5+Math.sin(x*.04+t*1.7)*3);ctx.stroke();ctx.restore()}
 }
 function drawDecorReal(name,t){
- ctx.save();ctx.shadowColor='rgba(0,0,0,.4)';ctx.shadowBlur=9;ctx.shadowOffsetY=7;
+ ctx.save();
  if(name==='サンゴ')coralBranch(0,26,58,'#ff7f9e',t,2);
  else if(name==='岩')rock(0,8,86,54,'#6a7a84',4);
  else if(name==='流木'){ctx.strokeStyle='#6b4a2a';ctx.lineCap='round';ctx.lineWidth=13;
@@ -247,7 +275,7 @@ function drawVisitorsReal(W,H,t,pxPerCm){
 }
 function drawFoodReal(x,y,i,t){
  ctx.save();ctx.translate(x,y);ctx.rotate(Math.sin(t*2+i)*.5);
- ctx.shadowColor='rgba(0,0,0,.3)';ctx.shadowBlur=3;ctx.shadowOffsetY=2;
+ ctx.fillStyle='rgba(0,0,0,.25)';ctx.beginPath();ctx.ellipse(1,4,6,2,0,0,7);ctx.fill();
  if(i%5===0){ // small fish / shrimp-like morsel
   ctx.fillStyle='#d8e6ee';ctx.beginPath();ctx.ellipse(0,0,7,2.6,0,0,7);ctx.fill();
   ctx.beginPath();ctx.moveTo(-6,0);ctx.lineTo(-11,-3.4);ctx.lineTo(-11,3.4);ctx.closePath();ctx.fill();
