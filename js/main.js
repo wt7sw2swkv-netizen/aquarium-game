@@ -3049,10 +3049,10 @@ function drawShow(W,H,t){
   skyrocket:'スカイロケット',tailsplash:'前列ずぶ濡れテールスプラッシュ！',highjump:'ハイジャンプ',
   greet:'お散歩で登場',feeding:'餌やりタイム',stroll:'のんびりお散歩',
   touch:'観客とふれあい',photo:'記念撮影タイム',bye:'おやつでお別れ',
-  mpGreet:'満腹シャチ登場！（あくび）',mpSnack:'おやつキャッチ＆げっぷハート',mpBelly:'丸いお腹ポンポン・ロール',
+  mpGreet:'満腹シャチ登場！（あくび）',mpSnack:'おやつキャッチ＆げっぷハート',mpBelly:'お腹ライド＆ごはんタイム',
   mpHeart:'ハート・ハイジャンプ',mpSplash:'しゃっくり・テールスプラッシュ',
-  mpFinale:'食後のうたた寝フィナーレ'}[act];
- if(premium&&act==='mpSnack'&&ai===5)actName='おかわりおやつキャッチ';
+  mpFinale:'お腹に乗って回遊＆うたた寝'}[act];
+ if(premium&&act==='mpSnack'&&ai===5)actName='お腹ライドでおかわりキャッチ';
  if(omakase&&act==='stroll'&&ai===4)actName='もうひと回りお散歩';
  const excite=Math.min(2.1,(omakase?.35:act==='signal'?.25:.55+Math.sin(Math.min(1,ap)*Math.PI)*.45)+(showAnim.hype||0)*1.25);
  // --- stadium: sky, stands, pool ---
@@ -3246,6 +3246,64 @@ function drawShow(W,H,t){
    ctx.ellipse(hx-hs*.35,hy-hs*.25,hs*.28,hs*.16,-.6,0,7);ctx.fill();ctx.restore()};
   const heartsAround=(cx,cy,n,spread)=>{for(let i=0;i<n;i++)
    heart2(cx+Math.sin(i*2.3+t*1.6)*spread,cy-((t*30+i*23)%70),7+(i%3)*2,.82)};
+  // --- Belly ride: the trainer stands ON the round white belly ---
+  // Sprite geometry (760x600): the belly dome peaks at about (60%,41%)
+  // of the sprite, drawn showLen wide x .75*showLen tall, centred on
+  // (cx,cy). Anchor the trainer's feet to that dome (sunk 3px into the
+  // fluff) so she rides the belly itself -- following its bob, squash
+  // and rotation -- instead of floating over the back.
+  const drawBellyTrainer=(cx,cy,rot=0,squash=1,pose='ride',sc=1)=>{
+   const lx=showLen*.10*sc,ly=-showLen*.0675*squash*sc;
+   const fx=cx+lx*Math.cos(rot)-ly*Math.sin(rot);
+   const fy=cy+lx*Math.sin(rot)+ly*Math.cos(rot)+3;
+   ctx.save();ctx.translate(fx,fy);ctx.rotate(rot*.65);
+   ctx.fillStyle='rgba(122,92,78,.30)';ctx.beginPath(); // dent in the fluff
+   ctx.ellipse(0,2,trainerH*.32,trainerH*.075,0,0,7);ctx.fill();ctx.restore();
+   ctx.save();ctx.translate(fx,fy);
+   ctx.rotate(rot*.65+Math.sin(t*5.2)*.035); // balancing wobble
+   ctx.translate(-fx,-fy);
+   drawTrainer(fx,fy,trainerH,pose,t);ctx.restore();
+   return[fx,fy]};
+  const drawSnackFish=(fx,fy,rot,sc=1)=>{
+   ctx.save();ctx.translate(fx,fy);ctx.rotate(rot);ctx.scale(sc,sc);
+   const fg=ctx.createLinearGradient(0,-6,0,6);
+   fg.addColorStop(0,'#eef6fa');fg.addColorStop(.55,'#b9cfdd');fg.addColorStop(1,'#7fa3ba');
+   ctx.fillStyle=fg;ctx.beginPath();ctx.ellipse(0,0,11,5,0,0,7);ctx.fill();
+   ctx.beginPath();ctx.moveTo(-10,0);ctx.lineTo(-17,-6);ctx.lineTo(-17,6);ctx.closePath();ctx.fill();
+   ctx.fillStyle='#223';ctx.beginPath();ctx.arc(6,-1,1.6,0,7);ctx.fill();
+   ctx.strokeStyle='rgba(70,110,140,.6)';ctx.lineWidth=1.2;
+   ctx.beginPath();ctx.arc(2,0,4.4,-1.1,1.1);ctx.stroke();ctx.restore()};
+  // Fish bucket perched on the belly slope, tails sticking out.
+  const drawSnackBucket=(bx,by,rot=0)=>{
+   const bw=trainerH*.46,bh=trainerH*.38;
+   ctx.save();ctx.translate(bx,by);ctx.rotate(rot);
+   drawSnackFish(-bw*.20,-bh*.92,-2.25,.72);
+   drawSnackFish(bw*.16,-bh*.98,-.85,.78);
+   const bg3=ctx.createLinearGradient(-bw/2,0,bw/2,0);
+   bg3.addColorStop(0,'#c7d8e2');bg3.addColorStop(.45,'#f4fafc');bg3.addColorStop(1,'#9db8c8');
+   ctx.fillStyle=bg3;ctx.beginPath();
+   ctx.moveTo(-bw/2,-bh);ctx.lineTo(bw/2,-bh);ctx.lineTo(bw*.40,0);ctx.lineTo(-bw*.40,0);
+   ctx.closePath();ctx.fill();
+   ctx.fillStyle='#e8f2f6';rr(-bw*.54,-bh-4,bw*1.08,7,3);ctx.fill();
+   ctx.strokeStyle='rgba(20,90,140,.55)';ctx.lineWidth=1.8;
+   ctx.beginPath();ctx.arc(0,-bh-3,bw*.40,Math.PI*1.08,Math.PI*1.92);ctx.stroke();
+   ctx.fillStyle='rgba(20,90,140,.20)';ctx.fillRect(-bw*.40,-bh*.42,bw*.80,3);
+   ctx.restore()};
+  // One fish at a time: bucket -> mouth, then chewing crumbs + hearts.
+  // Returns the chew pulse (0..1) so the belly can bounce with each bite.
+  const bellyMeal=(bx,by,mx,my,cycles)=>{
+   const cyc=ap*cycles,fp=cyc-Math.floor(cyc);
+   if(fp<.68){const q=fp/.68;
+    drawSnackFish(lerp(bx,mx,q),lerp(by,my,q)-Math.sin(q*Math.PI)*46,
+     lerp(-.5,.9,q)+Math.sin(t*9)*.18,1)}
+   else{const chew=(fp-.68)/.32;
+    for(let i=0;i<6;i++){const seed=(i*37)%97/97;
+     ctx.fillStyle=`rgba(255,214,150,${.9*(1-chew)})`;
+     ctx.beginPath();ctx.arc(mx+Math.cos(seed*6.3)*16*chew,
+      my+Math.sin(seed*6.3)*10*chew+chew*12,1.6+seed*1.8,0,7);ctx.fill()}
+    heart2(mx+10,my-16-chew*22,6+chew*4,.9*(1-chew*.6));
+    return Math.sin(chew*Math.PI)}
+   return 0};
   if(act==='mpGreet'){ // surfaces, satisfied face to the crowd
    const bobY=poolY+Math.sin(t*2.0)*3;
    ctx.save();ctx.translate(W*.5,bobY+showLen*.10);ctx.rotate(Math.sin(t*1.4)*.04);
@@ -3270,8 +3328,15 @@ function drawShow(W,H,t){
    ctx.save();ctx.translate(x,y);ctx.rotate(-.28+ap*.5);
    fishShape(e,showLen,showLen*.44,t);ctx.restore();
    splashBurst(x,poolY+6,1.15,ap*2.2,true);
-   drawTrainer(W*.72,trainerY,trainerH,'signal',t);
-   for(let i=0;i<3;i++){const fp=((ap*1.6+i/3)%1);
+   if(ai===5){ // okawari: trainer rides the belly and feeds from the bucket
+    const rot=-.28+ap*.5,[fx,fy]=drawBellyTrainer(x,y,rot,1,'ride');
+    const bx=fx+trainerH*.58,by=fy+trainerH*.16;
+    drawSnackBucket(bx,by,rot*.6);
+    bellyMeal(bx,by-trainerH*.42,x+showLen*.02,y-showLen*.10,3);
+    if(ap>.82)for(let i=0;i<4;i++){const bp=((ap*2.4+i/4)%1);
+     heart2(x+showLen*.06+bp*30,y-showLen*.16-bp*44,5+bp*6,.9*(1-bp))} // burp hearts
+   }else drawTrainer(W*.72,trainerY,trainerH,'signal',t);
+   for(let i=0;i<(ai===5?0:3);i++){const fp=((ap*1.6+i/3)%1);
     const fx=lerp(W*.70,x+showLen*.42,fp);
     const fy=lerp(trainerY-trainerH*.72,y-showLen*.16,fp)-Math.sin(fp*Math.PI)*54;
     ctx.save();ctx.translate(fx,fy);ctx.rotate(fp*6+i);
@@ -3282,25 +3347,36 @@ function drawShow(W,H,t){
     // polite burp: heart bubbles pop from the mouth
     for(let i=0;i<4;i++){const bp=((ap*2.4+i/4)%1);
      heart2(x+showLen*.48+bp*34,y-showLen*.18-bp*46,5+bp*6,.9*(1-bp))}}
-   if(ap>.78){ // last fish balances on the nose, trainer applauds
+   if(ai!==5&&ap>.78){ // last fish balances on the nose, trainer applauds
     ctx.save();ctx.translate(x+showLen*.50,y-showLen*.30);ctx.rotate(Math.sin(t*7)*.16);
     ctx.fillStyle='#d7e6ee';ctx.beginPath();ctx.ellipse(0,0,13,6,0,0,7);ctx.fill();
     ctx.beginPath();ctx.moveTo(-13,0);ctx.lineTo(-20,-7);ctx.lineTo(-20,7);ctx.closePath();ctx.fill();
     ctx.fillStyle='#223';ctx.beginPath();ctx.arc(7,-1,1.8,0,7);ctx.fill();ctx.restore()}
-  }else if(act==='mpBelly'){ // slow roll showing the round white belly
-   const [x,y,rot]=arc(W*.20,W*.80,H*.30);
-   splashBurst(W*.20,poolY+4,1.2,ap*2.0,true);
-   ctx.save();ctx.translate(x,y);ctx.rotate(rot*.7);
-   ctx.scale(1,Math.cos(ap*Math.PI*2)*.72+.28); // belly turns to crowd mid-roll
-   fishShape(e,showLen,showLen*.48,t);ctx.restore();
-   heartsAround(x,y-showLen*.18,6,showLen*.4);
-   // belly-drum: soft rings ripple off the round belly each roll beat
+  }else if(act==='mpBelly'){ // trainer rides the round belly and feeds her
+   const cx=lerp(W*.40,W*.55,ap);
+   const grow=1+ap*.035; // belly swells a little as she eats
+   const chewPhase=(ap*3)%1,chew=chewPhase>.68?Math.sin((chewPhase-.68)/.32*Math.PI):0;
+   const sq=Math.sin(t*5.0)*.022+chew*.030; // belly squash under the trainer
+   const rot=Math.sin(t*1.8)*.03+chew*.02;
+   const cy=poolY+showLen*.04+Math.sin(t*3.4)*3;
+   ctx.strokeStyle='rgba(255,255,255,.65)';ctx.lineWidth=2;
+   ctx.beginPath();ctx.ellipse(cx,poolY+6,showLen*.60,10,0,0,7);ctx.stroke();
+   splashBurst(cx-showLen*.42,poolY+6,.8,.30+Math.sin(t*4.2)*.10,true);
+   ctx.save();ctx.translate(cx,cy);ctx.rotate(rot);
+   ctx.scale(grow*(1+sq),grow*(1-sq));
+   fishShape(e,showLen,showLen*.44,t);ctx.restore();
+   // belly-drum rings ripple off the round belly with each chew
    for(let i=0;i<3;i++){const rp=((ap*3+i/3)%1);
-    ctx.strokeStyle=`rgba(255,183,205,${.65*(1-rp)})`;ctx.lineWidth=3;
-    ctx.beginPath();ctx.ellipse(x+showLen*.08,y+showLen*.16,
-     showLen*(.16+rp*.30),showLen*(.10+rp*.18),0,0,7);ctx.stroke()}
-   splashBurst(W*.80,poolY+4,1.35,(ap-.72)*3.4,true);
-   drawTrainer(trainerX,trainerY,trainerH,ap>.7?'wave':'signal',t);
+    ctx.strokeStyle=`rgba(255,183,205,${.60*(1-rp)})`;ctx.lineWidth=3;
+    ctx.beginPath();ctx.ellipse(cx+showLen*.13,cy+showLen*.10,
+     showLen*(.17+rp*.28),showLen*(.11+rp*.17),0,0,7);ctx.stroke()}
+   const [fx,fy]=drawBellyTrainer(cx,cy,rot,1-sq,'ride',grow);
+   const bx=fx+trainerH*.58,by=fy+trainerH*.16;
+   drawSnackBucket(bx,by,.06);
+   bellyMeal(bx,by-trainerH*.42,cx+showLen*.02,cy-showLen*.10,3);
+   heartsAround(cx,cy-showLen*.30,6,showLen*.42);
+   if(ap>.84)for(let i=0;i<4;i++){const bp=((ap*2.6+i/4)%1);
+    heart2(cx+showLen*.06+bp*32,cy-showLen*.16-bp*46,5+bp*6,.9*(1-bp))} // satisfied burp
   }else if(act==='mpHeart'){ // highest jump, heart burst at the peak
    const [x,y,rot]=arc(W*.14,W*.86,H*.46);
    splashBurst(W*.14,poolY+4,1.45,ap*2.0,true);
@@ -3313,7 +3389,7 @@ function drawShow(W,H,t){
     heart2(x-showLen*.10,y-showLen*.34,16+pk*15,.95);
     heartsAround(x,y-showLen*.22,8,showLen*.55)}
    splashBurst(W*.86,poolY+4,1.6,(ap-.72)*3.4,true);
-   drawTrainer(trainerX,trainerY,trainerH,ap>.72?'wave':'signal',t);
+   drawBellyTrainer(x,y,rot,1,'ride'); // balancing on the belly mid-jump
   }else if(act==='mpSplash'){ // happy tail splash over the premium seats
    const slap=Math.sin(clamp(ap*1.25,0,1)*Math.PI);
    ctx.save();ctx.translate(W*.5,poolY+showLen*.16);ctx.rotate(Math.PI*.86-slap*.5);
@@ -3333,24 +3409,30 @@ function drawShow(W,H,t){
     ctx.strokeStyle=`rgba(255,220,235,${.7*(1-hp)})`;ctx.lineWidth=2.6;
     ctx.beginPath();ctx.ellipse(W*.5,poolY-H*.10,hp*W*.34,hp*H*.10,0,0,7);ctx.stroke()}
    drawTrainer(W*.30,trainerY,trainerH,'wave',t);
-  }else{ // mpFinale: trainer ride + hearts + confetti handled by hype layer
-   const x=lerp(W*.12,W*.88,ap),y=poolY+Math.sin(t*2.6)*3;
+  }else{ // mpFinale: cruise with the trainer riding the round belly
+   const x=lerp(W*.16,W*.84,ap),y=poolY+Math.sin(t*2.6)*3;
    ctx.strokeStyle='rgba(255,255,255,.78)';ctx.lineWidth=3;ctx.lineCap='round';
    for(let k=0;k<3;k++){ctx.beginPath();
     ctx.moveTo(x-showLen*.45,y+8+k*7);
     ctx.quadraticCurveTo(x-showLen*.85,y+14+k*10,x-showLen*1.25,y+6+k*13);ctx.stroke()}
    splashBurst(x-showLen*.5,poolY+6,.95,.35+Math.sin(t*5)*.12,true);
-   ctx.save();ctx.translate(x,y+showLen*.10);
+   const nap=ap>.55&&ap<.86;
+   const sq=(nap?.012:.026)*Math.sin(t*(nap?2.2:5.2)); // belly bounce / slow breathing
+   const cy=y+showLen*.06,rot=Math.sin(t*1.9)*.025;
+   ctx.save();ctx.translate(x,cy);ctx.rotate(rot);ctx.scale(1+sq,1-sq);
    fishShape(e,showLen,showLen*.44,t);ctx.restore();
-   drawTrainer(x+showLen*.06,y-showLen*.14,trainerH,'ride',t);
-   heartsAround(x,y-showLen*.28,9,showLen*.6);
-   if(ap>.55&&ap<.86){ // food coma: brief nap while riding
+   const [fx,fy]=drawBellyTrainer(x,cy,rot,1-sq,ap>.86?'wave':'ride');
+   const bx=fx+trainerH*.58,by=fy+trainerH*.16;
+   drawSnackBucket(bx,by,.06);
+   if(!nap&&ap<.55)bellyMeal(bx,by-trainerH*.42,x+showLen*.02,cy-showLen*.10,2);
+   heartsAround(x,y-showLen*.34,9,showLen*.6);
+   if(nap){ // food coma: brief nap, trainer still perched on the belly
     ctx.fillStyle='rgba(253,246,227,.94)';ctx.textAlign='center';
     for(let i=0;i<3;i++){const zp=((t*.5+i/3)%1);
      ctx.globalAlpha=1-zp;ctx.font='700 '+(14+zp*16)+'px sans-serif';
-     ctx.fillText('Z',x+showLen*.34+zp*24,y-showLen*.34-zp*50)}
+     ctx.fillText('Z',x+showLen*.30+zp*24,y-showLen*.36-zp*50)}
     ctx.globalAlpha=1}
-   if(ap>.86)heart2(W*.5,H*.34,20,.95); // wakes up happy
+   if(ap>.86)heart2(x,H*.34,20,.95); // wakes up happy, trainer waves
   }
  }else if(act==='signal'){
   // animal surfaces in front of the stage, trainer gives the hand signal
