@@ -114,9 +114,10 @@ window.drawPhotoSprite=function(e,w,h,t){
  // Undulation matched to the animal: giants sway slowly, small fish flick.
  const wf=e.sp.size>300?1.1:e.sp.size>80?1.7:e.sp.size>25?2.4:3.2;
  const wp=e.wagPh!=null?e.wagPh:t*wf+e.ph; // tail beat follows swim speed
- ctx.rotate(Math.sin(wp*.7)*(e.manpuku?0.014:0.035));
+ const giant=e.sp.size>=500;
+ ctx.rotate(Math.sin(wp*.7)*(e.manpuku?0.014:giant?0.010:0.035));
  const wag=Math.sin(wp);
- ctx.transform(1,0,wag*(e.manpuku?.005:e.sp.size>150?.014:.024),1,0,0);
+ ctx.transform(1,0,wag*(e.manpuku?.005:giant?.004:e.sp.size>150?.014:.024),1,0,0);
  const depth=e.depth||0.75;
  // Water attenuation quantized to 4 depth buckets and baked into a cached
  // offscreen sprite once, instead of ctx.filter+blur on every fish/frame.
@@ -127,8 +128,31 @@ window.drawPhotoSprite=function(e,w,h,t){
  f+='saturate('+(1.12-att*.5).toFixed(2)+') brightness('+(1.02+att*.10).toFixed(2)+') contrast('+(1.04-att*.14).toFixed(2)+')';
  if(bucket===0)f+=' blur(1.2px)'; else if(bucket===1)f+=' blur(.5px)';
  const src=tintedSprite(name,im,f);
- // manpuku sprite itself carries the seated round-belly plush form
- ctx.drawImage(src,-dw/2,-dh/2,dw,dh);
+ // Body undulation: draw the sprite in vertical slices whose vertical
+ // offset grows toward the tail, so the body visibly bends and the
+ // tail/fins sweep instead of a flat picture sliding across. The head
+ // stays nearly still, giants bend slowly and shallowly, land poses
+ // and the manpuku plush do not bend, jellyfish pulse instead.
+ const perf=window.__perfLevel||0;
+ if(e.sp.type==='jelly'&&!e.manpuku){
+  const pulse=Math.sin(wp*1.4);
+  ctx.scale(1-.05*pulse,1+.07*pulse);
+  ctx.drawImage(src,-dw/2,-dh/2,dw,dh);
+ }else if(e.manpuku||e.mode==='land'||dw<70||perf>=2){
+  ctx.drawImage(src,-dw/2,-dh/2,dw,dh);
+ }else{
+  const N=perf>=1?7:11;
+  const amp=dh*(giant?.022:e.sp.size>150?.034:.046)
+   *(e.sp.land?.45:1);
+  const sw=src.width/N;
+  for(let i=0;i<N;i++){
+   const u=(i+.5)/N;              // 0 tail .. 1 head (sprite faces right)
+   const tail=Math.pow(1-u,1.6);
+   const oy=Math.sin(wp-u*2.4)*amp*tail+Math.sin(wp*.7)*amp*.18;
+   ctx.drawImage(src,i*sw,0,sw+1,src.height,
+    -dw/2+i*dw/N,-dh/2+oy,dw/N+1,dh);
+  }
+ }
  ctx.restore();return true;
 };
 const BG={river:'assets/bg/river.jpg',fresh:'assets/bg/fresh.jpg',coral:'assets/bg/coral.jpg',pacific:'assets/bg/pacific.jpg?v=32',deep:'assets/bg/deep.jpg',arctic:'assets/bg/arctic.jpg',antarctic:'assets/bg/antarctic.jpg?v=42'};
