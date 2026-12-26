@@ -1,19 +1,19 @@
 <!doctype html><html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<title>水族館ゲーム</title><meta name="theme-color" content="#0b3d5c">
+<title>水族館ゲーム</title><meta name="description" content="一人称で館内を歩き、実寸大の生き物を眺める水族館ゲーム"><meta name="theme-color" content="#0b3d5c">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="水族館ゲーム">
 <link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
 <link rel="icon" href="assets/icons/icon-192.png"><link rel="stylesheet" href="css/style.css"></head>
 <body><div id="app">
-<header><button id="nameBtn"></button><div id="coins"></div><button id="dayBtn">夜</button><button id="soundBtn" aria-label="音"></button></header>
+<header><button type="button" id="nameBtn" aria-label="水族館名と設定"></button><div id="coins"></div><button type="button" id="dayBtn" aria-label="昼と夜を切り替え">夜</button><button id="soundBtn" aria-label="音"></button></header>
 <div id="status"></div>
-<main id="tankWrap"><canvas id="tank"></canvas><div id="bubble"></div><div id="toast"></div>
+<main id="tankWrap"><canvas id="tank" aria-label="水族館の館内。ドラッグで見回し、水槽をタップで正面から見る"></canvas><div id="bubble"></div><div id="toast"></div>
 <div id="joy" aria-label="移動ジョイスティック"><div id="joyKnob"></div><span id="joyLabel"></span></div>
-<button id="backBtn" hidden>← 戻る</button>
-<button id="sitBtn" hidden>座る</button></main>
-<nav id="areas"></nav>
-<nav id="menu">
+<button type="button" id="backBtn" hidden>← 戻る</button>
+<button type="button" id="sitBtn" hidden>座る</button></main>
+<nav id="areas" aria-label="エリア"></nav>
+<nav id="menu" aria-label="メニュー">
 <button data-act="gacha"><span class="ic" data-icon="gacha"></span><span>ガチャ</span></button><button data-act="feed"><span class="ic" data-icon="feed"></span><span>餌</span></button>
 <button data-act="dex"><span class="ic" data-icon="dex"></span><span>図鑑</span></button><button data-act="show"><span class="ic" data-icon="show"></span><span>ショー</span></button>
 <button data-act="decor"><span class="ic" data-icon="decor"></span><span>飾り</span></button><button data-act="manage"><span class="ic" data-icon="manage"></span><span>経営</span></button>
