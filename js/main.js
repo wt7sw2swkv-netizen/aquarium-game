@@ -282,7 +282,7 @@ const LAGOON={x0:-17.4,x1:-12.6,z0:-6.15,z1:-4.25,deckX0:-17.8,deckX1:-12.2,
 function poolImmersion(x,z){ // 0 on deck -> 1 chest-deep in the lagoon
  if(x<LAGOON.x0||x>LAGOON.x1||z<LAGOON.z0||z>LAGOON.z1)return 0;
  const d=Math.min(x-LAGOON.x0,LAGOON.x1-x,z-LAGOON.z0,LAGOON.z1-z);
- return smooth01(d/.85)}
+ return .25+.75*smooth01(d/.85)} // still wading at the pool edge
 function latMinAt(p){
  const base=-latLimitAt(p);
  if(p<-4.25||p>-.88)return base;
@@ -331,7 +331,7 @@ const WALK_OBSTACLES=[
  [1.46,2.65,38.32,39.58],[-2.65,2.65,39.16,39.72],
  [-2.65,-1.66,SHOP_ARCH_Z-.12,SHOP_ARCH_Z+.14],
  [1.66,2.65,SHOP_ARCH_Z-.12,SHOP_ARCH_Z+.14],
- [-19.4,-14.2,-7.15,-6.75],[-13.4,-11.75,-7.15,-6.75], // hotel south wall (gap = lagoon door)
+ [-19.4,-14.4,-7.15,-6.75],[-13.2,-11.75,-7.15,-6.75], // hotel south wall (1.2m lagoon door)
  // lagoon pool fence: east side has the entry gate, other sides shut;
  // entrance facade either side of the doors so the funnel never jumps
  [-12.48,-12.12,-6.55,LAGOON.gate0],[-12.48,-12.12,LAGOON.gate1,-3.85],
@@ -371,12 +371,12 @@ const HOTEL4_OBSTACLES=[
  [-18.75,-17.35,-13.45,-11.2],[-17.0,-15.6,-13.45,-11.2], // large-twin beds
  [-18.85,-17.95,-11.2,-9.0],[-17.6,-16.7,-10.8,-9.9],     // window sofa / table
  [-16.9,-15.55,-8.15,-7.55],                               // dresser + TV
- [-15.62,-15.38,-10.2,-9.6],[-15.62,-15.38,-8.8,-7.35],   // bathroom west wall (door gap z -9.6..-8.8)
+ [-15.62,-15.38,-10.2,-9.72],[-15.62,-15.38,-8.68,-7.35], // bathroom west wall (door gap, widened)
  [-15.62,-13.65,-10.22,-9.98],                             // bathroom north wall
  [-14.45,-13.82,-9.95,-8.95],[-14.35,-13.82,-8.85,-8.35], // double vanity / toilet
  [-15.45,-13.88,-8.25,-7.52],                              // bathtub across the south end
  [-14.05,-11.75,-7.3,-6.7],                                // 4F corridor south end closed (no plaza exit)
- [-19.15,-18.95,-13.5,-8.55],[-19.15,-18.95,-7.95,-7.5],  // room west wall (balcony door gap)
+ [-19.15,-18.95,-13.5,-8.95],[-19.15,-18.95,-7.75,-7.5],  // room west wall (1.2m balcony door)
  [-20.85,-20.60,-13.9,-6.9],                               // balcony glass rail
  [-20.7,-18.9,-13.9,-13.35],[-20.7,-18.9,-7.65,-6.9],     // balcony ends (closed)
  [-20.62,-20.25,-11.35,-9.65],[-20.45,-20.05,-12.52,-11.88], // balcony low sofa / chair
@@ -404,6 +404,29 @@ function applyWalkCollision(){
  if(r[3]&&Math.sign(velZ)===r[3])velZ=0;
  lat=clamp(lat,latMinAt(pos),latMaxAt(pos))}
 let sitting=false,sitF=0,sitReturn=null,sitBench=null;
+let sleeping=false,sleepF=0,sleepReturn=null,sleepBed=null; // 412 bed
+function nearestBed(){if(mode!=='walk'||hotelFloor!==4)return null;
+ const camX=lat*1.55,camZ=routeZ(pos);
+ if(camX<-19.2||camX>-13.6||camZ<-13.7||camZ>-7.3)return null;
+ let best=null,bd=1e9;
+ [[-18.0],[-16.25]].forEach(([bx])=>{ // large-twin beds, head at north wall
+  const dx=Math.max(Math.abs(camX-bx)-.70,0),
+   dz=camZ<-13.45?-13.45-camZ:camZ>-11.25?camZ+11.25:0,
+   d=Math.hypot(dx,dz);if(d<bd){bd=d;best={x:bx,z:-12.35}}});
+ return bd<1.05?best:null}
+function sleepDown(b){if(!b||sleeping)return;sleeping=true;sleepBed=b;
+ sleepReturn={pos,lat,yaw:yawTarget,pitch:pitchTarget};
+ autoZ=null;autoHotel=null;velZ=0;velLat=0;turnYaw=0;
+ yawTarget=-Math.PI/2;pitchTarget=.48; // lying, gazing up / toward the window
+ sfx(330,.35);toast('ベッドで寝た');
+ const sb=$('#sitBtn');if(sb)sb.textContent='起きる'}
+function wakeUp(){if(!sleeping)return;sleeping=false;sleepBed=null;
+ if(sleepReturn){pos=sleepReturn.pos;lat=sleepReturn.lat;
+  yawTarget=sleepReturn.yaw;pitchTarget=sleepReturn.pitch}
+ sleepReturn=null;velZ=0;velLat=0;sfx(520,.25);
+ if(S.night){S.night=false;S.happy=Math.min(100,S.happy+3);save();
+  toast('朝になった。よく寝た')}else toast('起きた');
+ const sb=$('#sitBtn');if(sb)sb.textContent='寝る'}
 function nearestBench(){if(mode!=='walk')return null;
  const camX=lat*1.55,camZ=routeZ(pos);let best=null,bd=1e9;
  BENCHES.forEach(b=>{const d=Math.hypot(b.x-camX,b.z-camZ);if(d<bd){bd=d;best=b}});
@@ -426,9 +449,10 @@ function standUp(){if(!sitting)return;sitting=false;
  const sb=$('#sitBtn');if(sb)sb.textContent='座る'}
 let _sitBtnState='';
 function syncSitBtn(){const sb=$('#sitBtn');if(!sb)return;
- const st=sitting?'stand':nearestBench()?'sit':'hide';
+ const st=sleeping?'wake':sitting?'stand':nearestBed()?'sleep':nearestBench()?'sit':'hide';
  if(st===_sitBtnState)return;_sitBtnState=st; // no DOM writes on steady frames
- sb.hidden=st==='hide';sb.textContent=st==='stand'?'立つ':'座る'}
+ sb.hidden=st==='hide';
+ sb.textContent={wake:'起きる',stand:'立つ',sleep:'寝る',sit:'座る'}[st]||'座る'}
 // Modal + bottom-menu binding first, before any drawing/audio code can fail.
 const modal=$('#modal'),body=$('#sheetBody');
 // NOTE: never name these open/close. Inline onclick="close()" resolves
@@ -525,6 +549,7 @@ function goHotel(){
  showAnim=null;syncShowBtns();
  if(fureai){fureai=null;const fb=$('#fureaiBar');if(fb)fb.hidden=true}
  const bb=$('#backBtn');if(bb)bb.hidden=true;
+ if(sleeping)wakeUp();
  if(hotelInside&&hotelFloor===1){toast('うみかぜホテル ロビー');return}
  hotelFloor=1;hotelInside=false;mode='walk';lastZoneId='O';
  pos=routeZInv(-12);lat=-8.4/1.55;velZ=0;velLat=0;
@@ -934,6 +959,11 @@ function updateMovement(dt){
  if(!isFinite(approachTarget))approachTarget=.25;if(!isFinite(approach))approach=approachTarget;
  if(!isFinite(pos))pos=0;if(!isFinite(lat))lat=0;
  sitF+= ((sitting?1:0)-sitF)*Math.min(1,dt*3.2);
+ sleepF+= ((sleeping?1:0)-sleepF)*Math.min(1,dt*2.4);
+ if(sleeping&&sleepBed){ // settle onto the bed, head on the pillow
+  pos+=(routeZInv(sleepBed.z)-pos)*Math.min(1,dt*2.6);
+  lat+=(sleepBed.x/1.55-lat)*Math.min(1,dt*2.6);
+  if(joy.mag>.55||keys.size)wakeUp()} // push any direction to get up
  if(sitting&&sitBench){ // glide onto the seat, then rest
   pos+=(routeZInv(sitBench.z)-pos)*Math.min(1,dt*2.6);
   const seatLat=sitBench.x/1.55;
@@ -945,7 +975,7 @@ function updateMovement(dt){
  if(keys.has('arrowright')||keys.has('d'))ix+=1;
  if(keys.has('arrowup')||keys.has('w'))iy-=1;
  if(keys.has('arrowdown')||keys.has('s'))iy+=1;
- const mag=sitting?0:Math.min(1,Math.hypot(ix,iy));
+ const mag=(sitting||sleeping)?0:Math.min(1,Math.hypot(ix,iy));
  if(mag>0){const h=Math.hypot(ix,iy);ix/=h;iy/=h;autoZ=null;autoHotel=null}
  const accel=Math.min(1,dt*6);
  if(mode==='fureai'&&fureai){
@@ -998,6 +1028,10 @@ function updateMovement(dt){
     if(hotelFloor===4){ // head for the elevator, ride down, then continue
      dzM=clamp((-16.9-cz)*1.8,-2.05,2.05);
      dlM=clamp((-13.0-lat*1.55)*1.8,-1.6,1.6)}
+    else if(lat*1.55<-12.3&&cz>-6.9){ // in the lagoon/deck: out through the gate first
+     if(lat*1.55<-12.55){dzM=clamp((-5.2-cz)*1.8,-2.05,2.05);
+      dlM=clamp((-12.0-lat*1.55)*1.8,-1.7,1.7)}
+     else{dzM=clamp(d*6,-2.05,2.05);dlM=clamp((0-lat)*1.55*1.8,-1.4,1.4)}}
     else if(lat*1.55<-12.3){ // inside the hotel lobby: out through the doors
      if(cz<-13.1||cz>-10.9){dzM=clamp((-12-cz)*1.8,-2.05,2.05);dlM=0}
      else{dzM=0;dlM=1.7}}
@@ -1011,11 +1045,17 @@ function updateMovement(dt){
   velZ+=(dzM/deriv-velZ)*accel; velLat+=(dlM/1.55-velLat)*accel;
   pos=clamp(pos+velZ*dt,ROUTE_MIN,ROUTE_MAX);
   lat+=velLat*dt;
-  applyWalkCollision(); // wide latLimitAt + furniture push-out/slide
+  if(!sleeping)applyWalkCollision(); // wide latLimitAt + furniture push-out/slide
+  else lat=clamp(lat,latMinAt(pos),latMaxAt(pos)); // on the bed: no push-out
   const hX=lat*1.55,hZ=routeZ(pos);
-  if(hX<-12.05&&!hotelInside){hotelInside=true;
+  // Hotel footprint only: the lagoon pool/deck south of the lobby
+  // (z>-6.85, same x range) is OUTDOORS. Treating every x<-12.05 as
+  // "inside the hotel" made entering the pool switch to the lobby
+  // renderer from a camera south of the lobby, so nothing was visible.
+  const inHotel=hX<-12.05&&hX>-21.0&&hZ<-6.85&&hZ>-17.4;
+  if(inHotel&&!hotelInside){hotelInside=true;
    toast(hotelFloor===4?'4階・412号室':'うみかぜホテル ロビー')}
-  if(hX>-11.7)hotelInside=false;
+  if(!inHotel)hotelInside=false;
   const immNow=poolImmersion(hX,hZ);
   if(immNow>.45&&!inLagoon){inLagoon=true;sfx(392,.25);
    toast('ドルフィンラグーンに入った')}
@@ -1052,12 +1092,12 @@ function updateMovement(dt){
   if(step!==lastStep){lastStep=step;
    const sd=stairFrac(pos)*STAIR_RUN;
    footstep(false,onSt,onSt&&sd>2.34&&sd<3.33)}}
- if((updateMovement._f=(updateMovement._f||0)+1)%4===0||sitting){syncSitBtn();syncShopBar()}
+ if((updateMovement._f=(updateMovement._f||0)+1)%4===0||sitting||sleeping){syncSitBtn();syncShopBar()}
  yaw=wrapYaw(yaw+wrapYaw(yawTarget-yaw)*Math.min(1,dt*9));
  pitch+=(pitchTarget-pitch)*Math.min(1,dt*8);
  turnYaw*=Math.pow(.22,dt); // corner turn settles into the new corridor
 }
-function enterView(areaId){if(sitting)standUp();mode='view';syncShopBar();setArea(areaId);walkX=AREA_POS[areaIndex(areaId)];
+function enterView(areaId){if(sleeping)wakeUp();if(sitting)standUp();mode='view';syncShopBar();setArea(areaId);walkX=AREA_POS[areaIndex(areaId)];
  approach=.06;approachTarget=.5;yawTarget=0;pitchTarget=0;autoZ=null;viewTrans=1;pendingTank=null;
  const bb=$('#backBtn');if(bb)bb.hidden=false;const sb=$('#sitBtn');if(sb)sb.hidden=true;
  sfx(660)}
@@ -1112,8 +1152,9 @@ function drawCorridor(W,H,t){
  const zone=zoneAt(pos);
  const camZ=routeZ(pos), camX=lat*1.55;
  const immersion=(zone.id==='O'&&camX<-11.7)?poolImmersion(camX,camZ):0;
- const eyeY=1.62+camHeightM(pos)-sitF*.50-immersion*.58
-  +(immersion>0?Math.sin(t*1.7)*.035*immersion:0); // chest-deep in the pool
+ const eyeY=1.62+camHeightM(pos)-sitF*.50-sleepF*.78-immersion*.58
+  +(immersion>0?Math.sin(t*1.7)*.035*immersion:0)
+  +(sleepF>.02?Math.sin(t*1.1)*.012*sleepF:0); // pool chest / bed breathing
  const yawE=yaw+turnYaw, pitchE=pitch+(zone.stairs?(velZ>=0?.10:-.14)*Math.min(1,speedNorm*1.6):0);
  const F=Math.min(W*.74,H*.60), vx=W/2, vy=H*.47;
  const cy=Math.cos(yawE),sy=Math.sin(yawE),cp=Math.cos(pitchE),sp2=Math.sin(pitchE);
@@ -1216,20 +1257,32 @@ function drawCorridor(W,H,t){
   // LED ceiling in the lobby, a dolphin lagoon swimming past the lobby
   // window, ocean-view room with a terrace low sofa looking down on the
   // lagoon. No real facility/place names anywhere.
-  if(camX<-12.05){
+  if(camX<-12.05&&camX>-21.0&&camZ<-6.85&&camZ>-17.4){ // hotel interior only (not the lagoon pool south of it)
    const text3=(txt,x,y,z,size,col)=>{const c=proj([x,y,z]);
     if(!c||c[2]<16)return;ctx.save();ctx.textAlign='center';
-    ctx.fillStyle=col||'#fdf6e3';
     ctx.font='700 '+Math.max(9,size*c[2])+'px "Hiragino Sans",sans-serif';
-    ctx.fillText(txt,c[0],c[1]);ctx.restore()};
+    ctx.fillStyle='rgba(10,18,24,.45)';ctx.fillText(txt,c[0]+1.2,c[1]+1.2);
+    ctx.fillStyle=col||'#fdf6e3';ctx.fillText(txt,c[0],c[1]);ctx.restore()};
    const box3=(x0,x1,y0,y1,z0,z1,top,front,side)=>{
     poly([[x0,y1,z0],[x1,y1,z0],[x1,y1,z1],[x0,y1,z1]],top);
     poly([[x1,y0,z0],[x1,y0,z1],[x1,y1,z1],[x1,y1,z0]],front);
     poly([[x0,y0,z0],[x0,y0,z1],[x0,y1,z1],[x0,y1,z0]],side||front);
     poly([[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]],side||front);
-    poly([[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0]],side||front)};
-   const person3=(name,x,z,cm,flip)=>{const c=proj([x,0,z]);
-    if(c&&window.drawPersonSprite)drawPersonSprite(name,c[0],c[1],cm/100*c[2],flip,.97)};
+    poly([[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0]],side||front);
+    // bevel light on the top rim + softened vertical corners: flat
+    // unlit boxes are what made the furniture look like cardboard
+    line3([x0,y1,z0],[x1,y1,z0],'rgba(255,246,224,.34)',1.3);
+    line3([x0,y1,z1],[x1,y1,z1],'rgba(255,246,224,.26)',1.3);
+    line3([x0,y1,z0],[x0,y1,z1],'rgba(255,246,224,.22)',1.2);
+    line3([x1,y1,z0],[x1,y1,z1],'rgba(255,246,224,.30)',1.3);
+    line3([x1,y0,z1],[x1,y1,z1],'rgba(20,14,8,.28)',1.2);
+    line3([x0,y0,z1],[x0,y1,z1],'rgba(20,14,8,.20)',1.1)};
+   const person3=(name,x,z,cm,flip)=>{ // subtle weight shift / breathing
+    const ph=x*1.7+z*2.3,sway=Math.sin(t*.85+ph)*.014;
+    const c=proj([x+sway,0,z]);if(!c)return;
+    shadow3(x,z,.30,.18,.20);
+    if(window.drawPersonSprite)drawPersonSprite(name,c[0],c[1],
+     cm/100*c[2]*(1+Math.sin(t*1.6+ph)*.004),flip,.97)};
    const sprite3=(name,x,y,z,hM,flip)=>{const c=proj([x,y,z]);
     if(c&&window.drawPersonSprite)drawPersonSprite(name,c[0],c[1]+hM/2*c[2],hM*c[2],flip,.98)};
    // small realism helpers: contact shadows, glow dots, ripples
@@ -1245,6 +1298,198 @@ function drawCorridor(W,H,t){
     ctx.lineWidth=Math.max(1,.018*c[2]);
     ctx.beginPath();ctx.ellipse(c[0],c[1],r*c[2],r*.30*c[2],0,0,7);ctx.stroke();
     ctx.restore()};
+
+   // ===== hotel finishing pass: materials, light, contact grounding =====
+   // Flat fills read as cardboard; these layers add ambient occlusion at
+   // wall bases, floor reflections, wood/fabric grain, light shafts and
+   // dust, so lobby / corridor / room / bathroom sit in one light.
+   const ao=(pts,a)=>poly(pts,'rgba(26,18,10,'+a+')');
+   const sheen=(pts,a)=>poly(pts,'rgba(255,244,214,'+a+')');
+   const grainV=(x,y0,y1,z0,z1,step,col)=>{for(let z=z0;z<=z1;z+=step){
+     let prev=null;for(let y=y0;y<=y1;y+=.28){
+      const pt=[x,y,z+Math.sin(y*3.1+z*7.3)*.012];
+      if(prev)line3(prev,pt,col,1);prev=pt}}};
+   const hotelLobbyFinish=()=>{
+    // AO where walls meet floor + ceiling shadow line
+    ao([[-18.96,0,-17],[-18.96,0,-7],[-18.96,.30,-7],[-18.96,.30,-17]],.20);
+    ao([[-19,0,-16.96],[-12,0,-16.96],[-12,.30,-16.96],[-19,.30,-16.96]],.18);
+    ao([[-19,0,-7.04],[-12,0,-7.04],[-12,.30,-7.04],[-19,.30,-7.04]],.18);
+    ao([[-18.96,3.30,-17],[-18.96,3.30,-7],[-18.96,3.6,-7],[-18.96,3.6,-17]],.16);
+    // daylight / lagoon light spilling across the marble from the south
+    for(let i=0;i<5;i++){const x0=-18.3+i*1.25;
+     sheen([[x0,.035,-6.98],[x0+.72,.035,-6.98],[x0+.30,.035,-8.75],[x0-.42,.035,-8.75]],
+      .10*(1-nf)+.03)}
+    // mullion shadows in that light
+    for(let i=0;i<6;i++){const x0=-18.55+i*1.24;
+     ao([[x0,.038,-6.98],[x0+.10,.038,-6.98],[x0-.32,.038,-8.7],[x0-.42,.038,-8.7]],.13*(1-nf)+.03)}
+    // reflections: pillars, desk, lamps streaking on polished stone
+    [[-14.5],[-9.5]].forEach(([pz])=>{
+     sheen([[-15.12,.036,pz-.30],[-13.85,.036,pz-.16],[-13.85,.036,pz+.16],[-15.12,.036,pz+.30]],.13);
+     shadow3(-15.5,pz,.62,.62,.26)});
+    sheen([[-17.26,.036,-14.6],[-16.15,.036,-14.25],[-16.15,.036,-9.75],[-17.26,.036,-9.4]],.10);
+    [[-16.8,-15.6],[-16.8,-8.4],[-14.2,-12]].forEach(([lx,lz])=>{
+     const c=proj([lx,.045,lz]);if(c)drawGlow(c[0],c[1],.85*c[2],.22+.38*nf)});
+    // desk: wood grain, brass kick plate, counter edge light
+    grainV(-17.26,.16,1.02,-14.75,-9.25,.30,'rgba(46,28,12,.34)');
+    poly([[-17.27,.03,-14.82],[-17.27,.03,-9.18],[-17.27,.17,-9.18],[-17.27,.17,-14.82]],
+     'rgba(201,163,92,.55)');
+    line3([-17.20,1.16,-14.92],[-17.20,1.16,-9.08],'rgba(255,246,224,.65)',1.8);
+    shadow3(-17.95,-12,.85,3.0,.20);
+    // sofas / armchairs: piping, cushion seams, grounded shadows
+    [[-15.45],[-8.5]].forEach(([sz])=>{
+     shadow3(-15.5,sz,1.25,.62,.24);
+     line3([-16.58,.56,sz-.44],[-14.42,.56,sz-.44],'rgba(220,245,255,.35)',1.4);
+     line3([-16.58,.56,sz+.44],[-14.42,.56,sz+.44],'rgba(220,245,255,.35)',1.4);
+     [-15.85,-15.05].forEach(cx2=>
+      line3([cx2,.57,sz-.42],[cx2,.57,sz+.42],'rgba(10,34,48,.45)',1.3))});
+    [[-13.55,-14.6],[-13.55,-9.4]].forEach(([ax,az])=>shadow3(ax,az,.58,.58,.24));
+    // rugs: pile speckle + fringe
+    for(let i=0;i<46;i++){const rx=-16.75+((i*1.93)%2.7),
+      rz=(i%2?-15.95:-9.25)+((i*1.31)%1.25);
+     dot3(rx,.042,rz,.022,i%3?'rgba(255,230,220,.35)':'rgba(140,220,250,.30)')}
+    for(let x=-16.8;x<=-14.0;x+=.18){
+     line3([x,.04,-14.55],[x,.04,-14.42],'rgba(232,207,150,.5)',1);
+     line3([x,.04,-7.85],[x,.04,-7.72],'rgba(232,207,150,.5)',1)}
+    // elevator thresholds + brushed-metal highlights + pulsing call light
+    [[-14.6,-13.2],[-16.6,-15.4]].forEach(([ex0,ex1])=>{
+     poly([[ex0,.03,-16.98],[ex1,.03,-16.98],[ex1,.03,-16.72],[ex0,.03,-16.72]],
+      mix('#8a9aa2','#333e44'));
+     line3([ex0+.18,.1,-16.93],[ex0+.18,2.5,-16.93],'rgba(255,255,255,.35)',1.6);
+     line3([ex1-.18,.1,-16.93],[ex1-.18,2.5,-16.93],'rgba(255,255,255,.22)',1.4)});
+    dot3(-12.88,1.30,-16.90,.038,'#7dff9a',.35+.3*Math.sin(t*3));
+    // guests: soft reflection streaks underfoot on the marble
+    [[-14.6,-12.6],[-15.2,-7.85],[-16.55,-11.2],[-13.6,-15.6]].forEach(([gx,gz])=>{
+     sheen([[gx-.16,.034,gz+.05],[gx+.16,.034,gz+.05],[gx+.24,.034,gz+.85],[gx-.24,.034,gz+.85]],.09)});
+    // dust motes drifting in the window light
+    if(nf<.75)for(let i=0;i<22;i++){
+     const dx=-18.2+((i*2.71+t*.05)%5.6),dy=.7+((i*1.37)%2.2),
+      dz=-8.6+((i*.93)%1.5)+Math.sin(t*.4+i)*.08;
+     dot3(dx,dy,dz,.016,'rgba(255,244,214,'+(.34*(1-nf))+')')}
+    // warm practical-light halos at night over the lounge
+    if(nf>.05)[[-15.5,-15.45],[-15.5,-8.5],[-17.9,-12]].forEach(([lx,lz])=>{
+     const c=proj([lx,2.0,lz]);if(c)drawGlow(c[0],c[1],1.5*c[2],.34*nf)})};
+   const hotelCorridorFinish=()=>{
+    ao([[-13.77,0,-17],[-13.77,0,-7],[-13.77,.26,-7],[-13.77,.26,-17]],.20);
+    ao([[-12.03,0,-17],[-12.03,0,-7],[-12.03,.26,-7],[-12.03,.26,-17]],.20);
+    ao([[-13.77,2.62,-17],[-13.77,2.62,-7],[-13.77,2.9,-7],[-13.77,2.9,-17]],.14);
+    // carpet pile + stitched runner edges
+    for(let i=0;i<52;i++){const rx=-13.6+((i*1.71)%1.25),rz=-16.7+((i*2.33)%9.3);
+     dot3(rx,.045,rz,.02,i%3?'rgba(190,235,250,.28)':'rgba(232,207,150,.30)')}
+    for(let z=-16.8;z<=-7.3;z+=.32){
+     line3([-13.62,.045,z],[-13.62,.045,z+.16],'rgba(232,207,150,.55)',1.2);
+     line3([-12.38,.045,z],[-12.38,.045,z+.16],'rgba(232,207,150,.55)',1.2)}
+    // sconce light cones washing the east wall + pools on the carpet
+    [-15.2,-12.2,-9.2].forEach(zz=>{
+     sheen([[-12.04,2.28,zz-.10],[-12.04,2.28,zz+.10],[-12.04,.55,zz+.62],[-12.04,.55,zz-.62]],
+      .10+.12*nf);
+     const c=proj([-12.75,.05,zz]);if(c)drawGlow(c[0],c[1],.72*c[2],.20+.34*nf)});
+    // closed doors: grain, kick plate, peephole, plate screws
+    [[-13.77,-15.6,1],[-13.77,-14.1,1],[-13.77,-8.5,1],
+     [-12.03,-14.6,-1],[-12.03,-11.6,-1],[-12.03,-8.6,-1]].forEach(([dx,dz,sd])=>{
+     grainV(dx+sd*.012,.18,2.05,dz-.40,dz+.40,.20,'rgba(40,24,10,.30)');
+     poly([[dx+sd*.012,.02,dz-.46],[dx+sd*.012,.02,dz+.46],
+           [dx+sd*.012,.20,dz+.46],[dx+sd*.012,.20,dz-.46]],'rgba(201,163,92,.42)');
+     dot3(dx+sd*.03,1.58,dz,.024,'#2c363c');
+     dot3(dx+sd*.03,1.92,dz-.20,.016,'#e8cf96');dot3(dx+sd*.03,1.92,dz+.20,.016,'#e8cf96');
+     shadow3(dx+sd*.35,dz,.34,.55,.18)});
+    // housekeeping cart bottles / handle, extinguisher label
+    [[-8.95,'#2e8ab8'],[-8.78,'#e85a6a'],[-8.60,'#2e9e57']].forEach(([tz,col])=>
+     box3(-12.42,-12.34,1.16,1.34,tz-.045,tz+.045,col,col,col));
+    line3([-12.58,1.02,-8.75],[-12.72,1.02,-8.75],'#5a6a72',2.4);
+    poly([[-12.10,.34,-13.13],[-12.10,.34,-12.97],[-12.10,.50,-12.97],[-12.10,.50,-13.13]],
+     'rgba(253,246,227,.92)');
+    poly([[-14.6,.03,-16.98],[-13.2,.03,-16.98],[-13.2,.03,-16.72],[-14.6,.03,-16.72]],
+     mix('#8a9aa2','#333e44'))};
+   const hotelRoomFinish=()=>{
+    // wall-base AO + window mullion shadows across the wood floor
+    ao([[-19,0,-13.46],[-13.8,0,-13.46],[-13.8,.24,-13.46],[-19,.24,-13.46]],.18);
+    ao([[-19,0,-7.54],[-13.8,0,-7.54],[-13.8,.24,-7.54],[-19,.24,-7.54]],.18);
+    for(let z=-12.9;z<=-8.1;z+=1.2)
+     ao([[-18.95,.042,z-.05],[-17.35,.042,z-.28],[-17.35,.042,z-.12],[-18.95,.042,z+.05]],
+      .13*(1-nf)+.02);
+    // wood-floor grain running the length of the room
+    for(let x=-18.75;x<=-14.05;x+=.42){let prev=null;
+     for(let z=-13.35;z<=-7.65;z+=.55){
+      const pt=[x+Math.sin(z*2.2+x*5)*.018,.024,z];
+      if(prev)line3(prev,pt,'rgba(84,54,26,.30)',1);prev=pt}}
+    // beds: duvet folds, pillow seams, throw fringe, skirt shadow
+    [[-18.0],[-16.25]].forEach(([bx])=>{
+     for(let i=0;i<4;i++){let prev=null;
+      for(let x=bx-.62;x<=bx+.62;x+=.22){
+       const pt=[x,.725+Math.sin(x*6+i*1.8)*.012,-12.05+i*.24];
+       if(prev)line3(prev,pt,'rgba(120,150,170,.38)',1.2);prev=pt}}
+     line3([bx-.52,.79,-13.28],[bx+.52,.79,-13.28],'rgba(160,175,185,.55)',1.2);
+     line3([bx-.52,.79,-12.92],[bx+.52,.79,-12.92],'rgba(160,175,185,.45)',1.1);
+     for(let x=bx-.52;x<=bx+.52;x+=.13)
+      line3([x,.70,-11.34],[x,.63,-11.30],'rgba(232,207,150,.65)',1);
+     ao([[bx-.72,.02,-11.28],[bx+.72,.02,-11.28],[bx+.72,.02,-10.95],[bx-.72,.02,-10.95]],.20)});
+    // sofa seams, table sheen, desk/closet/dresser grain
+    [-10.85,-10.1,-9.35].forEach(cz=>
+     line3([-18.52,.83,cz-.26],[-18.52,.83,cz+.26],'rgba(10,34,48,.40)',1.2));
+    sheen([[-17.55,.50,-10.72],[-16.78,.50,-10.72],[-16.78,.50,-10.05],[-17.55,.50,-10.05]],.12);
+    grainV(-14.50,.80,2.08,-13.38,-12.62,.19,'rgba(40,24,10,.30)');
+    for(let z=-8.08;z<=-7.62;z+=.16)
+     line3([-16.88,.08,z],[-15.58,.08,z],'rgba(46,28,12,.26)',1);
+    // TV: animated guide bars + moving glass highlight + standby light
+    for(let i=0;i<3;i++){const bw=.34+.22*Math.sin(t*.7+i*2.1);
+     poly([[-16.62,1.02-i*.13,-7.56],[-16.62+bw,1.02-i*.13,-7.56],
+           [-16.62+bw,1.08-i*.13,-7.56],[-16.62,1.08-i*.13,-7.56]],
+      'rgba(140,220,250,'+(.35+.25*nf)+')')}
+    {const hx=-16.65+((t*.12)%1)*.85;
+     line3([hx,.78,-7.55],[hx+.18,1.62,-7.55],'rgba(255,255,255,'+(.16+.14*nf)+')',2.4)}
+    dot3(-15.82,.80,-7.55,.018,'#e85a4a',.4);
+    // sheer curtain sway + balcony glass reflections / wet deck sheen
+    [[-12.55],[-7.68]].forEach(([cz],ci)=>{let prev=null;
+     for(let y=.5;y<=2.7;y+=.3){
+      const pt=[-18.86+Math.sin(t*.8+y*2+ci*2)*.018,y,cz+.16];
+      if(prev)line3(prev,pt,'rgba(255,255,255,.42)',1.2);prev=pt}});
+    line3([-20.66,.12,-12.7],[-20.66,.96,-11.4],'rgba(255,255,255,'+(.20+.16*nf)+')',2.2);
+    line3([-20.66,.12,-9.6],[-20.66,.96,-8.5],'rgba(255,255,255,'+(.14+.12*nf)+')',1.8);
+    sheen([[-20.62,.03,-12.9],[-19.15,.03,-12.9],[-19.15,.03,-11.9],[-20.62,.03,-11.9]],.08);
+    // luggage handle/wheels, minibar seam + handle
+    line3([-14.38,1.02,-12.05],[-14.08,1.02,-12.05],'#2c363c',2.4);
+    dot3(-14.42,.05,-12.20,.045,'#2c363c');dot3(-14.04,.05,-12.20,.045,'#2c363c');
+    line3([-15.32,.46,-12.83],[-14.68,.46,-12.83],'rgba(20,28,34,.65)',1.6);
+    line3([-14.74,.55,-12.82],[-14.74,.78,-12.82],'#b9c6cc',2.2);
+    if(nf>.05)[[-17.12,-13.15],[-18.62,-8.15],[-16.4,-10.5]].forEach(([lx,lz])=>{
+     const c=proj([lx,1.5,lz]);if(c)drawGlow(c[0],c[1],1.15*c[2],.30*nf)})};
+   const hotelBathFinish=()=>{
+    // tile variation so the walls are not one flat colour
+    for(let i=0;i<26;i++){const tz=-9.95+((i*1.73)%2.35),ty=.28+((i*1.13)%2.1);
+     poly([[-13.805,ty,tz],[-13.805,ty,tz+.30],[-13.805,ty+.28,tz+.30],[-13.805,ty+.28,tz]],
+      i%2?'rgba(255,255,255,.13)':'rgba(70,120,130,.12)')}
+    ao([[-13.80,0,-10.1],[-13.80,0,-7.5],[-13.80,.22,-7.5],[-13.80,.22,-10.1]],.16);
+    ao([[-15.5,0,-7.53],[-13.8,0,-7.53],[-13.8,.22,-7.53],[-15.5,.22,-7.53]],.16);
+    // mirror fog creeping up from the bottom + a wiped clear arc
+    poly([[-13.83,1.05,-9.90],[-13.83,1.05,-9.0],[-13.83,1.52,-9.0],[-13.83,1.52,-9.90]],
+     'rgba(245,252,255,.34)');
+    {const c=proj([-13.82,1.72,-9.45]);if(c){
+     ctx.strokeStyle='rgba(255,255,255,.55)';ctx.lineWidth=Math.max(1.4,.03*c[2]);
+     ctx.beginPath();ctx.arc(c[0],c[1],.30*c[2],Math.PI*.15,Math.PI*.85);ctx.stroke()}}
+    // bath water caustics + foam, rim light, glass droplets
+    for(let i=0;i<7;i++){const fx=-15.15+((i*1.37+t*.18)%1.05);
+     line3([fx,.522,-8.05+(i%3)*.14],[fx+.30,.522,-8.0+(i%3)*.14],
+      'rgba(255,255,255,.55)',1.4)}
+    for(let i=0;i<14;i++)
+     dot3(-15.2+((i*1.91)%1.15),.53,-8.08+((i*1.27)%.36),.028,'rgba(255,255,255,.85)');
+    line3([-15.44,.59,-8.24],[-13.92,.59,-8.24],'rgba(255,255,255,.75)',1.8);
+    for(let i=0;i<12;i++)
+     dot3(-15.35+((i*1.63)%.75),.75+((i*1.19)%1.05),-8.225,.018,'rgba(230,248,255,.75)');
+    // vanity drawer seams/handles, towel folds/fringe, robe belt
+    line3([-14.46,.42,-9.93],[-14.46,.42,-8.97],'rgba(20,14,8,.5)',1.4);
+    [[-9.70],[-9.20]].forEach(([bz])=>
+     line3([-14.47,.68,bz-.13],[-14.47,.68,bz+.13],'#c9a35c',2.2));
+    [[-15.13],[-14.77]].forEach(([tx])=>{
+     line3([tx,.82,-10.02],[tx,1.42,-10.02],'rgba(120,150,160,.45)',1.2);
+     for(let fx=tx-.13;fx<=tx+.13;fx+=.065)
+      line3([fx,.78,-10.02],[fx,.71,-10.02],'rgba(180,205,215,.7)',1)});
+    line3([-15.45,1.18,-8.62],[-15.45,1.18,-8.30],'rgba(201,163,92,.8)',2);
+    line3([-15.45,1.70,-8.46],[-15.45,.82,-8.46],'rgba(160,175,185,.5)',1.2);
+    // wet sheen by tub/vanity + floor drain + ceiling glow
+    sheen([[-15.35,.04,-8.60],[-14.05,.04,-8.60],[-14.05,.04,-8.28],[-15.35,.04,-8.28]],.13);
+    sheen([[-14.55,.04,-9.95],[-14.35,.04,-9.95],[-14.35,.04,-8.95],[-14.55,.04,-8.95]],.10);
+    dot3(-14.95,.045,-8.78,.055,'#5a6a72');
+    const c=proj([-14.65,2.5,-9.1]);if(c)drawGlow(c[0],c[1],.9*c[2],.35+.45*nf)};
    // Two dolphins swimming together as a pair in the big pool:
    // half-submerged bodies, floor shadows, wakes, spray at the tail.
    const dolphinPair=(cx,cz,dir,scale,yBase)=>{
@@ -1468,18 +1713,18 @@ function drawCorridor(W,H,t){
     // sliding glass door in the lobby south wall, straight out onto
     // the pool deck: the dolphins are in an outdoor pool, not a tank,
     // and you can walk out and get in with them
-    poly([[-14.2,0,-6.96],[-13.4,0,-6.96],[-13.4,2.5,-6.96],[-14.2,2.5,-6.96]],
+    poly([[-14.4,0,-6.96],[-13.2,0,-6.96],[-13.2,2.5,-6.96],[-14.4,2.5,-6.96]],
      'rgba(170,225,250,.28)');
-    line3([-14.2,0,-6.95],[-14.2,2.5,-6.95],'rgba(70,90,100,.95)',3);
-    line3([-13.4,0,-6.95],[-13.4,2.5,-6.95],'rgba(70,90,100,.95)',3);
+    line3([-14.4,0,-6.95],[-14.4,2.5,-6.95],'rgba(70,90,100,.95)',3);
+    line3([-13.2,0,-6.95],[-13.2,2.5,-6.95],'rgba(70,90,100,.95)',3);
     line3([-13.8,0,-6.95],[-13.8,2.5,-6.95],'rgba(70,90,100,.8)',2.2);
-    line3([-14.2,2.5,-6.95],[-13.4,2.5,-6.95],'rgba(70,90,100,.95)',3);
+    line3([-14.4,2.5,-6.95],[-13.2,2.5,-6.95],'rgba(70,90,100,.95)',3);
     line3([-13.92,.95,-6.93],[-13.92,1.35,-6.93],'#c9a35c',3);
     line3([-13.68,.95,-6.93],[-13.68,1.35,-6.93],'#c9a35c',3);
-    poly([[-14.28,2.58,-6.96],[-13.32,2.58,-6.96],[-13.32,2.92,-6.96],[-14.28,2.92,-6.96]],
+    poly([[-14.48,2.58,-6.96],[-13.12,2.58,-6.96],[-13.12,2.92,-6.96],[-14.48,2.92,-6.96]],
      mix('#0d4a6e','#07293e'),'rgba(232,207,150,.9)',1.6);
     text3('プール入口',-13.8,2.82,-6.9,.20,'#ffffff');
-    poly([[-14.2,.02,-7.0],[-13.4,.02,-7.0],[-13.4,.02,-6.45],[-14.2,.02,-6.45]],
+    poly([[-14.4,.02,-7.0],[-13.2,.02,-7.0],[-13.2,.02,-6.45],[-14.4,.02,-6.45]],
      mix('#8a9aa2','#333e44')); // threshold / wet deck strip
     for(let i=0;i<5;i++)dot3(-14.05+i*.16,.035,-6.72+((i*37)%3)*.12,.045,
      'rgba(190,228,250,.55)'); // wet footprints by the door
@@ -1628,6 +1873,7 @@ function drawCorridor(W,H,t){
      const c=proj([ez,2.86,-16.9]);if(!c)return;
      ctx.fillStyle=ei?'#3a4a52':'#7dff9a';ctx.beginPath();
      ctx.arc(c[0],c[1],Math.max(1.8,.05*c[2]),0,7);ctx.fill()});
+    hotelLobbyFinish();
    }else{
     // ===== 4F: corridor, only room 412 open =====
     ctx.fillStyle=mix('#241c14','#100c08');ctx.fillRect(0,0,W,H);
@@ -1744,6 +1990,7 @@ function drawCorridor(W,H,t){
       const a2=j/7*Math.PI*2;ctx.beginPath();ctx.moveTo(c[0],c[1]);
       ctx.quadraticCurveTo(c[0]+Math.cos(a2)*.28*c[2],c[1]-.46*c[2],
        c[0]+Math.cos(a2)*.40*c[2],c[1]-.66*c[2]);ctx.stroke()}}}
+    hotelCorridorFinish();
     const drawRoom412=()=>{
      if(camX<-18.9){ // on the balcony: full ocean view backdrop
       const sky2=ctx.createLinearGradient(0,0,0,H*.62);
@@ -1889,15 +2136,15 @@ function drawCorridor(W,H,t){
        'rgba(70,90,100,.9)',2.4);
       line3([-18.98,1.05,-12.9],[-18.98,1.05,-8.1],'rgba(90,110,120,.85)',2.2)} // terrace rail
      // sliding balcony door (south end of the window wall), panel slid open
-     poly([[-18.98,.05,-8.55],[-18.98,.05,-7.95],[-18.98,2.45,-7.95],[-18.98,2.45,-8.55]],
+     poly([[-18.98,.05,-8.95],[-18.98,.05,-7.75],[-18.98,2.45,-7.75],[-18.98,2.45,-8.95]],
       'rgba(170,225,250,.20)');
-     line3([-18.97,0,-8.57],[-18.97,2.48,-8.57],'rgba(70,90,100,.95)',3);
-     line3([-18.97,0,-7.93],[-18.97,2.48,-7.93],'rgba(70,90,100,.95)',3);
-     line3([-18.97,2.48,-8.57],[-18.97,2.48,-7.93],'rgba(70,90,100,.95)',3);
-     line3([-18.96,.95,-8.02],[-18.96,1.35,-8.02],'#c9a35c',3);
-     poly([[-19.0,.02,-8.55],[-18.9,.02,-8.55],[-18.9,.02,-7.95],[-19.0,.02,-7.95]],
+     line3([-18.97,0,-8.97],[-18.97,2.48,-8.97],'rgba(70,90,100,.95)',3);
+     line3([-18.97,0,-7.73],[-18.97,2.48,-7.73],'rgba(70,90,100,.95)',3);
+     line3([-18.97,2.48,-8.97],[-18.97,2.48,-7.73],'rgba(70,90,100,.95)',3);
+     line3([-18.96,.95,-7.86],[-18.96,1.35,-7.86],'#c9a35c',3);
+     poly([[-19.0,.02,-8.95],[-18.9,.02,-8.95],[-18.9,.02,-7.75],[-19.0,.02,-7.75]],
       mix('#8a9aa2','#333e44')); // threshold
-     [[-13.15],[-7.85]].forEach(([cz])=> // curtains
+     [[-13.15],[-7.66]].forEach(([cz])=> // curtains (stacked clear of the door)
       poly([[-18.92,.4,cz-.28],[-18.92,.4,cz+.28],[-18.92,2.8,cz+.28],[-18.92,2.8,cz-.28]],
        'rgba(46,110,140,.92)'));
      // twin beds with blue throws, pillows, plush on one bed
@@ -1960,7 +2207,7 @@ function drawCorridor(W,H,t){
      // sea-photo wall art + sheer curtains + desk lamp
      poly([[-18.6,1.45,-7.54],[-17.0,1.45,-7.54],[-17.0,2.25,-7.54],[-18.6,2.25,-7.54]],
       mix('#1b8ab8','#06304a'),'rgba(232,207,150,.85)',2);
-     [[-12.55],[-8.45]].forEach(([cz])=>
+     [[-12.55],[-7.68]].forEach(([cz])=>
       poly([[-18.88,.45,cz-.2],[-18.88,.45,cz+.2],[-18.88,2.72,cz+.2],[-18.88,2.72,cz-.2]],
        'rgba(245,250,252,.42)'));
      const dl=proj([-15.35,1.12,-13.2]);
@@ -2007,7 +2254,7 @@ function drawCorridor(W,H,t){
       '#fdf6e3'); // thermostat
      dot3(-14.02,1.47,-13.45,.035,'#2e8ab8');
      // curtains: folds + tiebacks, window handles, balcony deck planks/drain
-     [[-13.15],[-7.85]].forEach(([cz])=>{
+     [[-13.15],[-7.66]].forEach(([cz])=>{
       for(let i=-2;i<=2;i++)
        line3([-18.90,.42,cz+i*.11],[-18.90,2.78,cz+i*.11],'rgba(13,58,92,.55)',1.5);
       line3([-18.88,1.25,cz-.28],[-18.88,1.25,cz+.28],'rgba(201,163,92,.9)',2.2)});
@@ -2099,6 +2346,7 @@ function drawCorridor(W,H,t){
      box3(-14.48,-13.98,.50,1.02,-12.28,-11.82,'#2e6e8c','#1d4a5e','#265e78'); // case on rack
      line3([-14.23,.52,-12.28],[-14.23,1.0,-12.28],'rgba(240,248,250,.6)',1.6);
      line3([-18.98,2.82,-13.2],[-18.98,2.82,-7.8],'#8a6a3a',2.6); // curtain rod
+     hotelRoomFinish();
      [[-13.25],[-7.75]].forEach(([cz])=>dot3(-18.98,2.82,cz,.05,'#c9a35c'));
      // ===== bathroom: a real enterable room (door in its west wall) =====
      // x -15.5..-13.8, z -10.1..-7.5: tub across the south end, double
@@ -2192,7 +2440,8 @@ function drawCorridor(W,H,t){
        'rgba(253,246,227,.95)'); // bathrobe on the west wall
       dot3(-15.47,1.82,-8.46,.03,'#c9a35c');
       box3(-14.30,-13.92,0,.42,-10.02,-9.68,'#a9744a','#7a5632','#8a653c'); // laundry basket
-      box3(-14.24,-13.98,.42,.52,-9.96,-9.74,'#bfe6f7','#9cc8de','#a8d4ea')};
+      box3(-14.24,-13.98,.42,.52,-9.96,-9.74,'#bfe6f7','#9cc8de','#a8d4ea');
+      hotelBathFinish()};
      if(inBath)drawBathroom();
      else{ // glimpse through the open door, then the exterior wall
       const dq=[[-15.5,0,-9.6],[-15.5,0,-8.8],[-15.5,2.1,-8.8],[-15.5,2.1,-9.6]];
@@ -2225,6 +2474,21 @@ function drawCorridor(W,H,t){
       mix('#7a5632','#3a2c1c'))} // open door leaf
    }
    if(nf>.01){ctx.fillStyle='rgba(20,12,4,'+(.10*nf)+')';ctx.fillRect(0,0,W,H)}
+   if(sleepF>.02){ // eyelids: soft darkening top/bottom, slow breathing
+    const lid=H*.30*sleepF*(0.92+0.08*Math.sin(t*.55));
+    const lg=ctx.createLinearGradient(0,0,0,lid+70);
+    lg.addColorStop(0,'rgba(4,6,14,'+(.88*sleepF)+')');lg.addColorStop(1,'rgba(4,6,14,0)');
+    ctx.fillStyle=lg;ctx.fillRect(0,0,W,lid+70);
+    const lg2=ctx.createLinearGradient(0,H,0,H-lid-70);
+    lg2.addColorStop(0,'rgba(4,6,14,'+(.88*sleepF)+')');lg2.addColorStop(1,'rgba(4,6,14,0)');
+    ctx.fillStyle=lg2;ctx.fillRect(0,H-lid-70,W,lid+70);
+    ctx.fillStyle='rgba(6,10,22,'+(.22*sleepF)+')';ctx.fillRect(0,0,W,H);
+    ctx.save();ctx.textAlign='center';ctx.fillStyle='rgba(230,242,255,'+(.85*sleepF)+')';
+    ctx.font='700 26px sans-serif';
+    for(let i=0;i<3;i++){const ph=((t*.35+i/3)%1);
+     ctx.globalAlpha=sleepF*(1-ph)*.9;
+     ctx.fillText('Z',W*.62+ph*36+Math.sin(t+i*2)*6,H*.42-ph*90)}
+    ctx.restore()}
    drawRouteMap();return}
   // sky, sun/moon, clouds, stars, gulls (screen space, yaw-parallaxed)
   const sky=ctx.createLinearGradient(0,0,0,H*.72);
@@ -6368,12 +6632,14 @@ cv.addEventListener('wheel',e=>{e.preventDefault();
   hb.addEventListener('click',e=>{e.stopPropagation();
    if(performance.now()-lastHypePress>450)hypeShow()})}
  const sb=$('#sitBtn');if(sb)sb.addEventListener('click',()=>{try{audio()}catch(e){}
-  if(sitting)standUp();else sitDown(nearestBench())});
+  if(sleeping)wakeUp();else if(sitting)standUp();
+  else if(nearestBed())sleepDown(nearestBed());else sitDown(nearestBench())});
  addEventListener('keydown',e=>{const k=e.key.toLowerCase();
   if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k))e.preventDefault();
   if(k!=='shift')keys.add(k);
   if(k==='escape'){if(!modal.hidden)closeModal();else if(mode==='fureai')exitFureai();else if(mode==='view')exitView()}
-  if(k==='e'&&mode==='walk'){if(sitting)standUp();else sitDown(nearestBench())}});
+  if(k==='e'&&mode==='walk'){if(sleeping)wakeUp();else if(sitting)standUp();
+   else if(nearestBed())sleepDown(nearestBed());else sitDown(nearestBench())}});
  addEventListener('keyup',e=>{const k=e.key.toLowerCase();
   keys.delete(k)});
  addEventListener('blur',()=>keys.clear())})();
