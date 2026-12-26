@@ -2148,17 +2148,17 @@ async function takePhoto(){closeModal();await new Promise(r=>setTimeout(r,140));
   if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:S.name});return}catch(e){if(e&&e.name==='AbortError')return}}
   const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),4000)},'image/png')}
-function settingsUI(){openModal(`<h2>設定</h2><label>水族館名<input id="aqname" maxlength="24" value="${escHtml(S.name)}"></label><button class="btn" onclick="setName()">名前を変更</button>
+function settingsUI(){openModal(`<h2>設定</h2>
+<section class="showCodeBox" aria-label="ショーテスト用合言葉"><h3>ショーテスト用</h3><p class="small">合言葉を入れると、この端末のデータだけにバンドウイルカとシャチを追加します。他の人のセーブには影響しません。</p>
+<label for="showCode">合言葉</label><input id="showCode" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="合言葉を入力">
+<button type="button" class="btn alt" onclick="addShowStars()">イルカとシャチを追加</button></section>
+<label>水族館名<input id="aqname" maxlength="24" value="${escHtml(S.name)}"></label><button class="btn" onclick="setName()">名前を変更</button>
 <label>音量<input id="vol" type="range" min="0" max="100" value="${Math.round(S.volume*100)}" oninput="setVol()"></label>
 <button class="btn alt" onclick="toggleMute()">${S.muted?'音を出す':'ミュート'}</button>
 <button class="btn alt" onclick="toggleCalm()">${S.calm?'動きを通常に戻す':'動きを穏やかにする'}</button>
-
 <button class="btn" onclick="tutorial(0)">チュートリアルを見る</button>
-<h3>ショーテスト用</h3><p class="small">合言葉を入れると、この端末のデータだけにバンドウイルカとシャチを追加します。他の人のセーブには影響しません。</p>
-<label>合言葉<input id="showCode" type="password" autocomplete="off" placeholder="合言葉"></label>
-<button class="btn alt" onclick="addShowStars()">イルカとシャチを追加</button>
 <button class="btn" style="background:#c0392b" onclick="resetGame()">セーブをリセット</button>`)}
-function addShowStars(){const code=($('#showCode')?.value||'').trim();
+function addShowStars(){const code=($('#showCode')?.value||'').trim().toLowerCase().replace(/\s+/g,'');
  let h=5381;for(let i=0;i<code.length;i++)h=((h*33)+code.charCodeAt(i))>>>0;
  if(h!==479643449)return toast('合言葉が違うよ');
  const added=[];
