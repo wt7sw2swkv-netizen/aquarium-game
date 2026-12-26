@@ -3127,8 +3127,10 @@ function drawShow(W,H,t){
    ctx.quadraticCurveTo(jx+8,poolY-jh,jx+22,poolY+10);ctx.stroke()}}
  // show pool: one linear scale for animal + trainer. The orca stadium is
  // seen from farther back (~16m across) so a real 5.2m orca does not fill
- // the screen; dolphin ~11m, the close-up omakase stage ~9m.
- const showPxPerCm=W/(omakase?900:big?1600:1100);
+ // the screen; dolphin ~11m, the close-up omakase stage ~9m. The manpuku
+ // premium show sits a little closer (~12.8m across, 25% larger) so the
+ // seated round-belly plush form reads clearly on a phone.
+ const showPxPerCm=W/(omakase?900:premium?1280:big?1600:1100);
  const showLen=realLengthPx(sp.size,showPxPerCm);
  const trainerH=realLengthPx(170,showPxPerCm);
  const e={sp,dir:1,ph:0,mode:'water',depth:.92,manpuku:premium};
