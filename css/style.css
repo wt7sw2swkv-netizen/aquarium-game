@@ -112,3 +112,16 @@ label{color:var(--muted);letter-spacing:.06em}
 #backBtn[hidden]{display:none}
 #backBtn:active{transform:scale(.96)}
 #bubble{left:146px;bottom:calc(20px + env(safe-area-inset-bottom));max-width:calc(100% - 270px)}
+
+/* ===== Polish v8: controls clear of bottom nav, larger hit areas ===== */
+#tankWrap{overflow:hidden}
+#joy{left:18px;bottom:34px;width:126px;height:126px;z-index:40}
+#joyLabel{bottom:auto;top:-26px;left:50%;right:auto;transform:translateX(-50%);white-space:nowrap;
+ padding:3px 10px;border-radius:999px;background:rgba(5,22,36,.82);border:1px solid rgba(232,207,150,.5)}
+#runBtn{right:18px;bottom:64px;z-index:40;min-width:104px;min-height:64px;padding:14px 16px 12px}
+#backBtn{z-index:40;min-height:48px}
+#bubble{left:50%;transform:translateX(-50%);bottom:172px;max-width:min(72%,300px);text-align:center;z-index:15}
+#toast{z-index:45;max-width:92vw}
+#areas button{min-height:44px}
+#menu button{min-height:56px}
+@media (max-height:640px){#joy{width:112px;height:112px;bottom:26px}#runBtn{bottom:52px;min-height:58px}#bubble{bottom:150px}}
