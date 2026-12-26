@@ -189,3 +189,12 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--brass2);outline
 .showCodeBox label{display:block;margin-top:10px;color:var(--ink);font-weight:700}
 #showCode{display:block;width:100%;min-height:52px;visibility:visible;opacity:1;background:#fff;color:#123;border:2px solid var(--brass);font-size:16px}
 #showCode::placeholder{color:#567}
+
+/* show hype + first-person fureai controls */
+#hypeBtn{position:absolute;right:16px;bottom:calc(186px + env(safe-area-inset-bottom));z-index:40;min-width:128px;min-height:60px;padding:14px 18px;border-radius:999px;cursor:pointer;touch-action:manipulation;border:1px solid rgba(255,210,120,.9);color:#fff;font-weight:900;font-size:18px;letter-spacing:.08em;background:linear-gradient(180deg,#ff8a3d,#e84e2b);box-shadow:0 14px 34px rgba(0,0,0,.5)}
+#hypeBtn:active{transform:scale(.94)}
+#hypeBtn[hidden],#fureaiBar[hidden]{display:none}
+#fureaiBar{position:absolute;right:14px;bottom:calc(186px + env(safe-area-inset-bottom));z-index:40;display:flex;flex-direction:column;gap:10px}
+#fureaiBar button{min-width:132px;min-height:54px;padding:12px 16px;border-radius:999px;cursor:pointer;touch-action:manipulation;border:1px solid rgba(232,207,150,.85);color:#2a1e08;font-weight:800;font-size:16px;background:linear-gradient(180deg,#fff3d6,#e8c87a);box-shadow:0 10px 26px rgba(0,0,0,.45)}
+#fureaiBar button:active{transform:scale(.95)}
+#fureaiBar button.on{background:linear-gradient(180deg,#8fe3b0,#3fae6a);color:#fff}
