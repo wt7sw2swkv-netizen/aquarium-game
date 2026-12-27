@@ -397,3 +397,25 @@ body.driving #contextBtn{top:calc(198px + env(safe-area-inset-top));bottom:auto;
  #pedals button{width:88px;min-height:54px;font-size:15px}
  #accelBtn{min-height:66px}
  body.driving #contextBtn{top:calc(186px + env(safe-area-inset-top))}}
+
+
+/* ===== v72: no button/text overlap on narrow phones ===== */
+/* All 8 area buttons fit at once (no cut-off / scroll trap). */
+#areas{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));
+ overflow:visible;gap:5px}
+#areas button{min-width:0;padding:9px 1px;font-size:12px;
+ letter-spacing:0;white-space:nowrap}
+#status{gap:4px;font-size:10.5px;white-space:nowrap;overflow:hidden}
+#status span{overflow:hidden;text-overflow:ellipsis}
+header{gap:6px}
+header button,#coins{padding:8px 10px;white-space:nowrap}
+#contextBtn,#sitBtn{white-space:normal;line-height:1.25;text-align:center;
+ overflow-wrap:anywhere}
+#bubble{max-width:min(56%,230px)}
+#toast{max-width:min(92vw,560px)}
+@media (max-width:380px){
+ #areas button{font-size:11px}
+ #menu span{font-size:9px;letter-spacing:0}
+ #pedals button{width:88px}
+ #steeringWheel{width:132px;height:132px;right:calc(32.9vw - 66px)}
+}
