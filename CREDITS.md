@@ -31,3 +31,4 @@
 - 車・車内（ハンドル・ダッシュボード・メーター・ミラー）・街並み・道路・建物・海岸・船・海・釣りの竿と浮き・店内・水中・412号室の満腹シャチソファ: ウェブサイトの写真は使用せず、ゲーム内の描画（Canvas。素材感・光・影・反射・奥行きを付けた実写寄りの描画）と上記生成素材で表現しています。実写写真そのものではありません。実在の施設・店舗・地名は使用せず、看板は架空名です。
 - 車内コクピット（`assets/sprites/car-cockpit.webp`）、船の操船席（`assets/sprites/boat-helm.webp`）、釣りの竿と手（`assets/sprites/fishing-rod.webp`）、素潜りの海中背景（`assets/bg/dive-reef.webp`）: 生成AIで作成した実写風素材。マゼンタ背景で切り抜いた前景素材と、海中背景素材です。ウェブサイトの写真は使用しておらず、実写写真そのものではありません。元画像は `assets/gen/` に保管しています。
 - 街並み・道路・海面・砂浜の質感（`assets/sprites/tex-facade.webp`、`tex-asphalt.webp`、`tex-sea.webp`、`tex-sand.webp`）: 生成AIで作成した実写風テクスチャ素材を切り分けたもの。ウェブサイトの写真は使用しておらず、実写写真そのものではありません。
+- 車の外観（`car-blue-side/front/rear`、`car-white-side`、`car-silver-side`、`car-red-side`）、船の外観（`boat-side/front/rear`）、街路樹・ヤシ・雲・ビーチパラソル・街灯（`tree-street`、`tree-palm`、`cloud-big`、`cloud-wispy`、`beach-parasol`、`street-lamp`）、建物ファサード4種（`tex-facade-0`〜`tex-facade-3`）: 生成AIで作成した実写風素材をマゼンタ背景で切り抜いたもの。ウェブサイトの写真は使用しておらず、実写写真そのものではありません。実在の車種・船名・施設名・地名は表示していません。
