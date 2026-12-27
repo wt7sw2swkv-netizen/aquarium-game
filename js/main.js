@@ -9472,8 +9472,49 @@ function photoSouvenirProduct(){
   const owned=SHOP_PRODUCTS.filter(p=>(S.shop[p.key]||0)>0);
   if(owned.length)return owned[0]}
  return null}
+// Photo plate location: derive it from where the player actually is
+// (mode + world coordinates), never from `cur` alone -- `cur` is the
+// last tank area visited, so a photo taken in the hotel used to be
+// stamped with that tank's name (e.g. 日本の川).
+function photoLocationLabel(){
+ if(mode==='trip'&&trip){
+  if(trip.phase==='dive')return'海・素潜り中';
+  if(trip.phase==='boat')return tripDistTo(TRIP_DOCK.x,TRIP_DOCK.z)<16?'港・船の上':'海・船の上';
+  if(trip.phase==='shop')return trip.shop?trip.shop.name:'街のお店';
+  if(trip.phase==='car')return tripInRect(trip.x,trip.z,TRIP_COAST_PARK)?'海岸駐車場・車の中'
+   :tripInRect(trip.x,trip.z,TRIP_AQ_PARK)?'水族館前駐車場・車の中':'街・車の中';
+  // on foot outdoors (phase 'shore')
+  if(tripInRect(trip.x,trip.z,TRIP_PIER))return'桟橋';
+  if(trip.z>82)return'海岸・浅瀬';
+  if(trip.z>74)return'砂浜';
+  if(trip.z>55)return'海岸';
+  if(tripInRect(trip.x,trip.z,TRIP_AQ_PARK))return'水族館前';
+  return'街'}
+ if(showAnim&&showAnim.title)return showAnim.title;
+ if(mode==='fureai')return areaById(cur).name+'・ふれあい';
+ if(mode==='view')return areaById(cur).name;
+ const cx=lat*1.55,cz=routeZ(pos);
+ // hotel footprint (same bounds the walk update uses for hotelInside)
+ if(cx<-12.05&&cx>-22.2&&cz<-6.85&&cz>-17.4){
+  if(hotelFloor!==4)return'うみかぜホテル ロビー';
+  if(cx<-20.15)return'うみかぜホテル 412号室ベランダ';
+  if(cx>-15.55&&cx<-13.8&&cz>-10.1&&cz<-7.4)return'うみかぜホテル 412号室バスルーム';
+  if(cx<-13.85&&cz>-13.4&&cz<-7.6)return'うみかぜホテル 412号室';
+  return'うみかぜホテル 4階'}
+ if(cx>LAGOON.deckX0-.4&&cx<LAGOON.deckX1+.4&&cz>LAGOON.deckZ0-.4&&cz<LAGOON.deckZ1+.4)
+  return'ドルフィンラグーン';
+ if(cx>REST.x0&&cx<REST.x1&&cz>REST.z0&&cz<REST.z1)
+  return'シャチが見えるレストラン';
+ if(pos>=SHOP_ENTER_POS)return'売店';
+ if(pos>7.65)return'売店前';
+ if(zoneAt(pos).id==='O')return'水族館前広場';
+ if(zoneAt(pos).stairs)return'階段';
+ if(pos<-.35)return'水族館ロビー';
+ let ni=0,nd=1e9;AREA_POS.forEach((p,i)=>{const d=Math.abs(pos-p);if(d<nd){nd=d;ni=i}});
+ return AREAS[ni].name}
 async function takePhoto(){hideRouteMap=true;photoCapturing=true;
  const souvenir=photoSouvenirProduct();
+ const placeLabel=photoLocationLabel();
  closeModal();await new Promise(r=>setTimeout(r,140));
  // guarantee frames without the minimap are on the canvas before capture
  await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
@@ -9507,7 +9548,7 @@ async function takePhoto(){hideRouteMap=true;photoCapturing=true;
  octx.font=`600 ${19*d}px "Hiragino Mincho ProN","Yu Mincho",serif`;
  octx.fillText(S.name,18*d,out.height-20*d);
  octx.textAlign='right';octx.font=`${13*d}px sans-serif`;octx.fillStyle='#c9a35c';
- octx.fillText((mode==='trip'&&trip?(trip.phase.indexOf('boat')===0?'船の上':trip.phase==='shore'?'海岸':'海岸への道'):areaById(cur).name)+'　'+new Date().toLocaleDateString('ja-JP'),out.width-18*d,out.height-20*d);
+ octx.fillText(placeLabel+'　'+new Date().toLocaleDateString('ja-JP'),out.width-18*d,out.height-20*d);
  out.toBlob(async b=>{if(!b)return blockedToast('ブラウザが写真画像を作れなかったよ。もう一度撮ってみてね');
   const name='aquarium-'+new Date().toISOString().slice(0,10)+'.png';
   const f=new File([b],name,{type:'image/png'});
