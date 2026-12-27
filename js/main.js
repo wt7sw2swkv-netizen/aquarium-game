@@ -76,6 +76,25 @@ let _reducedMotion=false;
 try{const _mq=matchMedia('(prefers-reduced-motion: reduce)');_reducedMotion=_mq.matches;
  _mq.addEventListener&&_mq.addEventListener('change',e=>_reducedMotion=e.matches)}catch(e){}
 const calmMotion=()=>!!S.calm||_reducedMotion;
+// Day/night follows Japan time (day 06:00-17:59, night 18:00-05:59),
+// not whatever the saved toggle happened to be left on last night.
+// The header button and waking from the bed still override it, but
+// only until the next 06:00 / 18:00 boundary, then the clock wins.
+function jstHourOf(now){return new Date(now+9*3600e3).getUTCHours()}
+function isNightJST(now){const h=jstHourOf(now==null?Date.now():now);
+ return h>=18||h<6}
+function nextDayNightBoundary(now){now=now==null?Date.now():now;
+ const j=new Date(now+9*3600e3);
+ const base=Date.UTC(j.getUTCFullYear(),j.getUTCMonth(),j.getUTCDate());
+ const cands=[base+6*3600e3,base+18*3600e3,base+30*3600e3];
+ for(const c of cands)if(now+9*3600e3<c)return c-9*3600e3;
+ return base+42*3600e3-9*3600e3}
+S.nightOverrideUntil=_num(S.nightOverrideUntil,0,0,Date.now()+7*864e5);
+function syncDayNight(){if(S.nightOverrideUntil>Date.now())return false;
+ const night=isNightJST();
+ if(S.night===night)return false;
+ S.night=night;return true}
+syncDayNight(); // correct before first paint: daytime in Japan is day
 let nightF=S.night?1:0; // eased 0..1 so day/night cross-fades, never snaps
 // How busy the hall feels: grows with total visitors + happiness, thins
 // out at night. Drives how many people stand at the glass.
@@ -119,6 +138,7 @@ function creaturePace(sp,mode){
  if(ty==='penguin')return mode==='land'?.30:.52;
  if(ty==='otter')return mode==='land'?.30:.42;
  if(ty==='seal'||ty==='sealion'||ty==='walrus')return mode==='land'?.16:.40;
+ if(ty==='bird')return mode==='fly'?.85:mode==='float'?.10:.06;
  if(ty==='bear'||ty==='fox')return .24;
  if(ty==='whale')return .20;
  if(ty==='orca')return .34;
@@ -140,6 +160,7 @@ function wagFreq(sp,mode){
  if(ty==='garden_eel')return .85;
  if(ty==='ray')return 1.15;
  if(ty==='penguin')return mode==='land'?3.0:1.9;
+ if(ty==='bird')return mode==='fly'?5.2:mode==='float'?.8:1.1;
  if(ty==='turtle')return 1.1;
  if(sp.size>300)return 1.15;
  if(sp.size>80)return 1.65;
@@ -188,7 +209,9 @@ function creatureDims(sp,mode){
  if(ty==='seal'||ty==='sealion'||ty==='walrus')return[1,mode==='land'?.32:.28];
  if(ty==='bear')return[.96,.56];
  if(ty==='fox')return[1,.58];
- if(ty==='bird')return[.72,.95];
+ // cormorant: standing height ~0.74 of its 80cm length; floating it
+ // sits low and long on the surface; flying the wings widen the span
+ if(ty==='bird')return mode==='fly'?[1.12,.52]:mode==='float'?[.98,.56]:[.80,.74];
  if(ty==='salamander')return[1,.24];
  if(ty==='crab'||ty==='lobster'||ty==='shrimp')return[.95,.42];
  if(ty==='isopod')return[.92,.34];
@@ -442,7 +465,8 @@ function wakeUp(){if(!sleeping)return;sleeping=false;sleepBed=null;
  if(sleepReturn){pos=sleepReturn.pos;lat=sleepReturn.lat;
   yawTarget=sleepReturn.yaw;pitchTarget=sleepReturn.pitch}
  sleepReturn=null;velZ=0;velLat=0;sfx(520,.25);
- if(S.night){S.night=false;S.happy=Math.min(100,S.happy+3);S.mornings=(S.mornings||0)+1;
+ if(S.night){S.night=false;S.nightOverrideUntil=nextDayNightBoundary();
+  S.happy=Math.min(100,S.happy+3);S.mornings=(S.mornings||0)+1;
   const bonusReady=Date.now()-(S.lastMorningBonusAt||0)>10*60*1000;
   if(bonusReady){S.lastMorningBonusAt=Date.now();S.coins+=300;S.visitors+=12;
    toast('朝になった。ドルフィンラグーンの朝の見学で来館者が増え、300コイン入った',4200)}
@@ -696,7 +720,12 @@ list.forEach((sp,i)=>{const n=Math.min(S.owned[sp.id]||0,MAX_PER_SPECIES);
    y:homeY+(schooling?(k%2?.018:-.018):0),homeY,
    depth:_depth,depthHome:_depth,
    dir:_dir,ph:Math.random()*9,
-   mode:sp.land?'land':'water',landF:sp.land?1:0,timer:4+Math.random()*8,
+   mode:sp.land?'land':'water',landF:sp.land?1:0,landTarget:sp.land?1:0,
+   timer:4+Math.random()*8,
+   // birds never swim like fish: perch -> low flight -> float -> flight
+   birdState:'perch',birdT:0,birdDur:5+Math.random()*7,birdAlt:.37,
+   birdFromX:0,birdToX:0,birdFromAlt:.37,birdToAlt:.37,birdNext:'float',
+   wingDry:0,flapPh:Math.random()*9,
    // natural-swim state: smoothed velocity, eased turns, burst-and-glide
    // cycle, slow vertical/depth wander, tail-beat phase tied to speed
    vx:0,vy:0,turn:0,turnTo:_dir,turnF:1,pitch:0,
@@ -999,10 +1028,34 @@ else if(sp.type==='seahorse'||sp.type==='puffer'||sp.type==='angler'||sp.type===
   ctx.strokeStyle='rgba(255,255,255,.35)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(w*.42,-h*.16);ctx.quadraticCurveTo(0,-h*.30,-w*.5,h*.10);ctx.stroke();
   ctx.fillStyle=depthTint(p.mid,depth);[[-.28,.24],[.28,.24]].forEach(([fx,fy])=>{ctx.beginPath();ctx.ellipse(w*fx,h*fy,w*.16,h*.09,.5,0,7);ctx.fill()});
   ctx.beginPath();ctx.arc(w*.52,-h*.08,h*.24,0,7);ctx.fill();eye(w*.60,-h*.16,Math.max(2,h*.05))}
- else if(sp.type==='bird'){finShape(-w*.10,-h*.05,w*.72,h*.34,2.75+wag*.35,depthTint(p.fin,depth),.96);
+ else if(sp.type==='bird'){
+  // perch / float / fly -- wings, legs and tail, never a fish wag
+  const pose=e.birdPose||'perch';
+  const flap=pose==='fly'?Math.sin(e.flapPh!=null?e.flapPh:t*9.5+e.ph):0;
+  const spread=pose==='fly'?.55+.45*flap:(e.wingDry||0);
+  if(spread>.03){ctx.fillStyle=depthTint(p.fin,depth);
+   ctx.beginPath();ctx.moveTo(-w*.05,-h*.08);
+   ctx.quadraticCurveTo(-w*.55,-h*(.10+.62*spread),
+    -w*(.55+.45*spread),-h*(.02+.30*spread));
+   ctx.quadraticCurveTo(-w*.40,h*.16,-w*.02,h*.20);
+   ctx.closePath();ctx.fill();
+   if(pose!=='fly'){ctx.beginPath();ctx.moveTo(w*.12,-h*.06);
+    ctx.quadraticCurveTo(w*.55,-h*.02,w*(.45+.45*spread),h*.10);
+    ctx.quadraticCurveTo(w*.35,h*.24,w*.10,h*.20);
+    ctx.closePath();ctx.fill()}}
+  // tail feathers trailing behind
+  ctx.fillStyle=depthTint(p.top,depth);ctx.beginPath();
+  ctx.moveTo(-w*.42,h*.08);ctx.lineTo(-w*.86,h*.34);
+  ctx.lineTo(-w*.78,h*.44);ctx.lineTo(-w*.34,h*.26);
+  ctx.closePath();ctx.fill();
   ctx.fillStyle=grad;ctx.beginPath();ctx.ellipse(0,0,w*.54,h*.38,-.12,0,7);ctx.fill();
   ctx.save();ctx.beginPath();ctx.ellipse(0,0,w*.54,h*.38,-.12,0,7);ctx.clip();fur(w,h*.8,p,30);ctx.restore();
-  ctx.beginPath();ctx.arc(w*.52,-h*.34,h*.25,0,7);ctx.fill();
+  if(pose==='perch'){ctx.strokeStyle='#2c343c';ctx.lineWidth=Math.max(2,h*.045);
+   ctx.lineCap='round';
+   [[-.08],[.16]].forEach(([lx])=>{ctx.beginPath();
+    ctx.moveTo(w*lx,h*.30);ctx.lineTo(w*lx,h*.52);
+    ctx.lineTo(w*(lx+.14),h*.54);ctx.stroke()})}
+  ctx.fillStyle=grad;ctx.beginPath();ctx.arc(w*.52,-h*.34,h*.25,0,7);ctx.fill();
   ctx.fillStyle='#e8a83a';ctx.beginPath();ctx.moveTo(w*.68,-h*.36);ctx.lineTo(w*.96,-h*.28);ctx.lineTo(w*.68,-h*.20);ctx.closePath();ctx.fill();
   eye(w*.58,-h*.40,Math.max(2,h*.05))}
  else{ // cucumber / sponge / tunicate
@@ -4320,9 +4373,43 @@ function drawRouteMap(){
     let landF=0;
     if(sp.land)landF=landOnly?1
      :smooth01(.5+.5*Math.cos(t*.34+h2*6.28+k*2.1));
-    const landMode=!!sp.land&&landF>.5;
-    const mode=landMode?'land':'water';
-    const [wRatio,hRatio]=creatureDims(sp,mode);
+    let landMode=!!sp.land&&landF>.5;
+    let mode=landMode?'land':'water';
+    // Birds follow the same perch -> low flight -> float -> flight
+    // cycle as the frontal view (deterministic here, from t), and
+    // never cruise underwater like a fish.
+    let birdPose=null,birdAlt=.37,birdTilt=0,wingDryC=0,birdU=0,birdF=.34,birdDir=1;
+    if(sp.type==='bird'){
+     landF=1;landMode=true;mode='land';
+     const cyc=(t+h2*34+k*17)%34;
+     let uP=.28+h1*.18,uF=.66-h1*.12;
+     if(k%2){const tmp=uP;uP=1-uF;uF=1-tmp}
+     const flyDir=uF>=uP?1:-1;
+     const smooth=p=>p*p*(3-2*p);
+     if(cyc<11){birdPose='perch';birdU=uP+Math.sin(t*.8+phase)*.004;
+      birdF=.34;birdAlt=.37;birdDir=flyDir;
+      wingDryC=(cyc>6&&cyc<9.2)?Math.sin((cyc-6)/3.2*Math.PI):0}
+     else if(cyc<15){const p=smooth((cyc-11)/4);birdPose='fly';
+      birdU=lerp(uP,uF,p);birdF=lerp(.34,.74,p);
+      birdAlt=lerp(.37,.20,p)+Math.sin(Math.PI*p)*.42;
+      birdDir=flyDir;birdTilt=-Math.cos(Math.PI*p)*.34}
+     else if(cyc<26){birdPose='float';
+      birdU=uF+Math.sin((cyc-15)*.35+phase)*.07;birdF=.74;
+      birdAlt=.20+Math.sin(t*1.35+phase)*.012;
+      birdDir=Math.cos((cyc-15)*.35+phase)>=0?1:-1;
+      const dip=(t+phase*2)%7;
+      birdTilt=(dip>5.2&&dip<6.1)?.20*Math.sin((dip-5.2)/.9*Math.PI):0}
+     else if(cyc<30){const p=smooth((cyc-26)/4);birdPose='fly';
+      birdU=lerp(uF,uP,p);birdF=lerp(.74,.34,p);
+      birdAlt=lerp(.20,.37,p)+Math.sin(Math.PI*p)*.42;
+      birdDir=-flyDir;birdTilt=-Math.cos(Math.PI*p)*.34}
+     else{birdPose='perch';birdU=uP;birdF=.34;birdAlt=.37;birdDir=flyDir}
+    }
+    const [wRatio,hRatio]=sp.type==='bird'
+     ?creatureDims(sp,birdPose==='perch'?'land':birdPose)
+     :sp.type==='penguin'
+     ?[lerp(1,.58,landF),lerp(.30,1,landF)]
+     :creatureDims(sp,mode);
     const hCm=sp.size*hRatio;
     // depth: giants stay back where the volume fits them, small fish
     // nearer the glass; body thickness keeps them off glass/back wall
@@ -4418,10 +4505,11 @@ function drawRouteMap(){
     const warpAmp=(landMode||bottomTypes.includes(sp.type)||sp.type==='jelly')?0
      :sp.size<25?.22:sp.size>=500?.03:sp.size>250?.08:.15;
     const thetaW=theta+warpAmp*Math.sin(2*theta+phase);
-    const u=clamp(u0+Math.sin(thetaW)*amp,.02,.98);
+    let u=clamp(u0+Math.sin(thetaW)*amp,.02,.98);
     const velRaw=Math.cos(thetaW)*(1+2*warpAmp*Math.cos(2*theta+phase));
-    const vel=clamp(velRaw/1.44,-1,1),dir=velRaw>=0?1:-1;
-    const turnScale=landMode?.34+.66*Math.abs(vel)
+    const vel=clamp(velRaw/1.44,-1,1);
+    let dir=velRaw>=0?1:-1;
+    let turnScale=landMode?.34+.66*Math.abs(vel)
      :giant?.55+.45*Math.abs(vel):.30+.70*Math.abs(vel);
     if(!sp.land&&!bottomTypes.includes(sp.type)){
      // glide arc: rises a touch at speed, settles as it turns; and the
@@ -4433,12 +4521,17 @@ function drawRouteMap(){
      f=clamp(f+(1-Math.abs(vel))*.030,fMin,fMax)}
     // tail-beat phase tied to distance travelled along the tank, so it
     // speeds up in the surge and eases in the glide/turn
-    const wagPhC=phase*3+u*winCm/Math.max(16,sp.size*.55)*Math.PI*2
+    let wagPhC=phase*3+u*winCm/Math.max(16,sp.size*.55)*Math.PI*2
      +t*wagFreq(sp,mode)*.22;
     const gaitPhC=u*winCm/gaitStrideCm(sp)*Math.PI*2;
-    const gaitAmpC=landMode
+    let gaitAmpC=landMode
      ?clamp(Math.abs(vel)*pace*winCm/(sp.size*.20),0,1)
       *clamp(turnScale*1.7,0,1):0;
+    if(sp.type==='bird'){ // perch / float / fly placement, above surface
+     u=birdU;f=birdF;dir=birdDir;turnScale=1;gaitAmpC=0;
+     v=surfF-birdAlt*sp.size/dim.h;
+     wagPhC=t*9.5+phase; // wingbeat phase while flying
+    }
     items.push({f,draw:()=>{
      const P=planePt(u,v,f),c=cam(P);if(c[2]<.30)return;
      const s=projC(c),pxPerCm=s[2]/100;
@@ -4483,10 +4576,24 @@ function drawRouteMap(){
        Math.max(1.2,len*.038),0,0,7);ctx.fill()}
      const e={sp,dir:1,ph:phase,mode,depth:f,flat:true,wagPh:wagPhC,
       gaitPh:gaitPhC,gaitAmp:gaitAmpC,gaitKind:gaitKindOf(sp),
+      birdPose,wingDry:wingDryC,flapPh:wagPhC,
       flap:(sp.type==='ray'||sp.type==='turtle')?1:0};
+     if(sp.type==='bird')tilt=birdTilt;
      ctx.save();ctx.translate(s[0],s[1]);
      ctx.rotate(flip*tilt);ctx.scale(flip,1);
-     fishShape(e,bodyW,bodyH,t);ctx.restore()}});
+     fishShape(e,bodyW,bodyH,t);ctx.restore();
+     // ripple rings where a floating bird / swimming land animal
+     // breaks the surface, lying in the surface plane
+     if((sp.type==='bird'&&birdPose==='float')
+      ||(sp.land&&sp.type!=='bird'&&landF<.5)){
+      const sp2=proj(planePt(u,surfF,f));
+      if(sp2){ctx.save();ctx.strokeStyle='rgba(255,255,255,.55)';
+       ctx.lineWidth=1.3;
+       for(let i=0;i<3;i++){const rp=((t*.45+i/3+phase)%1);
+        ctx.globalAlpha=.55*(1-rp);ctx.beginPath();
+        ctx.ellipse(sp2[0],sp2[1],bodyW*(.34+rp*.42),
+         Math.max(1.2,len*(.02+rp*.03)),0,0,7);ctx.stroke()}
+       ctx.restore()}}}});
    }});
   // bubbles rising through the water column only, at real 1-3cm size
   for(let k=0;k<14;k++){const h1=hash01(a.id+'b'+k),h2=hash01(a.id+'c'+k);
@@ -5644,6 +5751,9 @@ function draw(ts){requestAnimationFrame(draw);
  const intervalMs=lastDrawTs?ts-lastDrawTs:16;lastDrawTs=ts;
  const drawStart=performance.now();
  const t=ts/1000,dt=Math.min(.05,t-(lastT||t));lastT=t;
+ // re-check the Japan clock a few times a minute; nightF below eases
+ // the change over ~1s so dawn/dusk never snap
+ if(ts-(draw._dnT||0)>15000){draw._dnT=ts;if(syncDayNight())save()}
  nightF+=((S.night?1:0)-nightF)*Math.min(1,dt*1.3);
  if(Math.abs(nightF-(S.night?1:0))<.002)nightF=S.night?1:0;
  if(!viewW)resize();
@@ -5764,7 +5874,14 @@ while(_veilStage<2&&e.depth>[.48,.72][_veilStage]){_veilStage++;
  ctx.fillRect(-W,waterY,W*3,H-waterY)}
 const depthForScale=sp.land&&e.mode==='land'?.82:e.depth;
 const len=realLengthPx(sp.size,depthPxPerCm(depthForScale)); // screen px, linear
-const [wRatio,hRatio]=creatureDims(sp,e.mode);
+// penguins morph between upright land pose and horizontal swim pose as
+// landF eases, instead of snapping shape at the water's edge; birds use
+// their perch / float / fly proportions
+const [wRatio,hRatio]=sp.type==='bird'
+ ?creatureDims(sp,e.birdState==='perch'?'land':e.birdState)
+ :sp.type==='penguin'
+ ?[lerp(1,.58,e.landF),lerp(.30,1,e.landF)]
+ :creatureDims(sp,e.mode);
 let w=len*wRatio/tScale,h=len*hRatio/tScale;
 const speed=creatureSpeedFrac(sp,e.mode,dim.w)*(.55+e.depth*.45)*(_calm?.65:1)
  *(e.cruise||1);
@@ -5804,16 +5921,67 @@ const glideMul=()=>{
  if(ty==='ray'||ty==='turtle')return .55+.70*Math.pow(.5+.5*Math.sin(t*.8+e.glidePh),1.4);
  const f=sp.size<25?1.15:sp.size>150?.5:.8;
  return .42+.95*Math.pow(.5+.5*Math.sin(t*f+e.glidePh),1.6)};
-if(sp.land){if(e.timer<0){e.mode=e.mode==='land'?'water':'land';e.timer=6+Math.random()*8}
- // landF eases 0..1 so animals climb in/out instead of popping between poses
- e.landF+=(((e.mode==='land')?1:0)-e.landF)*Math.min(1,dt*1.6);
+if(sp.type==='bird'){
+ // A cormorant is not a fish: it perches on the shore (wings spread to
+ // dry, as cormorants do), flies low across the water, floats ON the
+ // surface paddling, then flies back. It never cruises underwater.
+ e.mode='land';e.landF=1;e.gaitAmp=0;e.turn=0;e.turnF=1;
+ e.birdT=(e.birdT||0)+dt;
+ const altPerch=.37,altFloat=.20; // centre height, in body lengths
+ const startFlight=next=>{e.birdState='fly';e.birdNext=next;e.birdT=0;
+  e.birdFromX=e.x;
+  e.birdToX=next==='float'
+   ?(e.x<.5?.64+Math.random()*.16:.20+Math.random()*.16)
+   :(e.x<.5?.16+Math.random()*.14:.70+Math.random()*.14);
+  e.dir=e.birdToX>=e.birdFromX?1:-1;
+  e.birdFromAlt=e.birdAlt;e.birdToAlt=next==='float'?altFloat:altPerch;
+  e.birdDur=3.4+Math.abs(e.birdToX-e.birdFromX)*2.4};
+ if(e.birdState==='fly'){
+  const p=clamp(e.birdT/e.birdDur,0,1),es=p*p*(3-2*p);
+  e.x=lerp(e.birdFromX,e.birdToX,es);
+  e.birdAlt=lerp(e.birdFromAlt,e.birdToAlt,es)+Math.sin(Math.PI*p)*.42;
+  e.flapPh=(e.flapPh||0)+dt*9.5;
+  e.pitch=Math.cos(Math.PI*p)*.34; // climb, level, descend
+  e.vx=(e.birdToX-e.birdFromX)/e.birdDur;e.wingDry=0;
+  if(p>=1){e.birdState=e.birdNext;e.birdT=0;e.birdAlt=e.birdToAlt;
+   e.pitch=0;e.vx=0;
+   e.birdDur=e.birdState==='float'?9+Math.random()*6:7+Math.random()*6}
+ }else if(e.birdState==='float'){
+  const turnMul=stepTurn();
+  const want=e.dir*speed*1.15*turnMul; // slow paddling on the surface
+  e.vx+=(want-e.vx)*Math.min(1,dt*1.8);e.x+=e.vx*dt;
+  if(e.x<=xLo){e.x=xLo;startTurn(1)}
+  if(e.x>=xHi){e.x=xHi;startTurn(-1)}
+  e.birdAlt=altFloat+Math.sin(t*1.35+e.ph)*.012; // riding the ripple
+  const dip=(t+e.ph*2)%7; // now and then it dips its head, body stays up
+  e.pitch=(dip>5.2&&dip<6.1)?-.20*Math.sin((dip-5.2)/.9*Math.PI):0;
+  e.wingDry=0;
+  if(e.birdT>e.birdDur)startFlight('perch');
+ }else{ // perch
+  e.birdAlt=altPerch;
+  e.x=clamp(e.x+Math.sin(t*.8+e.ph)*dt*.0035,.10,.90); // tiny shuffle
+  e.vx=0;e.pitch=Math.sin(t*.6+e.ph)*.05;
+  const cyc=(t+e.ph*3)%11; // wing-drying spread, a cormorant signature
+  e.wingDry=(cyc>6&&cyc<9.2)?Math.sin((cyc-6)/3.2*Math.PI):0;
+  if(e.birdT>e.birdDur)startFlight('float');
+ }
+ e.birdPose=e.birdState;e.y=waterY/H}
+else if(sp.land){
+ const landOnly=sp.type==='bear'||sp.type==='fox';
+ if(landOnly)e.landTarget=1;
+ else if(e.timer<0){e.landTarget=e.landTarget?0:1;e.timer=6+Math.random()*8}
+ // landF eases 0..1 so animals climb in/out instead of popping between
+ // poses; the pose itself follows landF, so a penguin is only drawn
+ // swimming once it is actually in the water (and upright on shore)
+ e.landF+=(e.landTarget-e.landF)*Math.min(1,dt*1.6);
+ e.mode=e.landF>.5?'land':'water';
  const turnMul=stepTurn();
   // steps pulse the speed (push, then settle) instead of a time sine
- const want=e.dir*speed*(e.mode==='land'?.5:1)*turnMul
-  *(e.mode==='land'?.78+.42*Math.sin((e.gaitPh||0)*2):glideMul());
+ const want=e.dir*speed*lerp(1,.5,e.landF)*turnMul
+  *lerp(glideMul(),.78+.42*Math.sin((e.gaitPh||0)*2),e.landF);
  e.vx+=(want-e.vx)*Math.min(1,dt*2.4);
  e.x+=e.vx*dt;
- if(e.mode==='land'){
+ if(e.landF>.5){
   e.gaitPh=(e.gaitPh||e.ph)+Math.abs(e.vx)*dim.w/gaitStrideCm(sp)*Math.PI*2*dt;
   e.gaitAmp=clamp(Math.abs(e.vx)*dim.w/(sp.size*.20),0,1)*e.landF;
   e.gaitKind=gaitKindOf(sp)}else e.gaitAmp=0;
@@ -5886,11 +6054,15 @@ const x=e.x*W-yaw*W*(.02+e.depth*.16);
 // is aligned). Swimming, the waterline cuts the body instead of the whole
 // animal hovering above the surface. Offsets are half sprite heights in
 // body-lengths (screen px = offset*len, tank units = that / yScale).
-const gOff={capybara:.32,penguin:.48,otter:.14,seal:.14,bear:.27,fox:.32,salamander:.13,bird:.46}[sp.type]||.25;
+const gOff={capybara:.32,penguin:.48,otter:.14,seal:.14,bear:.27,fox:.32,salamander:.13,bird:.37}[sp.type]||.25;
 const landCentreY=waterY+(3-gOff*len)/yScale;
 const swimCentreY=waterY+(sp.type==='capybara'?.10:.06)*len/yScale
  +Math.sin(t*.55+e.ph)*2/yScale;
-const y=sp.land?swimCentreY+(landCentreY-swimCentreY)*e.landF
+// bird centre rides birdAlt body-lengths above the waterline: feet on
+// the shore when perched, belly in the surface when floating, clear
+// of the water when flying -- never below the surface like a fish
+const y=sp.type==='bird'?waterY-(e.birdAlt||.37)*len/yScale
+ :sp.land?swimCentreY+(landCentreY-swimCentreY)*e.landF
  :e.y*H+Math.sin(t*.9+e.ph)*2/yScale
   +(sp.type==='garden_eel'?(e.retract||0)*h*.45:0);
 if(x<-w||x>W+w||y<-h||y>H+h)return; // off-glass cull
@@ -5899,8 +6071,10 @@ if(x<-w||x>W+w||y<-h||y>H+h)return; // off-glass cull
 // darker; the higher the animal swims, the softer and fainter it gets.
 {const shY=sp.land?waterY+5/yScale:lerp(H*.905,H*.975,e.depth);
  const above=clamp((shY-y)/H,0,.8);
- const shA=sp.land?.30:clamp(.30-above*.34,.05,.30)*(.55+e.depth*.45);
- const shW=w*(.38+e.depth*.16);
+ // a flying bird's shadow on the water spreads out and fades
+ const birdSh=sp.type==='bird'?clamp(1.15-(e.birdAlt||.37)*.85,.32,1):1;
+ const shA=(sp.land?.30:clamp(.30-above*.34,.05,.30)*(.55+e.depth*.45))*birdSh;
+ const shW=w*(.38+e.depth*.16)*(sp.type==='bird'?1+(e.birdAlt||.37)*.35:1);
  const shG=ctx.createRadialGradient(x+w*.05,shY,1,x+w*.05,shY,Math.max(4,shW));
  shG.addColorStop(0,`rgba(2,16,30,${shA})`);shG.addColorStop(1,'rgba(2,16,30,0)');
  ctx.save();ctx.fillStyle=shG;ctx.beginPath();
@@ -5910,7 +6084,25 @@ ctx.save();ctx.translate(x,y);ctx.scale(1,yComp);ctx.globalAlpha=1; // never tra
 ctx.rotate(-e.dir*(e.pitch||0)+(e.turn>0?Math.sin(Math.PI*e.turn)*.045*(e.turnTo||e.dir):0));
 ctx.scale(e.turnF==null?1:e.turnF,1);
 e.flap=(sp.type==='ray'||sp.type==='turtle')?1:0;
-fishShape(e,w,h,t);ctx.restore()});
+fishShape(e,w,h,t);ctx.restore();
+// surface contact: a floating bird (and land animals swimming with
+// their backs out) sits IN the waterline -- translucent water over
+// the submerged belly/legs plus expanding ripple rings, so nothing
+// reads as hovering over, or cruising under, the surface
+if((sp.type==='bird'&&e.birdState==='float')
+ ||(sp.land&&sp.type!=='bird'&&e.landF<.5)){
+ ctx.save();
+ if(sp.type==='bird'){ctx.fillStyle='rgba(70,160,190,.38)';
+  ctx.beginPath();
+  ctx.ellipse(x,waterY+4/yScale,w*.54,h*.30/yComp,0,0,Math.PI);
+  ctx.fill()}
+ ctx.strokeStyle='rgba(255,255,255,.55)';ctx.lineWidth=1.4/tScale;
+ for(let i=0;i<3;i++){const rp=((t*.45+i/3+e.ph)%1);
+  ctx.globalAlpha=.55*(1-rp);
+  ctx.beginPath();
+  ctx.ellipse(x,waterY+3/yScale,w*(.34+rp*.42),(3+rp*5)/yScale,0,0,7);
+  ctx.stroke()}
+ ctx.restore()}});
 // caustic light dancing on the floor in FRONT of the back animals +
 // a sparse front layer of marine snow (strongest parallax specks)
 if(cur!=='deep'&&cur!=='antarctic'){ctx.save();
@@ -7996,7 +8188,9 @@ function resetGame(){if(confirm('本当にリセットしますか？')){localSt
 const tut=[['ようこそ','館内を歩いて、水槽を眺めよう。'],['ガチャで集める','通常・エリア指定・プレミアムガチャで143種を集めよう。'],['来館者とコイン','来館者が増えるとコインが貯まります。飾りとショーで人気アップ。'],['餌とお世話','エリアごとに餌をあげて、水質と幸福を保とう。']];
 function tutorial(i){S.tutorial=1;save();openModal(`<h2>${tut[i][0]}（${i+1}/4）</h2><div class="tutorialWrap">${tutorialArt(i)}</div><p>${tut[i][1]}</p>${i<3?`<button type="button" class="btn" data-tutorial-next="${i+1}">次へ</button>`:`<button type="button" class="btn" data-close-modal>はじめる</button>`}<button type="button" class="btn alt" data-close-modal>スキップ</button>`)}
 // Bottom menu is bound by delegation near the top of this file.
-$('#nameBtn').onclick=settingsUI;$('#dayBtn').onclick=()=>{S.night=!S.night;save()};
+$('#nameBtn').onclick=settingsUI;
+$('#dayBtn').onclick=()=>{S.night=!S.night;
+ S.nightOverrideUntil=nextDayNightBoundary();save()};
 $('#soundBtn').onclick=()=>{audio();toggleMute();closeModal()};
 // visitors / economy tick + speech
 // Visitor comments matched to the area the player is in: atmosphere lines

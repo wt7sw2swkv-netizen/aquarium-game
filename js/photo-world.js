@@ -115,9 +115,11 @@ window.drawPhotoSprite=function(e,w,h,t){
  const wf=e.sp.size>300?1.1:e.sp.size>80?1.7:e.sp.size>25?2.4:3.2;
  const wp=e.wagPh!=null?e.wagPh:t*wf+e.ph; // tail beat follows swim speed
  const giant=e.sp.size>=500;
- ctx.rotate(Math.sin(wp*.7)*(e.manpuku?0.014:giant?0.010:0.035));
+ const isBird=e.sp.type==='bird';
+ ctx.rotate(Math.sin(wp*.7)*(e.manpuku?0.014:giant?0.010:isBird?0.006:0.035));
  const wag=Math.sin(wp);
- ctx.transform(1,0,wag*(e.manpuku?.005:giant?.004:e.sp.size>150?.014:.024),1,0,0);
+ // birds do not undulate like fish: no body shear in any pose
+ ctx.transform(1,0,wag*(e.manpuku?.005:giant?.004:isBird?0:e.sp.size>150?.014:.024),1,0,0);
  const depth=e.depth||0.75;
  // Water attenuation quantized to 4 depth buckets and baked into a cached
  // offscreen sprite once, instead of ctx.filter+blur on every fish/frame.
@@ -134,7 +136,42 @@ window.drawPhotoSprite=function(e,w,h,t){
  // stays nearly still, giants bend slowly and shallowly, land poses
  // and the manpuku plush do not bend, jellyfish pulse instead.
  const perf=window.__perfLevel||0;
- if(e.sp.type==='jelly'&&!e.manpuku){
+ if(isBird&&!e.manpuku){
+  // Perch / float / fly only -- never the swimming slice undulation.
+  // Wings are drawn behind the body: flapping in flight, spread out
+  // to dry while perched (cormorant behaviour), folded while floating.
+  const pose=e.birdPose||'perch';
+  const wing=(sx,sy,ex,ey,alpha)=>{
+   ctx.save();ctx.globalAlpha=alpha;ctx.fillStyle='#18222c';
+   ctx.beginPath();ctx.moveTo(sx,sy);
+   ctx.quadraticCurveTo((sx+ex)/2,(sy+ey)/2-dh*.16,ex,ey);
+   ctx.quadraticCurveTo((sx+ex)/2+dw*.06,(sy+ey)/2+dh*.20,
+    sx+dw*.16,sy+dh*.24);
+   ctx.closePath();ctx.fill();
+   ctx.strokeStyle='rgba(190,215,230,.35)';ctx.lineWidth=1.1;
+   for(let i=1;i<=3;i++){ctx.beginPath();ctx.moveTo(sx,sy+dh*.04*i);
+    ctx.quadraticCurveTo((sx+ex)/2,(sy+ey)/2-dh*.10+dh*.05*i,
+     ex+(sx-ex)*i*.14,ey+(sy-ey)*i*.10);ctx.stroke()}
+   ctx.restore()};
+  if(pose==='fly'){
+   const flap=Math.sin(e.flapPh!=null?e.flapPh:wp);
+   wing(-dw*.02,-dh*.10,-dw*.62,-dh*(.30+.52*flap),.72); // far wing
+   ctx.drawImage(src,-dw/2,-dh/2,dw,dh);
+   wing(dw*.02,-dh*.02,-dw*.78,-dh*(.02+.58*flap),.96); // near wing
+  }else if(pose==='perch'&&(e.wingDry||0)>.03){
+   const wd=e.wingDry;
+   wing(-dw*.04,-dh*.06,-dw*(.30+.62*wd),dh*(.02+.10*wd),.9);
+   wing(dw*.10,-dh*.04,dw*(.34+.52*wd),dh*(.06+.08*wd),.9);
+   ctx.drawImage(src,-dw/2,-dh/2,dw,dh);
+  }else if(pose==='float'){
+   ctx.rotate(Math.sin(t*1.35+e.ph)*.018); // gentle roll on the ripple
+   // crop the standing legs away: the belly sits in the waterline
+   ctx.drawImage(src,0,0,src.width,src.height*.78,
+    -dw/2,-dh/2,dw,dh*.78);
+  }else{
+   ctx.drawImage(src,-dw/2,-dh/2,dw,dh);
+  }
+ }else if(e.sp.type==='jelly'&&!e.manpuku){
   const pulse=Math.sin(wp*1.4);
   ctx.scale(1-.05*pulse,1+.07*pulse);
   ctx.drawImage(src,-dw/2,-dh/2,dw,dh);
