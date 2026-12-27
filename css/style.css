@@ -344,3 +344,56 @@ textarea.saveCode{width:100%;min-height:96px;border-radius:14px;border:1px solid
 .catchCard{animation:catchPop .45s cubic-bezier(.2,1.6,.4,1)}
 @keyframes catchPop{0%{transform:scale(.82);opacity:0}100%{transform:scale(1);opacity:1}}
 .catchCard .detailArt img{height:190px}
+
+
+/* ===== v71: real steering wheel + pedals while driving =====
+   The wheel sits over the cockpit wheel, clear of the area/menu bars;
+   the joystick is hidden in the car so there is only one way to steer. */
+:root{--safe-bottom:env(safe-area-inset-bottom)}
+#driveControls{position:absolute;inset:0;z-index:45;pointer-events:none}
+#driveControls[hidden]{display:none}
+#pedals{position:absolute;left:14px;bottom:calc(132px + var(--safe-bottom));
+ display:flex;flex-direction:column;gap:10px;pointer-events:none}
+#pedals button{pointer-events:auto;width:96px;min-height:62px;border-radius:18px;
+ border:1px solid rgba(232,207,150,.8);font-family:inherit;font-weight:900;
+ font-size:16px;letter-spacing:.06em;color:#fdf6e3;touch-action:none;
+ -webkit-user-select:none;user-select:none;cursor:pointer;
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 14px 34px rgba(0,0,0,.55)}
+#accelBtn{min-height:78px;background:linear-gradient(180deg,#2e9e63,#176b40)}
+#brakeBtn{background:linear-gradient(180deg,#c94a4a,#8e2f2f)}
+#brakeBtn span{display:block;margin-top:2px;font-size:10.5px;font-weight:700;opacity:.92}
+#pedals button.on{transform:translateY(3px) scale(.97);filter:brightness(1.28)}
+#steeringWheel{position:absolute;width:142px;height:142px;border-radius:50%;
+ right:calc(32.9vw - 71px);bottom:calc(121px + var(--safe-bottom));
+ pointer-events:auto;touch-action:none;cursor:grab;
+ -webkit-user-select:none;user-select:none;
+ filter:drop-shadow(0 16px 26px rgba(0,0,0,.62))}
+#steeringWheel:active{cursor:grabbing}
+#wheelRotor{position:absolute;inset:0;border-radius:50%;will-change:transform;
+ background:radial-gradient(circle at 50% 50%,transparent 55%,rgba(10,13,17,.96) 57%,#2b3138 68%,#11151a 82%,#05070a 100%);
+ box-shadow:inset 0 2px 3px rgba(255,255,255,.35),inset 0 -8px 14px rgba(0,0,0,.85),
+  0 0 0 1px rgba(255,255,255,.14)}
+#wheelRotor::before{content:"";position:absolute;inset:9px;border-radius:50%;
+ border:2px solid rgba(255,255,255,.13);border-bottom-color:rgba(0,0,0,.65)}
+.wheelSpoke{position:absolute;background:linear-gradient(180deg,#343b44,#151a20);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 5px 10px rgba(0,0,0,.55)}
+.wheelSpoke.left{left:8px;top:calc(50% - 10px);width:48px;height:20px;border-radius:10px 4px 4px 10px}
+.wheelSpoke.right{right:8px;top:calc(50% - 10px);width:48px;height:20px;border-radius:4px 10px 10px 4px}
+.wheelSpoke.down{left:calc(50% - 10px);bottom:8px;width:20px;height:48px;border-radius:4px 4px 10px 10px}
+.wheelHub{position:absolute;left:50%;top:50%;width:58px;height:52px;
+ transform:translate(-50%,-50%);border-radius:46%;
+ background:radial-gradient(circle at 38% 28%,#454e59,#20262e 58%,#0c1015);
+ box-shadow:inset 0 2px 3px rgba(255,255,255,.32),inset 0 -8px 14px rgba(0,0,0,.8),
+  0 8px 18px rgba(0,0,0,.6)}
+.wheelHub::after{content:"";position:absolute;left:50%;top:50%;width:22px;height:22px;
+ transform:translate(-50%,-50%);border-radius:50%;
+ border:2px solid rgba(232,207,150,.75)}
+body.driving #contextBtn{top:calc(198px + env(safe-area-inset-top));bottom:auto;
+ right:14px;min-width:132px;min-height:52px}
+@media (max-height:700px){
+ #steeringWheel{width:126px;height:126px;right:calc(32.9vw - 63px);
+  bottom:calc(129px + var(--safe-bottom))}
+ #pedals{bottom:calc(124px + var(--safe-bottom))}
+ #pedals button{width:88px;min-height:54px;font-size:15px}
+ #accelBtn{min-height:66px}
+ body.driving #contextBtn{top:calc(186px + env(safe-area-inset-top))}}
