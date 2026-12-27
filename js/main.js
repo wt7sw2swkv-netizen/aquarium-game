@@ -52,6 +52,8 @@ S=Object.assign({name:'マイ水族館',coins:8000,area:'coral',admission:800,st
 SHOP_PRODUCTS.forEach(p=>{S.shop[p.key]=Math.max(0,Math.min(9999,Math.round(+S.shop[p.key]||0)))});
 S.manpukuShow=!!S.manpukuShow;
 S.meals=Math.max(0,Math.round(+S.meals||0));S.lagoonTouches=Math.max(0,Math.round(+S.lagoonTouches||0));S.tripCount=Math.max(0,Math.round(+S.tripCount||0));
+S.fishCaught=Math.max(0,Math.round(+S.fishCaught||0));S.dives=Math.max(0,Math.round(+S.dives||0));
+S.townBuys=Math.max(0,Math.round(+S.townBuys||0));S.eventsSeen=Math.max(0,Math.round(+S.eventsSeen||0));
 S.mornings=Math.max(0,Math.round(+S.mornings||0));
 ['lastMealAt','lastLagoonTouchAt','lastMorningBonusAt'].forEach(k=>{
  const v=+S[k];S[k]=isFinite(v)?Math.max(0,Math.min(Date.now()+864e5,v)):0});
@@ -671,37 +673,115 @@ const TRIP_DOCK={x:12,z:92};                        // boat mooring
 const TRIP_PIER={x0:3,x1:9,z0:74,z1:99};
 const TRIP_ISLANDS=[[-72,152,19],[66,178,23],[-6,222,17],[118,120,14],[-122,112,15]];
 const tripInRect=(x,z,r)=>x>=r.x0&&x<=r.x1&&z>=r.z0&&z<=r.z1;
+// Town buildings are precomputed once so the renderer, on-foot collision
+// and the enterable shops all agree on the same footprints.
+const _tripHash0=n=>{const s=Math.sin(n*127.1)*43758.5453;return s-Math.floor(s)};
+const TRIP_BUILDINGS=[];
+[[-54,-36],[-24,-6],[6,24],[36,54]].forEach(([bx0,bx1],bi)=>
+ [[-64,-46],[-34,-16],[-4,14],[26,44]].forEach(([bz0,bz1],bj)=>{
+  for(let i=0;i<2;i++)for(let j=0;j<2;j++){
+   const seed=bi*31+bj*17+i*7+j*3;
+   const w=6.5+_tripHash0(seed)*2.4,d=6.5+_tripHash0(seed+1)*2.4;
+   TRIP_BUILDINGS.push({x0:bx0+1.2+i*8.6,z0:bz0+1.2+j*8.6,w,d,
+    h:7+_tripHash0(seed+2)*13,seed})}}));
+// Enterable town shops: a door on the road-facing side of a real building.
+// Fictional names only. Each sells one signature thing (happy up).
+const TRIP_SHOPS=[
+ {name:'パン屋',item:'焼きたてパン',price:420,happy:2,bi:22,side:'E',
+  note:'焼きたての匂いがした'},
+ {name:'カフェ うみかぜ',item:'海の見える席でコーヒー',price:680,happy:3,bi:41,side:'W',
+  note:'窓から海が見えた'},
+ {name:'本屋',item:'海の生き物図鑑',price:1200,happy:3,bi:27,side:'E',
+  note:'知らない魚がたくさん載っていた'},
+ {name:'雑貨店',item:'貝殻のキーホルダー',price:560,happy:2,bi:36,side:'W',
+  note:'波の音がしそうな貝殻だった'},
+ {name:'港食堂',item:'港の海鮮丼',price:980,happy:3,bi:44,side:'W',
+  note:'港で揚がった魚がのっていた'},
+ {name:'花屋',item:'小さな花束',price:740,happy:2,bi:10,side:'E',
+  note:'潮風に花の香りが混じった'}];
+TRIP_SHOPS.forEach(sh=>{const b=TRIP_BUILDINGS[sh.bi%TRIP_BUILDINGS.length];
+ sh.b=b;sh.doorX=sh.side==='E'?b.x0+b.w+.9:b.x0-.9;sh.doorZ=b.z0+b.d/2;
+ sh.faceX=sh.side==='E'?b.x0+b.w:b.x0});
+const tripShopNear=()=>{if(!trip||trip.phase!=='shore')return null;
+ let best=null,bd=3.4;
+ for(const sh of TRIP_SHOPS){const d=tripDistTo(sh.doorX,sh.doorZ);
+  if(d<bd){bd=d;best=sh}}return best};
+// Weather drifts on its own (sunny / cloudy / rain) and eases in, so the
+// town, coast and sea change mood without snapping. Day/night still
+// follows Japan time exactly as before.
+let weather={kind:'sunny',f:0,timer:70+Math.random()*80,rainbow:0};
+const WEATHER_LABEL={sunny:'晴れ',cloudy:'曇り',rain:'雨'};
+function updateWeather(dt){
+ const target=weather.kind==='rain'?1:weather.kind==='cloudy'?.55:0;
+ weather.f+=(target-weather.f)*Math.min(1,dt*.25);
+ weather.rainbow=Math.max(0,weather.rainbow-dt);
+ weather.timer-=dt;
+ if(weather.timer>0)return;
+ weather.timer=100+Math.random()*110;
+ const prev=weather.kind,r=Math.random();
+ weather.kind=prev==='rain'?(r<.6?'cloudy':'sunny')
+  :prev==='cloudy'?(r<.38?'rain':r<.72?'sunny':'cloudy')
+  :(r<.30?'cloudy':r<.40?'rain':'sunny');
+ if(prev==='rain'&&weather.kind==='sunny'&&!S.night)weather.rainbow=75;
+ if(weather.kind!==prev&&mode==='trip')
+  toast(weather.kind==='rain'?'雨が降ってきた'
+   :weather.kind==='cloudy'?'雲が広がってきた'
+   :weather.rainbow>0?'雨が上がって、虹が出た':'晴れてきた',3200)}
 function tripDrivable(x,z){
  if(tripInRect(x,z,TRIP_AQ_PARK)||tripInRect(x,z,TRIP_COAST_PARK))return true;
- if(z>=-79&&z<=77&&TRIP_ROADS_X.some(rx=>Math.abs(x-rx)<=4.6))return true;
- if(x>=-64.6&&x<=64.6&&TRIP_ROADS_Z.some(rz=>Math.abs(z-rz)<=4.6))return true;
+ // full road + kerb width, so a turn at an intersection actually fits
+ if(z>=-80&&z<=78&&TRIP_ROADS_X.some(rx=>Math.abs(x-rx)<=5.6))return true;
+ if(x>=-65.6&&x<=65.6&&TRIP_ROADS_Z.some(rz=>Math.abs(z-rz)<=5.6))return true;
  return false}
 function tripSailable(x,z){
- if(x<-165||x>165||z<74||z>245)return false;
- if(z<84&&!(x>0&&x<24))return false; // harbour channel only near the pier
- return !TRIP_ISLANDS.some(([ix,iz,ir])=>Math.hypot(x-ix,z-iz)<ir+3)}
+ if(x<-175||x>175||z<72||z>255)return false;
+ if(z<84&&!(x>-6&&x<32))return false; // harbour channel by the pier
+ return !TRIP_ISLANDS.some(([ix,iz,ir])=>Math.hypot(x-ix,z-iz)<ir+1.6)}
+// On foot you can go anywhere outdoors except through a building or
+// into deep water: town streets, sidewalks, the beach, wading shallows.
+function tripWalkable(x,z){
+ if(x<-68||x>68||z<-80||z>88)return false;
+ if(z>82&&!tripInRect(x,z,TRIP_PIER)&&Math.abs(x)>46)return false;
+ for(const b of TRIP_BUILDINGS)
+  if(x>b.x0+.3&&x<b.x0+b.w-.3&&z>b.z0+.3&&z<b.z0+b.d-.3)return false;
+ return true}
 const tripDistTo=(x,z)=>trip?Math.hypot(trip.x-x,trip.z-z):1e9;
 function tripContextLabel(){
  if(!trip)return'';
- if(trip.phase==='car'){
-  if(Math.abs(trip.speed)>.6)return'降りる';
-  if(tripInRect(trip.x,trip.z,TRIP_COAST_PARK))return'車を降りる';
-  if(tripInRect(trip.x,trip.z,TRIP_AQ_PARK))return'車を降りる';
-  return'降りる'}
+ if(trip.phase==='car')return'車を降りる';
+ if(trip.phase==='shop')return'店を出る';
+ if(trip.phase==='dive')return'浮上する';
  if(trip.phase==='shore'){
-  if(tripDistTo(TRIP_DOCK.x-5,TRIP_DOCK.z)<4.2)return'船に乗る';
-  if(trip.carPos&&tripDistTo(trip.carPos.x,trip.carPos.z)<4.2)return'車に乗る';
+  if(tripShopNear())return'店に入る';
+  if(tripDistTo(TRIP_DOCK.x-5,TRIP_DOCK.z)<4.6)return'船に乗る';
+  if(trip.carPos&&tripDistTo(trip.carPos.x,trip.carPos.z)<4.6)return'車に乗る';
+  if(tripInRect(trip.x,trip.z,TRIP_AQ_PARK))return'水族館へ戻る';
   return'乗る'}
  if(Math.abs(trip.speed)>.5)return'降りる';
- return tripDistTo(TRIP_DOCK.x,TRIP_DOCK.z)<13?'船を降りる':'降りる'}
+ return tripDistTo(TRIP_DOCK.x,TRIP_DOCK.z)<14?'船を降りる':'素潜り'}
+function tripSecondaryLabel(){
+ if(!trip)return'';
+ if(trip.fishing)return trip.fishing.state==='bite'?'引く！':'竿を上げる';
+ if(trip.phase==='shop'&&trip.shop)
+  return trip.shop.item+' '+trip.shop.price.toLocaleString()+'で買う';
+ if(trip.phase==='boat')return Math.abs(trip.speed)>.5?'釣りをする':'釣りをする';
+ if(trip.phase==='shore'){
+  if(trip.z>82.5&&!tripInRect(trip.x,trip.z,TRIP_PIER))return'素潜り';
+  if(trip.z>74||tripInRect(trip.x,trip.z,TRIP_PIER))return'釣りをする';
+  if(tripInRect(trip.x,trip.z,TRIP_AQ_PARK)&&trip.carPos&&
+   tripDistTo(trip.carPos.x,trip.carPos.z)>=4.6)return'車に乗る';
+  return''}
+ return''}
 function syncTripBtns(){
- const bb=$('#backBtn'),cb=$('#contextBtn'),sb=$('#sitBtn');
+ const bb=$('#backBtn'),cb=$('#contextBtn'),sb=$('#sitBtn'),hb=$('#hypeBtn');
  if(!trip)return;
  if(bb)bb.hidden=true; // no warp-back button: you drive/sail back yourself
- if(sb)sb.hidden=true;
- const label=tripContextLabel();
+ if(hb)hb.hidden=true;
+ const label=tripContextLabel(),sub=tripSecondaryLabel();
  if(cb){cb.hidden=false;if(cb.textContent!==label)cb.textContent=label}
- _contextState='trip-'+trip.phase+'-'+label}
+ if(sb){sb.hidden=!sub;sb.style.left='57%';
+  if(sub&&sb.textContent!==sub)sb.textContent=sub}
+ _contextState='trip-'+trip.phase+'-'+label+'-'+sub}
 function exitTripToPlaza(showToast){
  trip=null;mode='walk';hotelFloor=1;hotelInside=false;inLagoon=false;
  pos=routeZInv(CAR.z);lat=(CAR.x+1.35)/1.55;
@@ -723,11 +803,48 @@ function startTrip(){
  // start in the aquarium parking, facing south into the town grid
  trip={phase:'car',x:1.9,z:-66,heading:0,speed:0,steer:0,lookHold:0,
   carPos:null,fish:[],fishTimer:5,dolphinTimer:14,blockToastAt:0,
-  npc:makeTripNpc()};
+  npc:makeTripNpc(),people:makeTripPeople(),event:makeTripEvent(),
+  fishing:null,shop:null,diveFrom:null,air:45,depth:2};
  yawTarget=0;yaw=0;
  resetInputs();syncShopBar();syncTripBtns();sfx(520,.2);
  setTimeout(()=>sfx(392,.25),180);
- toast('自分で運転して海岸へ。スティック上下でアクセル・ブレーキ、左右でハンドル。ドラッグで見回せる',4600)}
+ toast('自分で運転して海岸へ。スティック上アクセル・下ブレーキ・左右ハンドル。止まればどこでも降りて街を歩ける',5200)}
+function startTripWalk(){
+ if(mode!=='walk'||!nearCar())
+  return blockedToast('街へは、ホテル前の駐車スペースから歩いて出られるよ。車の横まで来てね');
+ closeModal();cancelAutoPath();
+ if(sitting)standUp();if(sleeping)wakeUp();
+ showAnim=null;syncShowBtns();mode='trip';
+ pos=routeZInv(CAR.z);lat=(CAR.x+1.35)/1.55;hotelFloor=1;hotelInside=false;
+ velZ=0;velLat=0;speedNorm=0;pitchTarget=0;
+ trip={phase:'shore',x:4.6,z:-66,heading:0,speed:0,steer:0,lookHold:0,
+  carPos:{x:1.9,z:-66,heading:0},fish:[],fishTimer:5,dolphinTimer:14,
+  blockToastAt:0,npc:makeTripNpc(),people:makeTripPeople(),
+  event:makeTripEvent(),fishing:null,shop:null,diveFrom:null,air:45,depth:2};
+ yawTarget=0;yaw=0;
+ resetInputs();syncShopBar();syncTripBtns();sfx(587,.2);
+ toast('街へ出た。店に入ったり、砂浜まで歩いたりできる。車は駐車場にあるよ',4800)}
+function makeTripPeople(){
+ const phrases=['今日は海がきれいだね','水族館、行ってきたよ','風が気持ちいい',
+  '港の食堂、おいしかった','イルカが見えるかも','夕方の海もいいよ',
+  'パン屋の匂いがする','船に乗るの？','砂浜を歩くの、好きなんだ'];
+ const spots=[];
+ for(let i=0;i<12;i++){ // townsfolk on sidewalks
+  const rx=TRIP_ROADS_X[i%TRIP_ROADS_X.length];
+  spots.push({x:rx+(i%2?5.9:-5.9),z:-58+i*10.5,heading:i%2?Math.PI:0,
+   spr:i%8,phrase:phrases[i%phrases.length],ph:Math.random()*7,beach:false})}
+ for(let i=0;i<5;i++) // beachgoers on the sand
+  spots.push({x:-30+i*15,z:79.5+(i%2)*1.6,heading:0,spr:(i+3)%8,
+   phrase:phrases[(i+4)%phrases.length],ph:Math.random()*7,beach:true});
+ return spots}
+function makeTripEvent(){
+ const kinds=[
+  {kind:'market',name:'海辺の朝市',x:-10,z:62},
+  {kind:'music',name:'港の路上ライブ',x:16,z:58},
+  {kind:'stalls',name:'海岸の屋台',x:-24,z:74},
+  {kind:'market',name:'街の夕市',x:10,z:14}];
+ const e=kinds[Math.floor(Math.random()*kinds.length)];
+ return {...e,t:150+Math.random()*120,seen:false}}
 function makeTripNpc(){
  // a few ordinary cars driving the grid on their own
  const cols=['#c9c9c9','#7fa8c9','#a8b8a0','#c98a7f','#e2e2e2','#8a9ab0'];
@@ -746,40 +863,114 @@ function tripContext(){
  if(trip.phase==='car'){
   if(Math.abs(trip.speed)>.6)
    return blockedToast('走っている間は降りられないよ。スティックを下に倒して止まってから押してね');
-  if(tripInRect(trip.x,trip.z,TRIP_COAST_PARK)){
-   trip.carPos={x:trip.x,z:trip.z,heading:trip.heading};
-   trip.phase='shore';trip.x+=3.2;trip.speed=0;
-   yawTarget=trip.heading;syncTripBtns();sfx(660,.2);
-   toast('海岸の駐車場に着いた。桟橋の船まで歩いて行けるよ',4200);return}
   if(tripInRect(trip.x,trip.z,TRIP_AQ_PARK)){exitTripToPlaza(true);return}
-  return blockedToast('ここは道路の途中だよ。降りるなら海岸か水族館前の駐車場に止めてね（マップのP）')}
+  // stop anywhere and get out: the town is walkable from any street
+  trip.carPos={x:trip.x,z:trip.z,heading:trip.heading};
+  trip.phase='shore';
+  trip.x+=Math.cos(trip.heading)*2.6;trip.z-=Math.sin(trip.heading)*2.6;
+  if(!tripWalkable(trip.x,trip.z)){trip.x=trip.carPos.x+2.6;trip.z=trip.carPos.z}
+  trip.speed=0;yawTarget=trip.heading;syncTripBtns();sfx(660,.2);
+  toast(tripInRect(trip.x,trip.z,TRIP_COAST_PARK)
+   ?'海岸の駐車場に着いた。砂浜や桟橋の船まで歩いて行けるよ'
+   :'車を降りた。街を歩いたり、店に入ったりできるよ',4200);return}
+ if(trip.phase==='shop'){
+  trip.phase='shore';trip.shop=null;
+  trip.x=trip.shopReturn.x;trip.z=trip.shopReturn.z;
+  yawTarget=trip.shopReturn.heading;syncTripBtns();sfx(587,.2);
+  toast('店を出た');return}
+ if(trip.phase==='dive'){surfaceDive(false);return}
  if(trip.phase==='shore'){
-  if(tripDistTo(TRIP_DOCK.x-5,TRIP_DOCK.z)<4.2){
+  const sh=tripShopNear();
+  if(sh){trip.phase='shop';trip.shop=sh;
+   trip.shopReturn={x:trip.x,z:trip.z,heading:yawTarget};
+   trip.inX=0;trip.inZ=2.2;trip.speed=0;
+   yawTarget=Math.PI;syncTripBtns();sfx(784,.2);
+   toast(sh.name+'に入った',3000);return}
+  if(tripDistTo(TRIP_DOCK.x-5,TRIP_DOCK.z)<4.6){
    trip.phase='boat';trip.x=TRIP_DOCK.x;trip.z=TRIP_DOCK.z;
    trip.heading=0;trip.speed=0;yawTarget=0;
    S.tripCount=(S.tripCount||0)+1;S.happy=Math.min(100,S.happy+2);save();
    syncTripBtns();sfx(587,.3);
-   toast('船に乗った。スティック上下で進む・戻る、左右で舵。ドラッグで見回せる',4600);return}
-  if(trip.carPos&&tripDistTo(trip.carPos.x,trip.carPos.z)<4.2){
+   toast('船に乗った。スティック上前進・下後退・左右で舵。止まれば釣りや素潜りもできる',5200);return}
+  if(trip.carPos&&tripDistTo(trip.carPos.x,trip.carPos.z)<4.6){
    trip.phase='car';trip.x=trip.carPos.x;trip.z=trip.carPos.z;
    trip.heading=trip.carPos.heading;trip.speed=0;
    yawTarget=trip.heading;syncTripBtns();sfx(520,.2);
    toast('車に乗った。自分で運転して水族館へ戻れるよ',4000);return}
+  if(tripInRect(trip.x,trip.z,TRIP_AQ_PARK)){exitTripToPlaza(true);return}
   const db=tripDistTo(TRIP_DOCK.x-5,TRIP_DOCK.z);
   const dc=trip.carPos?tripDistTo(trip.carPos.x,trip.carPos.z):1e9;
-  return blockedToast(db<dc
-   ?'船は桟橋の先に泊まっているよ。あと約'+Math.max(1,Math.round(db))+'m歩いて近づいてね'
-   :'車は駐車場にあるよ。あと約'+Math.max(1,Math.round(dc))+'m歩いて近づいてね')}
+  return blockedToast('近くに乗れるものがないよ。船まで約'+Math.max(1,Math.round(db))+
+   'm、車まで約'+Math.max(1,Math.round(dc))+'m。店の入口に近づくと入れるよ')}
  if(trip.phase==='boat'){
   if(Math.abs(trip.speed)>.5)
    return blockedToast('船が動いている間は降りられないよ。スティックを下に倒して止まってから押してね');
-  if(tripDistTo(TRIP_DOCK.x,TRIP_DOCK.z)<13){
+  if(tripDistTo(TRIP_DOCK.x,TRIP_DOCK.z)<14){
    trip.phase='shore';trip.x=TRIP_PIER.x1-1.2;trip.z=TRIP_DOCK.z;
-   trip.heading=Math.PI;trip.speed=0;yawTarget=Math.PI;
+   trip.heading=Math.PI;trip.speed=0;yawTarget=Math.PI;trip.fishing=null;
    syncTripBtns();sfx(660,.2);
    toast('船着き場に戻った。駐車場の車まで歩いて行けるよ',4200);return}
-  return blockedToast('降りられるのは船着き場だけだよ。港まで約'+
-   Math.round(tripDistTo(TRIP_DOCK.x,TRIP_DOCK.z))+'m、自分で操船して戻ってね')}}
+  startDive('boat');return}}
+function startDive(from){
+ if(!trip||trip.phase==='dive')return;
+ if(weather.kind==='rain'&&weather.f>.7)
+  return blockedToast('雨で海が荒れているよ。晴れてから素潜りしてね');
+ trip.diveFrom=from;trip.phase='dive';trip.speed=0;trip.fishing=null;
+ trip.air=45;trip.depth=from==='boat'?2.2:1.4;
+ S.dives=(S.dives||0)+1;S.happy=Math.min(100,S.happy+2);save();
+ syncTripBtns();try{splashSound&&splashSound(true)}catch(e){}sfx(440,.3);
+ toast('素潜りした。スティックで泳ぎ、上下を見ると深さが変わる。息が続くうちに浮上してね',5200)}
+function surfaceDive(auto){
+ if(!trip||trip.phase!=='dive')return;
+ trip.phase=trip.diveFrom==='boat'?'boat':'shore';
+ trip.speed=0;syncTripBtns();sfx(660,.25);
+ toast(auto?'息が限界で浮上した':'浮上した',3200)}
+function tripSecondary(){
+ if(!trip)return;try{audio()}catch(e){}
+ if(trip.fishing){reelFishing();return}
+ if(trip.phase==='shop'&&trip.shop){
+  const sh=trip.shop;
+  if(S.coins<sh.price)return blockedToast(coinShortageReason(sh.price,sh.item));
+  S.coins-=sh.price;S.townBuys=(S.townBuys||0)+1;
+  S.happy=Math.min(100,S.happy+sh.happy);save();sfx(880,.25);
+  toast(sh.item+'を買った。'+sh.note,4200);syncTripBtns();return}
+ if(trip.phase==='boat'){
+  if(Math.abs(trip.speed)>.5)
+   return blockedToast('船が動いている間は釣りができないよ。スティックを下に倒して止まってね');
+  startFishing();return}
+ if(trip.phase==='shore'){
+  if(trip.z>82.5&&!tripInRect(trip.x,trip.z,TRIP_PIER)){startDive('shore');return}
+  if(trip.z>74||tripInRect(trip.x,trip.z,TRIP_PIER)){startFishing();return}
+  if(trip.carPos&&tripInRect(trip.x,trip.z,TRIP_AQ_PARK)){
+   trip.phase='car';trip.x=trip.carPos.x;trip.z=trip.carPos.z;
+   trip.heading=trip.carPos.heading;trip.speed=0;yawTarget=trip.heading;
+   syncTripBtns();sfx(520,.2);toast('車に乗った');return}
+  return blockedToast('釣りは砂浜・桟橋・船の上、素潜りは浅瀬か止まった船からできるよ')}
+ if(trip.phase==='car')
+  return blockedToast('運転中はスティック上アクセル・下ブレーキ・左右ハンドルだよ');
+ if(trip.phase==='dive'){surfaceDive(false);return}}
+function startFishing(){
+ if(trip.fishing)return;
+ trip.fishing={state:'cast',t:0,wait:3+Math.random()*6/(weather.kind==='rain'?1.5:1)};
+ syncTripBtns();sfx(587,.2);
+ toast('竿を投げた。浮きが沈んだら「引く！」を押してね',3600)}
+function reelFishing(){
+ const f=trip.fishing;if(!f)return;
+ if(f.state!=='bite'){trip.fishing=null;syncTripBtns();
+  toast('竿を上げた');return}
+ const pool=TRIP_FISH_KINDS.filter(k=>k[1]<1.2&&k[0]!=='coral-19');
+ const kind=pool[Math.floor(Math.random()*pool.length)];
+ const names={'pacific-9':'アジ','pacific-10':'イワシ','pacific-8':'サバ',
+  'pacific-6':'カツオ','pacific-7':'ブリ','coral-10':'ブダイ',
+  'coral-1':'ナンヨウハギ','coral-19':'アオウミガメ','pacific-4':'マンボウ',
+  'pacific-15':'アカエイ','pacific-0':'キハダ','coral-0':'カクレクマノミ'};
+ const name=names[kind[0]]||'魚';
+ const big=kind[1]>.9;
+ const reward=big?300+Math.round(Math.random()*300):80+Math.round(Math.random()*160);
+ trip.fishing=null;S.fishCaught=(S.fishCaught||0)+1;
+ S.coins+=reward;S.happy=Math.min(100,S.happy+(big?4:2));save();
+ sfx(988,.35);syncTripBtns();
+ toast(name+'が釣れた！ +'+reward+'コイン'+(big?'。大きい！':''),4600)}
 const TRIP_FISH_KINDS=[
  // [sprite, real length m, height/length, swim speed m/s]
  ['pacific-9',.35,.30,1.6],['pacific-10',.20,.28,1.8],['pacific-8',.40,.30,1.7],
@@ -788,11 +979,14 @@ const TRIP_FISH_KINDS=[
  ['pacific-15',1.5,.55,.9],['pacific-0',.7,.32,1.5],['coral-0',.12,.62,.7]];
 function updateTripFish(dt){
  trip.fishTimer-=dt;
- if(trip.phase==='boat'&&trip.fishTimer<=0&&trip.fish.length<3){
-  trip.fishTimer=6+Math.random()*9;
+ const nearSea=trip.phase==='boat'||trip.phase==='dive'||
+  (trip.phase==='shore'&&trip.z>70);
+ if(nearSea&&trip.fishTimer<=0&&trip.fish.length<(trip.phase==='dive'?6:3)){
+  trip.fishTimer=trip.phase==='dive'?2.5+Math.random()*4:6+Math.random()*9;
   const kind=TRIP_FISH_KINDS[Math.floor(Math.random()*TRIP_FISH_KINDS.length)];
-  const bearing=trip.heading+(Math.random()*1.7-.85);
-  const dist=15+Math.random()*24;
+  const bearing=(trip.phase==='shore'||trip.phase==='dive'?yawTarget:trip.heading)
+   +(Math.random()*1.7-.85);
+  const dist=trip.phase==='dive'?7+Math.random()*13:15+Math.random()*24;
   const school=kind[1]<.3?5:1;
   for(let i=0;i<school;i++)
    trip.fish.push({id:kind[0],len:kind[1],hr:kind[2],
@@ -806,7 +1000,7 @@ function updateTripFish(dt){
   f.z+=Math.cos(f.heading)*f.speed*dt;
   return Math.hypot(f.x-trip.x,f.z-trip.z)<70&&f.z>80});
  trip.dolphinTimer-=dt;
- if(trip.phase==='boat'&&trip.dolphinTimer<=0){
+ if((trip.phase==='boat'||(trip.phase==='shore'&&trip.z>72))&&trip.dolphinTimer<=0){
   trip.dolphinTimer=16+Math.random()*20;
   const bearing=trip.heading+(Math.random()*1.2-.6);
   trip.dolphin={t:0,x:trip.x+Math.sin(bearing)*26,
@@ -820,64 +1014,112 @@ function tripBlockedToast(msg){
  if(now-(trip.blockToastAt||0)>3600){trip.blockToastAt=now;blockedToast(msg)}}
 function updateTrip(dt,ix,iy){
  if(!trip)return;
- const mag=keys.size?1:clamp(joy.mag,0,1);
- const throttle=clamp(-iy,-1,1)*mag, steerIn=clamp(ix,-1,1)*mag;
+ // Raw stick axes, not the corridor-normalised ones: pushing up-right
+ // must give full throttle AND full steering at the same time.
+ let ax=joy.active?joy.x:0, ay=joy.active?joy.y:0;
+ if(keys.has('arrowleft')||keys.has('a'))ax-=1;
+ if(keys.has('arrowright')||keys.has('d'))ax+=1;
+ if(keys.has('arrowup')||keys.has('w'))ay-=1;
+ if(keys.has('arrowdown')||keys.has('s'))ay+=1;
+ const mag=clamp(Math.hypot(ax,ay),0,1);
+ const throttle=clamp(-ay,-1,1), steerIn=clamp(ax,-1,1);
  trip.lookHold=Math.max(0,(trip.lookHold||0)-dt);
+ if(trip.fishing){ // rod out: you stand / sit still and watch the float
+  const f=trip.fishing;f.t+=dt;
+  if(f.state==='cast'&&f.t>f.wait){f.state='bite';f.t=0;
+   sfx(1180,.18);syncTripBtns()}
+  else if(f.state==='bite'&&f.t>1.35){trip.fishing=null;syncTripBtns();
+   toast('逃げられた。浮きが沈んだらすぐ引いてね',3400)}}
  if(trip.phase==='car'){
-  trip.steer+=(steerIn-trip.steer)*Math.min(1,dt*7);
-  const accel=throttle>0?throttle*6.5:throttle*8.5;
-  trip.speed+=(accel-trip.speed*.22)*dt*motionScale();
-  if(Math.abs(throttle)<.05)trip.speed*=Math.pow(.45,dt); // coast to a stop
-  trip.speed=clamp(trip.speed,-4.2,14);
-  if(Math.abs(trip.speed)<.04&&Math.abs(throttle)<.05)trip.speed=0;
-  // steering bites with speed, like a real car; reverse flips it
-  trip.heading-=trip.steer*dt*clamp(trip.speed/5.5,-1,1)*.85;
+  trip.steer+=(steerIn-trip.steer)*Math.min(1,dt*9);
+  const accel=throttle>0?throttle*9.5:throttle*11;
+  trip.speed+=(accel-trip.speed*.30)*dt;
+  if(Math.abs(throttle)<.05)trip.speed*=Math.pow(.40,dt); // coast to a stop
+  trip.speed=clamp(trip.speed,-5.5,16);
+  if(Math.abs(trip.speed)<.05&&Math.abs(throttle)<.05)trip.speed=0;
+  // Tight enough to turn at an intersection (radius ~3-4m at town
+  // speed), steadier at speed; reverse flips the wheel like a real car.
+  const dir=trip.speed<-.1?-1:1;
+  const rate=(.55+1.05*clamp(Math.abs(trip.speed)/8,0,1))*
+   clamp(Math.abs(trip.speed)/1.6,Math.abs(throttle)>.1?.45:0,1);
+  const dhCar=-trip.steer*dt*rate*dir;
+  trip.heading+=dhCar;
+  yawTarget=wrapYaw(yawTarget+dhCar); // view turns with the car, no snap-back
   const nx=trip.x+Math.sin(trip.heading)*trip.speed*dt;
   const nz=trip.z+Math.cos(trip.heading)*trip.speed*dt;
   if(tripDrivable(nx,nz)){trip.x=nx;trip.z=nz}
-  else if(tripDrivable(nx,trip.z)){trip.x=nx;trip.speed*=.4;
-   tripBlockedToast('ここは建物や歩道で進めないよ。道路か駐車場を走ってね')}
-  else if(tripDrivable(trip.x,nz)){trip.z=nz;trip.speed*=.4;
-   tripBlockedToast('ここは建物や歩道で進めないよ。道路か駐車場を走ってね')}
-  else{trip.speed=0;
-   tripBlockedToast('ここは進めないよ。ハンドルを切って道路に戻ってね')}
+  else if(tripDrivable(nx,trip.z)){trip.x=nx;trip.speed*=.65;
+   tripBlockedToast('ここは建物で進めないよ。道路か駐車場を走ってね')}
+  else if(tripDrivable(trip.x,nz)){trip.z=nz;trip.speed*=.65;
+   tripBlockedToast('ここは建物で進めないよ。道路か駐車場を走ってね')}
+  else{trip.speed*=.25;
+   tripBlockedToast('ここは進めないよ。ハンドルを切るか、スティック下で下がってね')}
   // gentle bump stop for the other cars on the grid
   for(const n of trip.npc||[])
    if(Math.hypot(n.x-trip.x,n.z-trip.z)<3.4&&Math.abs(trip.speed)>1){
     trip.speed*=.25;tripBlockedToast('前の車にぶつかりそうだよ。少し離れてね')}
   speedNorm=clamp(Math.abs(trip.speed)/14,0,1);
- }else if(trip.phase==='shore'){
-  // walk the coast / pier in first person, heading-relative to your gaze
-  const fwd=throttle,strafe=steerIn;
+ }else if(trip.phase==='shore'||trip.phase==='shop'||trip.phase==='dive'){
+  // walk town / beach / pier / shop, or swim: gaze-relative, tilt-sized
+  const fwd=trip.fishing?0:throttle,strafe=trip.fishing?0:steerIn;
   const fx=Math.sin(yawTarget),fz=Math.cos(yawTarget);
   const rx=-fz,rz=fx;
-  let nx=trip.x+(fx*fwd+rx*strafe)*2.3*dt;
-  let nz=trip.z+(fz*fwd+rz*strafe)*2.3*dt;
-  nx=clamp(nx,-42,42);nz=clamp(nz,48,99);
-  const onPier=tripInRect(nx,nz,TRIP_PIER);
-  if(nz>82&&!onPier){nz=Math.min(nz,82);
-   tripBlockedToast('ここから先は海だよ。船に乗るなら桟橋を歩いてね')}
-  trip.x=nx;trip.z=nz;trip.heading=yawTarget;
-  speedNorm=mag*.5;
+  if(trip.phase==='shop'){
+   trip.inX=clamp((trip.inX||0)+(fx*fwd+rx*strafe)*2.0*dt,-4.2,4.2);
+   trip.inZ=clamp((trip.inZ||0)+(fz*fwd+rz*strafe)*2.0*dt,-2.6,2.8);
+   speedNorm=mag*.45;
+  }else if(trip.phase==='dive'){
+   const spd=2.6;
+   let nx=trip.x+(fx*fwd+rx*strafe)*spd*dt;
+   let nz=trip.z+(fz*fwd+rz*strafe)*spd*dt;
+   nx=clamp(nx,-150,150);nz=clamp(nz,80,240);
+   if(TRIP_ISLANDS.some(([ix2,iz2,ir2])=>Math.hypot(nx-ix2,nz-iz2)<ir2)){
+    tripBlockedToast('島の浅瀬だよ。向きを変えて泳いでね')}
+   else{trip.x=nx;trip.z=nz}
+   // looking down dives deeper, looking up rises toward the surface
+   trip.depth=clamp(trip.depth-pitchTarget*2.2*dt*(mag>.1?1:.35),.6,7);
+   trip.air-=dt*(1+trip.depth*.12);
+   if(trip.air<10&&trip.air+dt>=10)
+    toast('息が苦しくなってきた。浮上してね',3200);
+   if(trip.air<=0)surfaceDive(true);
+   trip.heading=yawTarget;speedNorm=mag*.6;
+  }else{
+   const wading=trip.z>82.5&&!tripInRect(trip.x,trip.z,TRIP_PIER);
+   const spd=wading?1.15:2.45; // slower wading in the shallows
+   let nx=trip.x+(fx*fwd+rx*strafe)*spd*dt;
+   let nz=trip.z+(fz*fwd+rz*strafe)*spd*dt;
+   if(tripWalkable(nx,nz)){trip.x=nx;trip.z=nz}
+   else if(tripWalkable(nx,trip.z))trip.x=nx;
+   else if(tripWalkable(trip.x,nz))trip.z=nz;
+   else if(mag>.15)tripBlockedToast(nz>86
+    ?'ここから先は深いよ。素潜りするか、桟橋の船に乗ってね'
+    :'建物の中には入れないよ。店は入口に近づくと入れるよ');
+   trip.heading=yawTarget;
+   speedNorm=mag*(wading?.3:.5);
+  }
  }else if(trip.phase==='boat'){
-  trip.steer+=(steerIn-trip.steer)*Math.min(1,dt*4);
-  const accel=throttle>0?throttle*1.7:throttle*2.2;
-  trip.speed+=(accel-trip.speed*.16)*dt*motionScale();
-  if(Math.abs(throttle)<.05)trip.speed*=Math.pow(.72,dt); // water drag
-  trip.speed=clamp(trip.speed,-2.4,7);
-  if(Math.abs(trip.speed)<.03&&Math.abs(throttle)<.05)trip.speed=0;
-  trip.heading-=trip.steer*dt*(.16+clamp(Math.abs(trip.speed)/7,0,1)*.34)
-   *(trip.speed<0?-1:1);
+  trip.steer+=(steerIn-trip.steer)*Math.min(1,dt*6);
+  const accel=trip.fishing?0:throttle>0?throttle*3.4:throttle*4.2;
+  trip.speed+=(accel-trip.speed*.30)*dt;
+  if(Math.abs(throttle)<.05||trip.fishing)trip.speed*=Math.pow(.55,dt);
+  trip.speed=clamp(trip.speed,-3.2,8.5);
+  if(Math.abs(trip.speed)<.04&&Math.abs(throttle)<.05)trip.speed=0;
+  // rudder answers even at low speed, stronger once under way
+  const dir=trip.speed<-.1?-1:1;
+  const dhBoat=-trip.steer*dt*(.38+.72*clamp(Math.abs(trip.speed)/7,0,1))*
+   clamp(Math.abs(trip.speed)/1.4,Math.abs(throttle)>.1?.5:0,1)*dir;
+  trip.heading+=dhBoat;
+  yawTarget=wrapYaw(yawTarget+dhBoat); // view turns with the boat
   const nx=trip.x+Math.sin(trip.heading)*trip.speed*dt;
   const nz=trip.z+Math.cos(trip.heading)*trip.speed*dt;
   if(tripSailable(nx,nz)){trip.x=nx;trip.z=nz}
-  else if(tripSailable(nx,trip.z)){trip.x=nx;trip.speed*=.45;
+  else if(tripSailable(nx,trip.z)){trip.x=nx;trip.speed*=.6;
    tripBlockedToast('浅瀬や島に当たるよ。舵を切って深い方へ進んでね')}
-  else if(tripSailable(trip.x,nz)){trip.z=nz;trip.speed*=.45;
+  else if(tripSailable(trip.x,nz)){trip.z=nz;trip.speed*=.6;
    tripBlockedToast('浅瀬や島に当たるよ。舵を切って深い方へ進んでね')}
-  else{trip.speed=0;
-   tripBlockedToast('ここは進めないよ。舵を切って港か沖の方へ向かってね')}
-  speedNorm=clamp(Math.abs(trip.speed)/7,0,1);
+  else{trip.speed*=.3;
+   tripBlockedToast('ここは進めないよ。舵を切るか、スティック下で下がってね')}
+  speedNorm=clamp(Math.abs(trip.speed)/8.5,0,1);
  }
  // other cars keep driving the grid
  for(const n of trip.npc||[]){
@@ -896,12 +1138,25 @@ function updateTrip(dt,ix,iy){
    n.z+=((Math.round((n.z+10)/30)*30-10)+(Math.sin(n.heading)>0?-1.9:1.9)-n.z)*dt*.4;
   else
    n.x+=((Math.round(n.x/30)*30)+(Math.cos(n.heading)>0?1.9:-1.9)-n.x)*dt*.4}
+ // townsfolk stroll the sidewalks; beachgoers wander the sand
+ for(const p of trip.people||[]){
+  if(p.beach){p.x+=Math.sin(p.heading)*.55*dt;
+   if(p.x<-42||p.x>42)p.heading+=Math.PI;
+   p.z=79.5+Math.sin(performance.now()/9000+p.ph)*1.4}
+  else{p.z+=Math.cos(p.heading)*1.05*dt;
+   if(p.z>72||p.z<-66)p.heading+=Math.PI;
+   p.z=clamp(p.z,-66,72)}}
+ // town event rotates; joining it once gives a small reward
+ if(trip.event){trip.event.t-=dt;
+  if(trip.event.t<=0)trip.event=makeTripEvent();
+  else if(!trip.event.seen&&trip.phase==='shore'&&
+   tripDistTo(trip.event.x,trip.event.z)<7){
+   trip.event.seen=true;S.eventsSeen=(S.eventsSeen||0)+1;
+   S.happy=Math.min(100,S.happy+3);S.coins+=150;save();sfx(880,.3);
+   toast(trip.event.name+'に来た。にぎわっていて楽しい +150コイン',4600)}}
  updateTripFish(dt);
- // gaze eases back to the direction of travel after free look
- if(trip.phase!=='shore'&&trip.lookHold<=0&&Math.abs(trip.speed)>.6){
-  let dh=trip.heading-yawTarget;
-  while(dh>Math.PI)dh-=Math.PI*2;while(dh<-Math.PI)dh+=Math.PI*2;
-  yawTarget=wrapYaw(yawTarget+dh*Math.min(1,dt*1.1))}
+ // No delayed gaze snap-back: where you dragged the view is where it
+ // stays; steering carries the view around with the vehicle instead.
  if((updateMovement._f=(updateMovement._f||0)+1)%4===0)syncTripBtns()}
 let sitting=false,sitF=0,sitReturn=null,sitBench=null;
 let sleeping=false,sleepF=0,sleepReturn=null,sleepBed=null; // 412 bed
@@ -1036,14 +1291,15 @@ function orderRestaurantItem(key){const m=RESTAURANT_MENU.find(x=>x.key===key);
  S.happy=Math.min(100,S.happy+m.happy);save();closeModal();sfx(784,.3);
  toast(m.name+'が来た。シャチを眺めながら食べた',3600);syncContextBtn()}
 function syncSitBtn(){const sb=$('#sitBtn');if(!sb)return;
- if(mode==='trip'){sb.hidden=true;_sitBtnState='trip';return}
+ if(mode==='trip'){_sitBtnState='trip';return} // syncTripBtns owns it outside
+ sb.style.left='50%';
  const nb=sleeping||sitting?null:nearestBench();
  const st=sleeping?'wake':sitting?'stand':nearestBed()?'sleep'
-  :nb?(nb.manpuku?'manpuku':'sit'):'hide';
+  :nearCar()?'town':nb?(nb.manpuku?'manpuku':'sit'):'hide';
  if(st===_sitBtnState)return;_sitBtnState=st; // no DOM writes on steady frames
  sb.hidden=st==='hide';
  sb.textContent={wake:'起きる',stand:'立つ',sleep:'寝る',sit:'座る',
-  manpuku:'満腹シャチに座る'}[st]||'座る'}
+  town:'街へ歩く',manpuku:'満腹シャチに座る'}[st]||'座る'}
 // Modal + bottom-menu binding first, before any drawing/audio code can fail.
 const modal=$('#modal'),body=$('#sheetBody');
 // NOTE: never name these open/close. Inline onclick="close()" resolves
@@ -1217,6 +1473,12 @@ let AC,master,bgmBus,ambBus,sfxBus,crowdBus,ambGain,waterGain,ambFilter,waterFil
 // Place-based ambience: each space has its own murmur / water / BGM
 // balance instead of one hall mix everywhere.
 function ambientScene(){const cx=lat*1.55,cz=routeZ(pos),night=S.night?.55:1;
+ if(mode==='trip'&&trip){
+  if(trip.phase==='dive')return{murmur:.001,water:.016,bgm:.3,band:300,low:240};
+  if(trip.phase==='boat')return{murmur:.002,water:.014,bgm:.45,band:560,low:640};
+  if(trip.phase==='shop')return{murmur:.005,water:.001,bgm:.55,band:600,low:380,clink:1};
+  if(trip.phase==='car')return{murmur:.0025,water:.0015,bgm:.5,band:420,low:320};
+  return{murmur:.0045*night,water:trip.z>66?.011:.003,bgm:.6,band:700,low:520}}
  if(mode==='fureai')return{murmur:.004,water:.006,bgm:.55,band:520,low:460};
  if(mode==='view')return{murmur:.006*crowdLevel()*night,water:.012,bgm:.8,band:480,low:430};
  const imm=poolImmersion(cx,cz);
@@ -6409,6 +6671,7 @@ function draw(ts){requestAnimationFrame(draw);
  // re-check the Japan clock a few times a minute; nightF below eases
  // the change over ~1s so dawn/dusk never snap
  if(ts-(draw._dnT||0)>15000){draw._dnT=ts;if(syncDayNight())save()}
+ updateWeather(dt);
  nightF+=((S.night?1:0)-nightF)*Math.min(1,dt*1.3);
  if(Math.abs(nightF-(S.night?1:0))<.002)nightF=S.night?1:0;
  if(!viewW)resize();
@@ -8147,12 +8410,16 @@ else if(dragDecor&&tankRect){const r=cv.getBoundingClientRect();
  dragDecor.x=Math.max(.03,Math.min(.97,(e.clientX-r.left-tankRect.x)/tankRect.w));
  dragDecor.y=Math.max(.05,Math.min(.97,(e.clientY-r.top-tankRect.y)/tankRect.h))}
 else{const dx=e.clientX-old.x,dy=e.clientY-old.y;
- // drag = turn your head: right looks right, up looks up
+ // Drag = turn your head the way you drag, everywhere. Corridor yaw is
+ // right-positive; trip heading is bearing-style (south 0, east +90deg),
+ // where turning right DECREASES the angle -- so the sign flips there.
+ // (This was the "drag right, view goes left" bug outside.)
  const vw=Math.max(1,cv.clientWidth),vh=Math.max(1,cv.clientHeight);
- if(mode==='walk'||mode==='trip'){yawTarget=wrapYaw(yawTarget+dx/vw*2.9); // full 360
-  if(mode==='trip'&&trip)trip.lookHold=5}
- else yawTarget=clamp(yawTarget+dx/vw*2.0,-1.15,1.15); // at the glass
- pitchTarget=clamp(pitchTarget-dy/vh*1.45,-1.22,1.22);
+ if(mode==='trip'){yawTarget=wrapYaw(yawTarget-dx/vw*2.35);
+  if(trip)trip.lookHold=5}
+ else if(mode==='walk')yawTarget=wrapYaw(yawTarget+dx/vw*2.6);
+ else yawTarget=clamp(yawTarget+dx/vw*1.9,-1.15,1.15); // at the glass
+ pitchTarget=clamp(pitchTarget-dy/vh*1.30,-1.22,1.22); // up looks up
  if(mode==='view'&&Math.abs(dy)>Math.abs(dx)*1.6)
   approachTarget=clamp01(approachTarget-dy/Math.max(1,cv.clientHeight)*1.15)}});
 const endP=e=>{const wasTap=tapStart&&pointers.size===1&&Date.now()-tapStart.t<560&&
@@ -8202,21 +8469,32 @@ cv.addEventListener('wheel',e=>{e.preventDefault();
 (function(){const joyEl=$('#joy'),knob=$('#joyKnob'),label=$('#joyLabel');
  if(!joyEl)return;let joyId=null;
  function setKnob(dx,dy){knob.style.transform=`translate(calc(-50% + ${dx}px),calc(-50% + ${dy}px))`}
+ const joyWord=()=>mode!=='trip'||!trip?'歩く'
+  :trip.phase==='boat'?'船':trip.phase==='car'?'運転'
+  :trip.phase==='dive'?'泳ぐ':'歩く';
  function update(e){const r=joyEl.getBoundingClientRect();
   let dx=e.clientX-(r.left+r.width/2),dy=e.clientY-(r.top+r.height/2);
-  const max=r.width/2-8,d=Math.hypot(dx,dy);
+  const max=r.width/2-6,d=Math.hypot(dx,dy);
   if(d>max){dx=dx/d*max;dy=dy/d*max}
-  joy.x=dx/max;joy.y=dy/max;joy.mag=Math.min(1,Math.hypot(joy.x,joy.y));
-  if(joy.mag<.10){joy.x=0;joy.y=0;joy.mag=0}
+  // Small tilt = gentle, full tilt = full: rescale past a tiny dead
+  // zone, then a soft curve. Direction is preserved exactly.
+  const raw=Math.min(1,Math.hypot(dx,dy)/max);
+  const shaped=raw<.055?0:Math.pow((raw-.055)/.945,1.25);
+  if(raw>0){joy.x=dx/max/raw*shaped;joy.y=dy/max/raw*shaped}
+  else{joy.x=0;joy.y=0}
+  joy.mag=shaped;joy.active=true;
   setKnob(dx,dy);
-  if(label)label.textContent=mode==='trip'?(trip&&trip.phase.indexOf('boat')===0?'船':'運転'):'歩く'}
- joyEl.addEventListener('pointerdown',e=>{e.preventDefault();if(joyId!=null)return;try{joyEl.setPointerCapture(e.pointerId)}catch(err){}
+  if(label)label.textContent=joyWord()}
+ // A fresh touch always adopts the stick, even if an earlier pointerup
+ // was lost (app switch, capture loss) -- the stick can never stay dead.
+ joyEl.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();
+  try{joyEl.setPointerCapture(e.pointerId)}catch(err){}
   joyId=e.pointerId;joy.active=true;try{audio()}catch(err){}update(e)});
- joyEl.addEventListener('pointermove',e=>{if(e.pointerId===joyId)update(e)});
+ joyEl.addEventListener('pointermove',e=>{e.stopPropagation();
+  if(e.pointerId===joyId)update(e)});
  const endJoy=e=>{if(e.pointerId!==joyId)return;joyId=null;joy.active=false;
-  joy.x=0;joy.y=0;joy.mag=0;setKnob(0,0);if(label)label.textContent=mode==='trip'?(trip&&trip.phase.indexOf('boat')===0?'船':'運転'):'歩く'};
+  joy.x=0;joy.y=0;joy.mag=0;setKnob(0,0);if(label)label.textContent=joyWord()};
  joyEl.addEventListener('pointerup',endJoy);joyEl.addEventListener('pointercancel',endJoy);
- joyEl.addEventListener('lostpointercapture',endJoy);
  addEventListener('pointerup',endJoy);addEventListener('pointercancel',endJoy)})();
 // --- back to corridor + bench + keyboard (WASD/arrows, walking only) ---
 (function(){
@@ -8229,8 +8507,10 @@ cv.addEventListener('wheel',e=>{e.preventDefault();
    if(performance.now()-lastHypePress>450)hypeShow()})}
  const cb2=$('#contextBtn');if(cb2)cb2.addEventListener('click',()=>contextAction());
  const sb=$('#sitBtn');if(sb)sb.addEventListener('click',()=>{try{audio()}catch(e){}
+  if(mode==='trip'&&trip){tripSecondary();return}
   if(sleeping)wakeUp();else if(sitting)standUp();
-  else if(nearestBed())sleepDown(nearestBed());else sitDown(nearestBench())});
+  else if(nearestBed())sleepDown(nearestBed());
+  else if(nearCar())startTripWalk();else sitDown(nearestBench())});
  addEventListener('keydown',e=>{const k=e.key.toLowerCase();
   if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k))e.preventDefault();
   if(k!=='shift')keys.add(k);
@@ -9206,6 +9486,8 @@ const _tripMix=(a,b)=>{const pa=[1,3,5].map(i=>parseInt(a.substr(i,2),16)),
 const _tripHash=n=>{const s=Math.sin(n*127.1)*43758.5453;return s-Math.floor(s)};
 function drawTrip(W,H,t){
  if(!trip)return;
+ if(trip.phase==='shop'){drawTripShop(W,H,t);return}
+ if(trip.phase==='dive'){drawTripDive(W,H,t);return}
  const look=yaw, pitchNow=pitch;
  const eyeY=trip.phase==='boat'?2.3:trip.phase==='car'?1.25:1.62;
  const focal=W*.95;
@@ -9234,26 +9516,49 @@ function drawTrip(W,H,t){
    if(Math.hypot(cx-trip.x,cz-trip.z)>(maxD||132))continue;
    poly3([[a0,0,b0],[a1,0,b0],[a1,0,b1],[a0,0,b1]],fill)}};
  // ---- sky, sun/moon, clouds, distant hills/islands (bearing parallax) ----
+ const wf=weather.f; // 0 clear .. 1 rain: grey sky, dim sun, wet ground
+ const greyMix=(hex,grey)=>{const pa=[1,3,5].map(i=>parseInt(hex.substr(i,2),16)),
+  pb=[1,3,5].map(i=>parseInt(grey.substr(i,2),16));
+  const dim=1-nightF*.72;
+  return 'rgb('+pa.map((v,i)=>Math.round((v+(pb[i]-v)*wf)*dim)).join(',')+')'};
  const sg=ctx.createLinearGradient(0,0,0,Math.max(2,horizon));
- sg.addColorStop(0,_tripMix('#6db9e8','#081a30'));
- sg.addColorStop(1,_tripMix('#d9f1fc','#16365a'));
- ctx.fillStyle=sg;ctx.fillRect(0,0,W,Math.max(0,horizon)+2);
+ sg.addColorStop(0,greyMix(_tripMix('#5aa9e0','#081a30').startsWith('rgb')?'#5aa9e0':'#5aa9e0','#6d7c88'));
+ sg.addColorStop(1,greyMix('#d9f1fc','#9aa7b0'));
+ if(nightF>.05){const ng=ctx.createLinearGradient(0,0,0,Math.max(2,horizon));
+  ng.addColorStop(0,'rgba(6,18,36,'+nightF+')');
+  ng.addColorStop(1,'rgba(18,44,74,'+nightF+')');
+  ctx.fillStyle=sg;ctx.fillRect(0,0,W,Math.max(0,horizon)+2);
+  ctx.fillStyle=ng;ctx.fillRect(0,0,W,Math.max(0,horizon)+2)}
+ else{ctx.fillStyle=sg;ctx.fillRect(0,0,W,Math.max(0,horizon)+2)}
+ // rainbow after rain, opposite the sun
+ if(weather.rainbow>0&&nightF<.3){
+  const ra=clamp(weather.rainbow/75,0,1)*.5*(1-wf);
+  ['#e85a4a','#f2b83a','#f7e26b','#5cb85c','#4a90d9','#8a6fc9'].forEach((c,i)=>{
+   ctx.strokeStyle=c;ctx.globalAlpha=ra;ctx.lineWidth=5;
+   ctx.beginPath();ctx.arc(W*.72,horizon,W*.42-i*6,Math.PI*1.08,Math.PI*1.92);
+   ctx.stroke()});ctx.globalAlpha=1}
  const sunBearing=2.2;let sunDiff=sunBearing-look;
  while(sunDiff>Math.PI)sunDiff-=Math.PI*2;while(sunDiff<-Math.PI)sunDiff+=Math.PI*2;
  if(Math.abs(sunDiff)<1.4){
   const sx=W/2+Math.tan(sunDiff)*focal,sy=horizon-H*.30;
   if(nightF>.4){ctx.fillStyle='rgba(245,248,255,'+nightF+')';
    ctx.beginPath();ctx.arc(sx,sy,15,0,7);ctx.fill()}
-  else{drawGlow(sx,sy,74,.55);ctx.fillStyle='rgba(255,250,220,.95)';
+  else{drawGlow(sx,sy,74,.55*(1-wf*.85));
+   ctx.fillStyle='rgba(255,250,220,'+(.95-wf*.75)+')';
    ctx.beginPath();ctx.arc(sx,sy,21,0,7);ctx.fill()}}
- if(nightF>.35){ctx.fillStyle='rgba(255,255,240,'+(.8*nightF)+')';
+ if(nightF>.35&&wf<.6){ctx.fillStyle='rgba(255,255,240,'+(.8*nightF*(1-wf))+')';
   for(let i=0;i<46;i++){const sx=((i*97+look*160)%W+W)%W,sy=(i*53)%Math.max(40,horizon*.75);
    ctx.fillRect(sx,sy,1.6,1.6)}}
- else{ctx.fillStyle='rgba(255,255,255,.82)';
-  for(let i=0;i<5;i++){const cx=(((i*.27+look*.12+t*.002)%1.3)-.15)*W,
-    cy=horizon*(.14+i*.13),r=30+i*9;
+ {const nCloud=5+Math.round(wf*7);
+  for(let i=0;i<nCloud;i++){
+   const cx=(((i*.19+look*.12+t*(.002+wf*.004))%1.35)-.17)*W,
+    cy=horizon*(.10+(i%6)*.11),r=(30+(i%5)*10)*(1+wf*.5);
+   const shade=Math.round(255-wf*105-nightF*150);
+   ctx.fillStyle='rgba('+shade+','+shade+','+(shade+6)+','+(.55+wf*.4)+')';
    ctx.beginPath();ctx.ellipse(cx,cy,r,r*.30,0,0,7);ctx.fill();
-   ctx.beginPath();ctx.ellipse(cx+r*.5,cy+4,r*.62,r*.24,0,0,7);ctx.fill()}}
+   ctx.beginPath();ctx.ellipse(cx+r*.5,cy+5,r*.66,r*.25,0,0,7);ctx.fill();
+   ctx.fillStyle='rgba(90,105,120,'+(.10+wf*.30)+')';
+   ctx.beginPath();ctx.ellipse(cx,cy+r*.16,r*.9,r*.18,0,0,7);ctx.fill()}}
  // hills to the north/west/east, open sea to the south: silhouette by bearing
  ctx.fillStyle=_tripMix('#8fb8a8','#14283a');ctx.beginPath();ctx.moveTo(0,horizon);
  for(let sx=0;sx<=W;sx+=16){
@@ -9265,18 +9570,37 @@ function drawTrip(W,H,t){
  // ---- ground base, sea, beach ----
  ctx.fillStyle=_tripMix('#93b39b','#16241f');
  ctx.fillRect(0,Math.max(0,horizon),W,H);
- groundQuad(-190,84,190,250,_tripMix('#1f96c4','#0a3049'),175); // sea
- groundQuad(-190,76,190,84.5,_tripMix('#e6d3a8','#4a4030')); // beach
+ groundQuad(-190,84,190,250,greyMix('#1b8ab8','#3d6a80'),175); // sea
+ groundQuad(-190,76,190,84.5,greyMix('#e6d3a8','#b09a76')); // beach
+ // wet sand band + foam line where waves reach
+ groundQuad(-190,82.6,190,84.6,'rgba(190,170,135,.55)',120);
+ ctx.strokeStyle='rgba(255,255,255,'+(.5-wf*.2)+')';ctx.lineWidth=2;
+ for(let i=0;i<26;i++){const gx=-120+i*9.5+Math.sin(t*.8+i)*1.6;
+  const p=proj(gx,0,84.3+Math.sin(t*1.1+i*1.7)*.5);
+  if(p&&p[1]<H){ctx.beginPath();
+   ctx.moveTo(p[0]-p[2]*2.2,p[1]);ctx.lineTo(p[0]+p[2]*2.2,p[1]);ctx.stroke()}}
  // sea sparkle (deterministic points drifting with time)
  ctx.lineWidth=1.4;
  for(let i=0;i<70;i++){
   const gx=-150+_tripHash(i*3+1)*300,gz=86+_tripHash(i*3+2)*130;
   const p=proj(gx+Math.sin(t*.7+i)*1.2,0,gz);
   if(!p||p[1]>H)continue;
-  ctx.strokeStyle='rgba(255,255,255,'+(.14+.3*Math.min(1,p[2]/26)-.12*nightF)+')';
+  ctx.strokeStyle='rgba(255,255,255,'+
+   Math.max(.03,.14+.3*Math.min(1,p[2]/26)-.12*nightF-wf*.16)+')';
   ctx.beginPath();ctx.moveTo(p[0]-p[2]*.7,p[1]);ctx.lineTo(p[0]+p[2]*.7,p[1]);ctx.stroke()}
+ // rolling wave bands toward the shore
+ ctx.lineWidth=1.8;
+ for(let i=0;i<9;i++){const wz=88+i*13+Math.sin(t*.7+i)*1.4;
+  ctx.strokeStyle='rgba(255,255,255,'+(.10+.05*Math.sin(t*1.2+i)-wf*.03)+')';
+  ctx.beginPath();let started=false;
+  for(let gx=-140;gx<=140;gx+=14){
+   const p=proj(gx,0,wz+Math.sin(gx*.05+t)*1.1);
+   if(!p){started=false;continue}
+   if(!started){ctx.moveTo(p[0],p[1]);started=true}
+   else ctx.lineTo(p[0],p[1])}
+  ctx.stroke()}
  // ---- parking lots, sidewalks, roads (the whole grid) ----
- const asphalt=_tripMix('#4a5058','#23272e'),pave=_tripMix('#c9cdd0','#394047');
+ const asphalt=greyMix('#454c54','#2e343a'),pave=greyMix('#c9cdd0','#8b939a');
  groundQuad(TRIP_AQ_PARK.x0,TRIP_AQ_PARK.z0,TRIP_AQ_PARK.x1,TRIP_AQ_PARK.z1,_tripMix('#5c646c','#2a2f36'));
  groundQuad(TRIP_COAST_PARK.x0,TRIP_COAST_PARK.z0,TRIP_COAST_PARK.x1,TRIP_COAST_PARK.z1,_tripMix('#5c646c','#2a2f36'));
  for(const rx0 of TRIP_ROADS_X){
@@ -9301,6 +9625,34 @@ function drawTrip(W,H,t){
   if(Math.hypot(x-trip.x,rz0-trip.z)>72)continue;
   poly3([[x,0,rz0-.14],[x+3,0,rz0-.14],[x+3,0,rz0+.14],[x,0,rz0+.14]],
    'rgba(255,255,255,.75)')}
+ // crosswalks at intersections + asphalt grain + wet-road sheen
+ ctx.fillStyle='rgba(255,255,255,'+(.72-wf*.25)+')';
+ for(const rx0 of TRIP_ROADS_X)for(const rz0 of TRIP_ROADS_Z){
+  if(Math.hypot(rx0-trip.x,rz0-trip.z)>64)continue;
+  for(let i=-2;i<=2;i++){
+   poly3([[rx0+i*1.7-.55,0,rz0+5.9],[rx0+i*1.7+.55,0,rz0+5.9],
+    [rx0+i*1.7+.55,0,rz0+8.1],[rx0+i*1.7-.55,0,rz0+8.1]],
+    'rgba(255,255,255,'+(.66-wf*.22)+')');
+   poly3([[rx0+5.9,0,rz0+i*1.7-.55],[rx0+8.1,0,rz0+i*1.7-.55],
+    [rx0+8.1,0,rz0+i*1.7+.55],[rx0+5.9,0,rz0+i*1.7+.55]],
+    'rgba(255,255,255,'+(.66-wf*.22)+')')}}
+ for(let i=0;i<130;i++){
+  const gx=-64+_tripHash(i*13+1)*128,gz=-76+_tripHash(i*13+2)*148;
+  if(!tripDrivable(gx,gz))continue;
+  const p=proj(gx,0,gz);if(!p||p[3]>60||p[1]>H)continue;
+  ctx.fillStyle=i%3?'rgba(255,255,255,.10)':'rgba(0,0,0,.16)';
+  ctx.fillRect(p[0],p[1],Math.max(1,p[2]*.16),Math.max(1,p[2]*.07))}
+ if(wf>.3){ // lamp / sign reflections smeared on wet asphalt
+  ctx.save();ctx.globalAlpha=(wf-.3)*.5;
+  for(const rx0 of TRIP_ROADS_X)for(let z=-64;z<=64;z+=17){
+   const p=proj(rx0+(z%34===0?4.4:-4.4),0,z+4);
+   if(!p||p[3]>55)continue;
+   const rg2=ctx.createLinearGradient(0,p[1],0,p[1]+p[2]*3.2);
+   rg2.addColorStop(0,nightF>.3?'rgba(255,220,150,.8)':'rgba(210,230,245,.7)');
+   rg2.addColorStop(1,'rgba(210,230,245,0)');
+   ctx.fillStyle=rg2;
+   ctx.fillRect(p[0]-p[2]*.32,p[1],p[2]*.64,p[2]*3.2)}
+  ctx.restore()}
  // pier deck + posts
  groundQuad(TRIP_PIER.x0,TRIP_PIER.z0,TRIP_PIER.x1,TRIP_PIER.z1,
   _tripMix('#a9825c','#3a2c1c'));
@@ -9313,12 +9665,13 @@ function drawTrip(W,H,t){
  const items=[];
  const addItem=(x,z,fn)=>{const d=Math.hypot(x-trip.x,z-trip.z);
   if(d<132)items.push({d,fn})};
- const box=(x0,x1,h,z0,z1,cols)=>{
+ const box=(x0,x1,h,z0,z1,cols,y0)=>{
+  y0=y0||0;
   const faces=[
-   {n:[0,1],pts:[[x0,0,z1],[x1,0,z1],[x1,h,z1],[x0,h,z1]],c:cols[0]},
-   {n:[0,-1],pts:[[x1,0,z0],[x0,0,z0],[x0,h,z0],[x1,h,z0]],c:cols[1]},
-   {n:[1,0],pts:[[x1,0,z1],[x1,0,z0],[x1,h,z0],[x1,h,z1]],c:cols[2]},
-   {n:[-1,0],pts:[[x0,0,z0],[x0,0,z1],[x0,h,z1],[x0,h,z0]],c:cols[2]}];
+   {n:[0,1],pts:[[x0,y0,z1],[x1,y0,z1],[x1,h,z1],[x0,h,z1]],c:cols[0]},
+   {n:[0,-1],pts:[[x1,y0,z0],[x0,y0,z0],[x0,h,z0],[x1,h,z0]],c:cols[1]},
+   {n:[1,0],pts:[[x1,y0,z1],[x1,y0,z0],[x1,h,z0],[x1,h,z1]],c:cols[2]},
+   {n:[-1,0],pts:[[x0,y0,z0],[x0,y0,z1],[x0,h,z1],[x0,h,z0]],c:cols[2]}];
   const cx=(x0+x1)/2,cz=(z0+z1)/2;
   faces.forEach(f=>{
    if((trip.x-cx)*f.n[0]+(trip.z-cz)*f.n[1]<=0)return;
@@ -9348,25 +9701,38 @@ function drawTrip(W,H,t){
   rr(p[0]-tw/2,p[1]-fs*.78,tw,fs*1.42,fs*.3);ctx.fill();
   ctx.strokeStyle='rgba(232,207,150,.85)';ctx.lineWidth=1.2;ctx.stroke();
   ctx.fillStyle='#fdf6e3';ctx.fillText(text,p[0],p[1]+fs*.34);ctx.restore()};
- // town blocks: buildings + shops between the roads
- const shops=['カフェ うみかぜ','パン屋','本屋','雑貨店','魚市場','港食堂','花屋','薬局','うどん屋','文具店'];
+ // town blocks: buildings between the roads, enterable shops marked
  const cols=['#e8dcc8','#d8e4ea','#f2e2d2','#dce8d8','#ead8e0','#e2e8f2'];
- const blockX=[[-54,-36],[-24,-6],[6,24],[36,54]];
- const blockZ=[[-64,-46],[-34,-16],[-4,14],[26,44]];
- blockX.forEach(([bx0,bx1],bi)=>blockZ.forEach(([bz0,bz1],bj)=>{
-  for(let i=0;i<2;i++)for(let j=0;j<2;j++){
-   const seed=bi*31+bj*17+i*7+j*3;
-   const w=6.5+_tripHash(seed)*2.4,d=6.5+_tripHash(seed+1)*2.4;
-   const x0=bx0+1.2+i*8.6,z0=bz0+1.2+j*8.6;
-   const h=7+_tripHash(seed+2)*13;
-   const c=cols[Math.floor(_tripHash(seed+3)*cols.length)];
-   addItem(x0+w/2,z0+d/2,()=>{
-    box(x0,x0+w,h,z0,z0+d,[_tripMix(c,'#2a323c'),_tripMix(c,'#222a32'),
-     _tripMix(c,'#262e36'),_tripMix('#8a6a4a','#1e242c')]);
-    windows(x0,x0+w,h,z0,z0+d,seed);
-    if(h<11&&_tripHash(seed+4)>.45)
-     sign(x0+w/2,3.4,trip.z>z0+d/2?z0+d+.15:z0-.15,
-      shops[Math.floor(_tripHash(seed+5)*shops.length)],.92)})}}));
+ TRIP_BUILDINGS.forEach(b=>{
+  const {x0,z0,w,d,h,seed}=b;
+  const c=cols[Math.floor(_tripHash(seed+3)*cols.length)];
+  const shop=TRIP_SHOPS.find(s=>s.b===b);
+  addItem(x0+w/2,z0+d/2,()=>{
+   // soft contact shadow + sun-side falloff keep it from looking flat
+   poly3([[x0-.6,0,z0+d+.6],[x0+w+1.8,0,z0+d+.6],
+    [x0+w+3.4,0,z0+d+2.6],[x0+.8,0,z0+d+2.6]],
+    'rgba(10,25,35,'+(.20-nightF*.08-wf*.07)+')');
+   box(x0,x0+w,h,z0,z0+d,[greyMix(c,'#a8a29a'),greyMix(c,'#8f8a82'),
+    greyMix(c,'#9b968e'),greyMix('#7d6a52','#5c554c')]);
+   // parapet cap + ground-floor band
+   box(x0-.18,x0+w+.18,h+.35,z0-.18,z0+d+.18,
+    [greyMix('#6e6257','#55504a'),greyMix('#5d5349','#4a453f'),
+     greyMix('#655a4f','#504a44'),greyMix('#8a7a66','#665e54')],h-.05);
+   windows(x0,x0+w,h,z0,z0+d,seed);
+   if(shop){ // door, glass, awning and sign on the road-facing side
+    const fx=shop.faceX,dir=shop.side==='E'?1:-1,cz=z0+d/2;
+    poly3([[fx+.03*dir,0,cz-1.5],[fx+.03*dir,0,cz+1.5],
+     [fx+.03*dir,2.7,cz+1.5],[fx+.03*dir,2.7,cz-1.5]],
+     nightF>.3?'rgba(255,214,140,.92)':greyMix('#9fc6d8','#7d929e'));
+    poly3([[fx+.05*dir,0,cz-.55],[fx+.05*dir,0,cz+.55],
+     [fx+.05*dir,2.3,cz+.55],[fx+.05*dir,2.3,cz-.55]],
+     greyMix('#4a3a2a','#33291e'));
+    poly3([[fx,2.85,cz-1.9],[fx+dir*1.5,2.55,cz-1.9],
+     [fx+dir*1.5,2.55,cz+1.9],[fx,2.85,cz+1.9]],
+     greyMix('#1b6e9e','#175a80'));
+    if(nightF>.25){const gp=proj(fx+dir*1.2,2.2,cz);
+     if(gp)drawGlow(gp[0],gp[1],42,.75*nightF)}
+    sign(fx+dir*.25,3.6,cz,shop.name,1.0)}})});
  // landmarks: aquarium + hotel (north), harbour booth (south)
  addItem(0,-92,()=>{box(-17,17,15,-102,-83,
    [_tripMix('#bfe0ee','#1c3040'),_tripMix('#a8c8d8','#16242f'),
@@ -9446,13 +9812,25 @@ function drawTrip(W,H,t){
   const w=wM*s,h=1.55*s;
   ctx.fillStyle='rgba(0,0,0,.30)';ctx.beginPath();
   ctx.ellipse(p[0],p[1]+2,w*.52,h*.09,0,0,7);ctx.fill();
-  ctx.fillStyle=_tripMix(col,'#2a323c');
+  const bodyG=ctx.createLinearGradient(0,p[1]-h,0,p[1]);
+  bodyG.addColorStop(0,_tripMix(col,'#39434e'));
+  bodyG.addColorStop(.55,_tripMix(col,'#2a323c'));
+  bodyG.addColorStop(1,'rgba(12,18,24,.92)');
+  ctx.fillStyle=bodyG;
   rr(p[0]-w/2,p[1]-h*.62,w,h*.50,h*.16);ctx.fill();
   rr(p[0]-w*.34,p[1]-h,w*.68,h*.46,h*.18);ctx.fill();
-  ctx.fillStyle=_tripMix('#a8c8d8','#16242f');
+  ctx.fillStyle='rgba(255,255,255,'+(.20-wf*.1)+')';
+  ctx.fillRect(p[0]-w/2+3,p[1]-h*.62,w-6,2.4); // shoulder highlight
+  const glassG=ctx.createLinearGradient(p[0]-w*.3,p[1]-h,p[0]+w*.3,p[1]-h*.6);
+  glassG.addColorStop(0,_tripMix('#cfe6f2','#24384a'));
+  glassG.addColorStop(.5,_tripMix('#7fa8c0','#16242f'));
+  glassG.addColorStop(1,_tripMix('#b8d4e4','#1e3040'));
+  ctx.fillStyle=glassG;
   rr(p[0]-w*.30,p[1]-h*.94,w*.60,h*.34,4);ctx.fill();
-  ctx.fillStyle='rgba(255,255,255,.32)';
-  ctx.fillRect(p[0]-w*.26,p[1]-h*.92,w*.15,h*.30);
+  ctx.fillStyle='rgba(255,255,255,'+(.38-wf*.18)+')';
+  ctx.beginPath();ctx.moveTo(p[0]-w*.26,p[1]-h*.92);
+  ctx.lineTo(p[0]-w*.10,p[1]-h*.92);ctx.lineTo(p[0]-w*.20,p[1]-h*.62);
+  ctx.lineTo(p[0]-w*.30,p[1]-h*.62);ctx.closePath();ctx.fill();
   ctx.fillStyle='#1c2128';
   [-.32,.32].forEach(f=>{ctx.beginPath();
    ctx.arc(p[0]+w*f,p[1]-h*.10,h*.20,0,7);ctx.fill();
@@ -9497,6 +9875,74 @@ function drawTrip(W,H,t){
   ctx.lineTo(p[0]+3.5*s,p[1]-3.65*s+Math.sin(t*5)*.12*s);
   ctx.lineTo(p[0]+2.2*s,p[1]-3.3*s);ctx.closePath();ctx.fill();
   sign(TRIP_DOCK.x,2.2,TRIP_DOCK.z-2,'うみかぜ丸',.8)});
+ // people you meet on the street and the sand (real height, with shadow)
+ if(window.drawPersonSprite)for(const p of trip.people||[]){
+  addItem(p.x,p.z,()=>{
+   const gp=proj(p.x,0,p.z);if(!gp||gp[3]>95)return;
+   const hPx=1.66*gp[2],bob=Math.abs(Math.sin(t*4.4+p.ph))*hPx*.02;
+   ctx.fillStyle='rgba(10,25,35,'+(.28-nightF*.1)+')';ctx.beginPath();
+   ctx.ellipse(gp[0]+hPx*.12,gp[1]+2,hPx*.20,hPx*.045,0,0,7);ctx.fill();
+   let rel=p.heading-look;while(rel>Math.PI)rel-=Math.PI*2;
+   while(rel<-Math.PI)rel+=Math.PI*2;
+   const back=Math.cos(rel)>.35;
+   drawPersonSprite(back?'visitor-back-'+(p.spr%8):'visitor-'+(p.spr%8),
+    gp[0],gp[1]-bob,hPx,Math.sin(rel)<0,.97);
+   if(gp[3]<7&&trip.phase==='shore'){ // a word when you pass close
+    ctx.save();ctx.textAlign='center';ctx.font='600 12px sans-serif';
+    const tw=ctx.measureText(p.phrase).width+18;
+    ctx.fillStyle='rgba(8,28,44,.78)';
+    rr(gp[0]-tw/2,gp[1]-hPx-34,tw,24,12);ctx.fill();
+    ctx.fillStyle='#fdf6e3';ctx.fillText(p.phrase,gp[0],gp[1]-hPx-18);
+    ctx.restore()}})}
+ // beach umbrellas + towels
+ [[-26,79,'#e85a6a'],[-8,80.5,'#2e9ec9'],[20,79.4,'#f2b83a'],[34,80.8,'#5cb85c']]
+ .forEach(([ux,uz,uc])=>addItem(ux,uz,()=>{
+  const p=proj(ux,0,uz),top=proj(ux,2.1,uz);if(!p||!top)return;const s=p[2];
+  ctx.fillStyle='rgba(10,25,35,.22)';ctx.beginPath();
+  ctx.ellipse(p[0]+s*.7,p[1]+2,1.7*s,.34*s,0,0,7);ctx.fill();
+  ctx.strokeStyle='#7a6a55';ctx.lineWidth=Math.max(1.4,.09*s);
+  ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(top[0],top[1]);ctx.stroke();
+  ctx.fillStyle=greyMix(uc,'#8a8a8a');ctx.beginPath();
+  ctx.moveTo(top[0]-1.9*s,top[1]+.55*s);
+  ctx.quadraticCurveTo(top[0],top[1]-.85*s,top[0]+1.9*s,top[1]+.55*s);
+  ctx.quadraticCurveTo(top[0],top[1]+.18*s,top[0]-1.9*s,top[1]+.55*s);
+  ctx.fill();
+  poly3([[ux-1,0,uz+1.2],[ux+1,0,uz+1.2],[ux+1,0,uz+2.6],[ux-1,0,uz+2.6]],
+   greyMix('#f2e8d8','#b8b0a0'))}));
+ // town event: stalls, bunting, lanterns; fireworks over the sea at night
+ if(trip.event){const ev=trip.event;
+  addItem(ev.x,ev.z,()=>{
+   for(let i=-1;i<=1;i++){const sx=ev.x+i*5.2,sz=ev.z;
+    box(sx-1.9,sx+1.9,2.3,sz-1.1,sz+1.1,
+     [greyMix('#e8dcc8','#a8a29a'),greyMix('#d8ccb8','#98928a'),
+      greyMix('#e0d4c0','#a09a92'),greyMix('#c94a4a','#8a4a4a')]);
+    poly3([[sx-2.3,2.3,sz-1.5],[sx+2.3,2.3,sz-1.5],
+     [sx+2.3,2.95,sz],[sx-2.3,2.95,sz]],greyMix('#1b6e9e','#175a80'));
+    poly3([[sx-2.3,2.3,sz+1.5],[sx+2.3,2.3,sz+1.5],
+     [sx+2.3,2.95,sz],[sx-2.3,2.95,sz]],greyMix('#e85a6a','#9e4a52'))}
+   const a=proj(ev.x-8,4.4,ev.z),b=proj(ev.x+8,4.4,ev.z);
+   if(a&&b){ctx.strokeStyle='rgba(60,50,40,.8)';ctx.lineWidth=1.6;
+    ctx.beginPath();ctx.moveTo(a[0],a[1]);
+    ctx.quadraticCurveTo((a[0]+b[0])/2,Math.max(a[1],b[1])+26,b[0],b[1]);ctx.stroke();
+    const cols2=['#e85a6a','#f2b83a','#5cb85c','#4a90d9','#f2e8d8'];
+    for(let i=0;i<11;i++){const u=i/10;
+     const x=a[0]+(b[0]-a[0])*u,
+      y=a[1]+(b[1]-a[1])*u+Math.sin(u*Math.PI)*26;
+     ctx.fillStyle=cols2[i%5];ctx.beginPath();
+     ctx.moveTo(x-7,y);ctx.lineTo(x+7,y);ctx.lineTo(x,y+15);
+     ctx.closePath();ctx.fill();
+     if(nightF>.25)drawGlow(x,y+8,20,.7*nightF)}}
+   sign(ev.x,5.1,ev.z,ev.name,1.05)})}
+ if(nightF>.55&&wf<.5){ // occasional fireworks over the harbour
+  const cyc=(t%26)/26;
+  if(cyc<.16){const fx2=W*.68,fy2=horizon-H*.34,fr=cyc/.16;
+   const cols3=['#ffd97a','#ff8ab0','#8ad4ff','#b0ffb0'];
+   for(let i=0;i<26;i++){const ang=i/26*Math.PI*2;
+    const rr2=fr*Math.min(W,H)*.20;
+    ctx.fillStyle=cols3[i%4];ctx.globalAlpha=(1-fr)*.95;
+    ctx.beginPath();
+    ctx.arc(fx2+Math.cos(ang)*rr2,fy2+Math.sin(ang)*rr2+fr*fr*36,2.4,0,7);
+    ctx.fill()}ctx.globalAlpha=1}}
  items.sort((a,b)=>b.d-a.d).forEach(it=>it.fn());
  // ---- fish: occasional, real size, under the surface, no labels ----
  if(window.drawPersonSprite){
@@ -9618,12 +10064,51 @@ function drawTrip(W,H,t){
   ctx.fillStyle='#fdf6e3';ctx.font='700 11px sans-serif';
   ctx.fillText(Math.round(Math.abs(trip.speed)*1.94)+' ノット',W/2,H*.885+bobY);
   ctx.restore()}
+ // fishing rod + float, from your hands toward the water ahead
+ if(trip.fishing){const f=trip.fishing;
+  const bite=f.state==='bite';
+  const bobX=W*.62,bobY=H*(bite?.60:.565)+Math.sin(t*3.2)*3+(bite?7:0);
+  ctx.strokeStyle='rgba(240,248,255,.75)';ctx.lineWidth=1.3;
+  ctx.beginPath();ctx.moveTo(W*.80,H*.86);
+  ctx.quadraticCurveTo(W*.74,H*.60,bobX,bobY);ctx.stroke();
+  ctx.strokeStyle='#5a4630';ctx.lineWidth=4;ctx.lineCap='round';
+  ctx.beginPath();ctx.moveTo(W*.88,H*.98);
+  ctx.quadraticCurveTo(W*.84,H*.78,W*.80,H*.86);ctx.stroke();
+  ctx.strokeStyle='rgba(255,255,255,.55)';ctx.lineWidth=1.6;
+  ctx.beginPath();ctx.ellipse(bobX,bobY+4,bite?26:15,bite?6:4,0,0,7);ctx.stroke();
+  ctx.fillStyle=bite?'#e83a3a':'#f2f4f4';ctx.beginPath();
+  ctx.arc(bobX,bobY,bite?7:5.5,0,7);ctx.fill();
+  ctx.fillStyle='#e83a3a';ctx.fillRect(bobX-1.6,bobY-13,3.2,9);
+  if(bite){ctx.save();ctx.textAlign='center';
+   ctx.font='900 24px sans-serif';ctx.fillStyle='#ffe9a8';
+   ctx.strokeStyle='rgba(90,40,0,.8)';ctx.lineWidth=4;
+   ctx.strokeText('引く！',bobX,bobY-30);ctx.fillText('引く！',bobX,bobY-30);
+   ctx.restore()}}
+ // rain streaks + splashes, and a soft distance haze in bad weather
+ if(wf>.25&&trip.phase!=='dive'){
+  const n=Math.round(90*(wf-.2));
+  ctx.strokeStyle='rgba(200,225,245,'+(.34*wf)+')';ctx.lineWidth=1.3;
+  ctx.beginPath();
+  for(let i=0;i<n;i++){
+   const rx2=((i*137+t*620)%(W+60))-30,ry2=((i*89+t*880)%(H+40))-20;
+   ctx.moveTo(rx2,ry2);ctx.lineTo(rx2-5,ry2+17)}
+  ctx.stroke();
+  ctx.strokeStyle='rgba(220,240,255,'+(.4*wf)+')';
+  for(let i=0;i<22;i++){const sx2=(i*173+t*90)%W,sy2=H*.62+((i*61)%(H*.3));
+   const rr3=2+((t*14+i*3)%7);
+   ctx.beginPath();ctx.ellipse(sx2,sy2,rr3,rr3*.32,0,0,7);ctx.stroke()}}
+ if(wf>.1){const hz=ctx.createLinearGradient(0,horizon-H*.22,0,horizon+H*.1);
+  hz.addColorStop(0,'rgba(190,202,212,0)');
+  hz.addColorStop(1,'rgba(190,202,212,'+(.34*wf*(1-nightF*.5))+')');
+  ctx.fillStyle=hz;ctx.fillRect(0,horizon-H*.22,W,H*.32)}
  drawTripMap(W,H);
  // small destination chip, clear of the header / status / map
- const chip=trip.phase==='boat'
+ const chip=WEATHER_LABEL[weather.kind]+'｜'+(trip.phase==='boat'
   ?'港まで '+Math.round(tripDistTo(TRIP_DOCK.x,TRIP_DOCK.z))+'m'
-  :trip.phase==='shore'?'海岸・船着き場'
-  :'港 '+Math.round(tripDistTo(6,68))+'m｜水族館 '+Math.round(tripDistTo(2,-66))+'m';
+  :trip.phase==='shore'
+   ?(trip.z>74?'海岸・船着き場':'街')+
+    (trip.event&&!trip.event.seen?'｜'+trip.event.name+' 開催中':'')
+  :'港 '+Math.round(tripDistTo(6,68))+'m｜水族館 '+Math.round(tripDistTo(2,-66))+'m');
  ctx.save();ctx.textAlign='left';ctx.font='700 12px sans-serif';
  const cw=ctx.measureText(chip).width+24;
  ctx.fillStyle='rgba(8,28,44,.72)';rr(12,88,cw,28,14);ctx.fill();
@@ -9653,9 +10138,20 @@ function drawTripMap(W,H){
   ctx.moveTo(px(rx0),pz(-79));ctx.lineTo(px(rx0),pz(74));ctx.stroke()}
  for(const rz0 of TRIP_ROADS_Z){ctx.beginPath();
   ctx.moveTo(px(-64),pz(rz0));ctx.lineTo(px(64),pz(rz0));ctx.stroke()}
- // parking markers
+ // parking markers + your car + shops + event
  ctx.fillStyle='#f2b83a';ctx.font='700 9px sans-serif';ctx.textAlign='center';
  [[2,-70],[2,66]].forEach(([x,z])=>ctx.fillText('P',px(x)+8,pz(z)+3));
+ if(trip.carPos&&trip.phase!=='car'){
+  ctx.fillStyle='#7fd4f2';ctx.beginPath();
+  ctx.arc(px(trip.carPos.x),pz(trip.carPos.z),3.2,0,7);ctx.fill();
+  ctx.fillStyle='rgba(253,246,227,.95)';ctx.fillText('車',px(trip.carPos.x),pz(trip.carPos.z)-5)}
+ ctx.fillStyle='rgba(255,220,150,.95)';
+ for(const sh of TRIP_SHOPS){ctx.beginPath();
+  ctx.arc(px(sh.doorX),pz(sh.doorZ),2.1,0,7);ctx.fill()}
+ if(trip.event){ctx.fillStyle='#ff8ab0';ctx.beginPath();
+  ctx.arc(px(trip.event.x),pz(trip.event.z),3.6+Math.sin(performance.now()/300)*.8,0,7);
+  ctx.fill();ctx.fillStyle='rgba(253,246,227,.95)';
+  ctx.fillText('催',px(trip.event.x),pz(trip.event.z)-6)}
  // landmarks + labels (fixed spots, never overlapping)
  ctx.fillStyle='#7fd4f2';ctx.fillRect(px(0)-4,pz(-92)-3,8,6);
  ctx.fillStyle='rgba(253,246,227,.92)';ctx.font='700 9px sans-serif';
@@ -9674,6 +10170,192 @@ function drawTripMap(W,H){
  ctx.closePath();ctx.fill();
  ctx.strokeStyle='#fff';ctx.lineWidth=1.2;ctx.stroke();ctx.restore();
  ctx.restore()}
+// ---- inside a town shop: warm light, shelves, counter, clerk ----
+function drawTripShop(W,H,t){
+ const sh=trip.shop||TRIP_SHOPS[0];
+ const look=yaw,pitchNow=pitch,focal=W*.95;
+ const horizon=H*.46+pitchNow*H*.45;
+ const fx=Math.sin(look),fz=Math.cos(look),rx=-fz,rz=fx;
+ const px0=trip.inX||0,pz0=trip.inZ||0,eyeY=1.62;
+ const proj=(x,y,z)=>{const dx=x-px0,dz=z-pz0;
+  const f=dx*fx+dz*fz,r=dx*rx+dz*rz;
+  if(f<.5)return null;
+  return[W/2+r/f*focal,horizon+(eyeY-y)/f*focal,focal/f,f]};
+ const poly=(pts,fill)=>{const ps=pts.map(p=>proj(p[0],p[1],p[2]));
+  if(ps.some(p=>!p))return;ctx.beginPath();
+  ps.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));
+  ctx.closePath();ctx.fillStyle=fill;ctx.fill()};
+ const night=nightF;
+ // walls / floor / ceiling with warm interior light and wood grain lines
+ poly([[-5,0,-3.4],[5,0,-3.4],[5,3.4,-3.4],[-5,3.4,-3.4]],
+  night>.4?'#4a4038':'#e8dcc8');
+ poly([[-5,0,3.4],[5,0,3.4],[5,3.4,3.4],[-5,3.4,3.4]],night>.4?'#3c342c':'#dccdb2');
+ poly([[-5,0,-3.4],[-5,0,3.4],[-5,3.4,3.4],[-5,3.4,-3.4]],night>.4?'#443a30':'#e0d2ba');
+ poly([[5,0,-3.4],[5,0,3.4],[5,3.4,3.4],[5,3.4,-3.4]],night>.4?'#443a30':'#e0d2ba');
+ poly([[-5,0,-3.4],[5,0,-3.4],[5,0,3.4],[-5,0,3.4]],night>.4?'#4c3a28':'#a9825c');
+ for(let i=-4;i<=4;i++){const a=proj(i,0,-3.4),b=proj(i,0,3.4);
+  if(a&&b){ctx.strokeStyle='rgba(90,64,40,.45)';ctx.lineWidth=1.4;
+   ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke()}}
+ poly([[-5,3.4,-3.4],[5,3.4,-3.4],[5,3.4,3.4],[-5,3.4,3.4]],
+  night>.4?'#332c24':'#f2ead8');
+ // pendant lights with warm pools
+ [-2.6,0,2.6].forEach(lx=>{const p=proj(lx,3.0,-.6);
+  if(!p)return;drawGlow(p[0],p[1],64,.55);
+  ctx.fillStyle='#3a4048';ctx.beginPath();
+  ctx.moveTo(p[0]-16,p[1]);ctx.lineTo(p[0]+16,p[1]);
+  ctx.lineTo(p[0]+7,p[1]-17);ctx.lineTo(p[0]-7,p[1]-17);
+  ctx.closePath();ctx.fill();
+  ctx.fillStyle='#ffe9b8';ctx.beginPath();
+  ctx.ellipse(p[0],p[1]+2,13,4.5,0,0,7);ctx.fill()});
+ // shelves along both walls with goods (coloured, shaded, varied)
+ const goods=['#c94a4a','#e8a13a','#5cb85c','#4a90d9','#e8dcc8','#8a6fc9','#d97a9e'];
+ [-1,1].forEach(sd=>{
+  for(let lvl=0;lvl<3;lvl++){const y=.75+lvl*.72;
+   poly([[sd*4.85,y,-3],[sd*4.85,y,2.6],[sd*4.15,y,2.6],[sd*4.15,y,-3]],
+    night>.4?'#4c3a28':'#8a6a4a');
+   for(let i=0;i<7;i++){const gz=-2.7+i*.78;
+    const c=goods[(i+lvl*3+(sd>0?2:0))%goods.length];
+    poly([[sd*4.8,y,gz],[sd*4.8,y,gz+.55],[sd*4.8,y+.5,gz+.55],
+     [sd*4.8,y+.5,gz]],c);
+    poly([[sd*4.8,y+.5,gz],[sd*4.8,y+.5,gz+.55],[sd*4.25,y+.5,gz+.55],
+     [sd*4.25,y+.5,gz]],'rgba(255,255,255,.28)')}}});
+ // counter + clerk + signature item on display
+ poly([[-2.2,0,-2.2],[2.2,0,-2.2],[2.2,1.05,-2.2],[-2.2,1.05,-2.2]],
+  night>.4?'#4c3a28':'#7d5c3e');
+ poly([[-2.35,1.05,-2.45],[2.35,1.05,-2.45],[2.35,1.05,-1.95],[-2.35,1.05,-1.95]],
+  night>.4?'#6b5138':'#a9825c');
+ if(window.drawPersonSprite){const cp=proj(0,0,-2.85);
+  if(cp)drawPersonSprite('visitor-2',cp[0],cp[1],1.66*cp[2],false,.98)}
+ const ip=proj(0,1.05,-2.2);
+ if(ip){const s=ip[2];
+  ctx.fillStyle='rgba(0,0,0,.25)';ctx.beginPath();
+  ctx.ellipse(ip[0],ip[1]+3,.5*s,.09*s,0,0,7);ctx.fill();
+  ctx.fillStyle='#c94a4a';rr(ip[0]-.34*s,ip[1]-.62*s,.68*s,.62*s,.09*s);ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,.35)';
+  ctx.fillRect(ip[0]-.30*s,ip[1]-.58*s,.16*s,.5*s);
+  ctx.strokeStyle='#e8cf96';ctx.lineWidth=2.4;
+  ctx.beginPath();ctx.moveTo(ip[0]-.34*s,ip[1]-.34*s);
+  ctx.lineTo(ip[0]+.34*s,ip[1]-.34*s);ctx.stroke()}
+ // shop name sign on the back wall + price card (no overlap)
+ const sp=proj(0,2.75,-3.35);
+ if(sp){ctx.save();ctx.textAlign='center';
+  ctx.font='700 '+clamp(sp[2]*.34,13,24)+'px sans-serif';
+  const tw=ctx.measureText(sh.name).width+34;
+  ctx.fillStyle='#0d4a6e';rr(sp[0]-tw/2,sp[1]-20,tw,40,10);ctx.fill();
+  ctx.strokeStyle='rgba(232,207,150,.9)';ctx.lineWidth=1.4;ctx.stroke();
+  ctx.fillStyle='#fdf6e3';ctx.fillText(sh.name,sp[0],sp[1]+7);ctx.restore()}
+ const pp=proj(0,1.55,-2.2);
+ if(pp){ctx.save();ctx.textAlign='center';ctx.font='700 13px sans-serif';
+  const txt=sh.item+' '+sh.price.toLocaleString()+'コイン';
+  const tw=ctx.measureText(txt).width+22;
+  ctx.fillStyle='rgba(8,28,44,.82)';rr(pp[0]-tw/2,pp[1]-14,tw,28,14);ctx.fill();
+  ctx.fillStyle='#fdf6e3';ctx.fillText(txt,pp[0],pp[1]+5);ctx.restore()}
+ // window light from the door behind you / rain on the glass at night
+ if(weather.kind==='rain'){ctx.strokeStyle='rgba(200,225,245,.35)';
+  ctx.lineWidth=1.2;ctx.beginPath();
+  for(let i=0;i<26;i++){const rx2=(i*149+t*260)%W,ry2=(i*97+t*420)%H;
+   ctx.moveTo(rx2,ry2);ctx.lineTo(rx2-3,ry2+11)}ctx.stroke()}
+ drawTripMap(W,H);
+ ctx.save();ctx.textAlign='left';ctx.font='700 12px sans-serif';
+ const chip=sh.name+'｜所持 '+Math.floor(S.coins).toLocaleString()+'コイン';
+ const cw=ctx.measureText(chip).width+24;
+ ctx.fillStyle='rgba(8,28,44,.72)';rr(12,88,cw,28,14);ctx.fill();
+ ctx.fillStyle='#fdf6e3';ctx.fillText(chip,24,106);ctx.restore()}
+// ---- skin diving: underwater first person, fish at real size ----
+function drawTripDive(W,H,t){
+ const look=yaw,pitchNow=pitch,focal=W*.95;
+ const horizon=H*.46+pitchNow*H*.45;
+ const fx=Math.sin(look),fz=Math.cos(look),rx=-fz,rz=fx;
+ const eyeY=-trip.depth;
+ const proj=(x,y,z)=>{const dx=x-trip.x,dz=z-trip.z;
+  const f=dx*fx+dz*fz,r=dx*rx+dz*rz;
+  if(f<.6)return null;
+  return[W/2+r/f*focal,horizon+(eyeY-y)/f*focal,focal/f,f]};
+ const wf=weather.f,dim=1-nightF*.75-wf*.25;
+ const g=ctx.createLinearGradient(0,0,0,H);
+ g.addColorStop(0,'rgb('+Math.round(64*dim)+','+Math.round(168*dim)+','+
+  Math.round(205*dim)+')');
+ g.addColorStop(.55,'rgb('+Math.round(22*dim)+','+Math.round(112*dim)+','+
+  Math.round(165*dim)+')');
+ g.addColorStop(1,'rgb('+Math.round(8*dim)+','+Math.round(58*dim)+','+
+  Math.round(105*dim)+')');
+ ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ // surface shimmer above, light rays slanting down
+ if(nightF<.6){ctx.save();ctx.globalAlpha=(.20-wf*.1)*(1-nightF);
+  for(let i=0;i<6;i++){const x0=W*(.08+i*.16)+Math.sin(t*.6+i)*14;
+   const rg=ctx.createLinearGradient(x0,0,x0+70,H);
+   rg.addColorStop(0,'rgba(255,252,220,.85)');
+   rg.addColorStop(1,'rgba(255,252,220,0)');
+   ctx.fillStyle=rg;ctx.beginPath();
+   ctx.moveTo(x0,0);ctx.lineTo(x0+34,0);
+   ctx.lineTo(x0+120,H);ctx.lineTo(x0+40,H);ctx.closePath();ctx.fill()}
+  ctx.restore()}
+ // seabed with sand ripples, rocks and seaweed silhouettes
+ const ground=(x0,z0,x1,z1,fill)=>{const sx=8,sz=8;
+  for(let i=0;i<sx;i++)for(let j=0;j<sz;j++){
+   const a0=x0+(x1-x0)*i/sx,a1=x0+(x1-x0)*(i+1)/sx;
+   const b0=z0+(z1-z0)*j/sz,b1=z0+(z1-z0)*(j+1)/sz;
+   const pts=[[a0,-8,b0],[a1,-8,b0],[a1,-8,b1],[a0,-8,b1]]
+    .map(p=>proj(p[0],p[1],p[2]));
+   if(pts.some(p=>!p))continue;
+   ctx.beginPath();pts.forEach((p,k)=>k?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));
+   ctx.closePath();ctx.fillStyle=fill;ctx.fill()}};
+ ground(trip.x-90,trip.z-20,trip.x+90,trip.z+110,
+  'rgb('+Math.round(196*dim)+','+Math.round(178*dim)+','+Math.round(138*dim)+')');
+ const items=[];
+ const add=(x,z,fn)=>{const d=Math.hypot(x-trip.x,z-trip.z);
+  if(d<80)items.push({d,fn})};
+ for(let i=0;i<26;i++){const gx=trip.x-70+_tripHash(i*7+1)*140,
+   gz=trip.z-8+_tripHash(i*7+2)*95;
+  add(gx,gz,()=>{const p=proj(gx,-8,gz);if(!p)return;const s=p[2];
+   ctx.fillStyle='rgba(38,66,66,'+(.75*dim+.2)+')';ctx.beginPath();
+   ctx.ellipse(p[0],p[1],(1.2+_tripHash(i)*1.8)*s,(.6+_tripHash(i+3)*.8)*s,
+    0,Math.PI,0);ctx.fill();
+   ctx.fillStyle='rgba(255,255,255,'+(.13*dim)+')';ctx.beginPath();
+   ctx.ellipse(p[0]-.4*s,p[1]-.5*s,.8*s,.3*s,-.4,0,7);ctx.fill()})}
+ for(let i=0;i<20;i++){const gx=trip.x-60+_tripHash(i*11+4)*120,
+   gz=trip.z+2+_tripHash(i*11+5)*80;
+  add(gx,gz,()=>{const p=proj(gx,-8,gz);if(!p)return;const s=p[2];
+   ctx.strokeStyle='rgba(30,110,80,'+(.8*dim+.15)+')';
+   ctx.lineWidth=Math.max(1.6,.16*s);ctx.lineCap='round';
+   for(let k=-1;k<=1;k++){ctx.beginPath();ctx.moveTo(p[0]+k*.3*s,p[1]);
+    ctx.quadraticCurveTo(p[0]+k*.5*s+Math.sin(t*1.3+i+k)*.3*s,p[1]-1.1*s,
+     p[0]+k*.35*s+Math.sin(t*1.6+i*2+k)*.55*s,p[1]-2.1*s);ctx.stroke()}})}
+ items.sort((a,b)=>b.d-a.d).forEach(it=>it.fn());
+ // fish around you, real size and distance, soft blue haze with depth
+ if(window.drawPersonSprite){
+  const sorted=[...(trip.fish||[])].sort((a,b)=>
+   Math.hypot(b.x-trip.x,b.z-trip.z)-Math.hypot(a.x-trip.x,a.z-trip.z));
+  for(const f of sorted){
+   const p=proj(f.x,-1-f.depth,f.z);if(!p)continue;
+   const wPx=Math.min(150,f.len*p[2]);
+   const hPx=Math.max(5,Math.min(80,wPx*f.hr*1.9));
+   const alpha=clamp(.96-p[3]/70,.35,.96);
+   let rel=f.heading-look;while(rel>Math.PI)rel-=Math.PI*2;
+   while(rel<-Math.PI)rel+=Math.PI*2;
+   drawPersonSprite(f.id,p[0],p[1]+hPx/2,hPx,Math.sin(rel)<0,alpha,
+    {rot:Math.sin(t*2.1+f.ph)*.05})}}
+ // marine snow + your bubbles rising
+ ctx.fillStyle='rgba(255,255,255,.5)';
+ for(let i=0;i<36;i++){const bx=((i*131+t*9)%W+W)%W,
+   by=((i*83+t*14)%H+H)%H;ctx.fillRect(bx,by,1.8,1.8)}
+ ctx.strokeStyle='rgba(255,255,255,.65)';ctx.lineWidth=1.4;
+ for(let i=0;i<7;i++){const bx=W*.56+Math.sin(t*3+i*2)*10,
+   by=H-((t*90+i*57)%(H*.75));
+  ctx.beginPath();ctx.arc(bx,by,2.5+(i%3),0,7);ctx.stroke()}
+ // blue depth vignette + air gauge (one small chip, no text pile-up)
+ const vg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.34,W/2,H/2,
+  Math.max(W,H)*.78);
+ vg.addColorStop(0,'rgba(0,30,60,0)');
+ vg.addColorStop(1,'rgba(0,24,52,'+(.34+trip.depth*.03)+')');
+ ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);
+ drawTripMap(W,H);
+ ctx.save();ctx.textAlign='left';ctx.font='700 12px sans-serif';
+ const chip='深さ '+trip.depth.toFixed(1)+'m｜息 '+Math.max(0,Math.ceil(trip.air))+'秒';
+ const cw=ctx.measureText(chip).width+24;
+ ctx.fillStyle=trip.air<10?'rgba(120,30,20,.82)':'rgba(8,28,44,.72)';
+ rr(12,88,cw,28,14);ctx.fill();
+ ctx.fillStyle='#fdf6e3';ctx.fillText(chip,24,106);ctx.restore()}
 // Seated on the manpuku-orca sofa: the round white belly fills the
 // lower view, black flippers at the sides, so it reads as sitting ON
 // the belly. Drawn over the room view, never blocking the table.
