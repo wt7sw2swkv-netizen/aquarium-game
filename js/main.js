@@ -1014,13 +1014,39 @@ function landFish(){
   msg=sp.name+'が釣れた！ '+area+'の水槽に入れたよ（'+S.owned[sp.id]+'匹目）';
  }
  S.happy=Math.min(100,S.happy+3);spawn();save();sfx(988,.35);
- endFishing(msg)}
+ setTimeout(()=>sfx(1318,.3),140);setTimeout(()=>sfx(1568,.4),300);
+ endFishing();
+ const ownedNow=S.owned[sp.id]||0;
+ openModal(`<div style="text-align:center">
+  <div style="font-size:15px;letter-spacing:.35em;color:#c98a2d;font-weight:800">おめでとう！</div>
+  <h2 style="margin:.25em 0">${escHtml(sp.name)}が釣れた！</h2>
+  <div class="detailArt">${speciesArt(sp,true)}</div>
+  <p><b>${escHtml(msg)}</b></p>
+  <div class="detailGrid">
+   <div class="card"><b>レア度</b><span class="small">${starIcons(sp.rarity)} 星${sp.rarity}</span></div>
+   <div class="card"><b>大きさ</b><span class="small">約${sp.size}cm</span></div>
+   <div class="card"><b>餌</b><span class="small">${escHtml(sp.food)}</span></div>
+   <div class="card"><b>所持数</b><span class="small">${ownedNow}匹（1水槽に2匹まで）</span></div>
+   <div class="card"><b>水槽</b><span class="small">${escHtml(area)}エリア</span></div>
+   <div class="card"><b>釣った数</b><span class="small">合計 ${S.fishCaught}匹</span></div>
+  </div>
+  <p>${escHtml(speciesTrait(sp))}</p>
+  <button type="button" class="btn" data-close-modal>やった！</button>
+ </div>`)}
 function reelFishing(){
  const f=trip.fishing;if(!f)return;
  if(f.state==='power'){castFishing();return}
  if(f.state==='bite'){hookSet();return}
  if(f.state==='fight')return; // holding is handled by pointer/stick
  endFishing('竿を上げた')}
+const TRIP_RARE_KINDS=[
+ // [sprite, real length m, height/length, swim speed, min depth, offshore]
+ ['coral-11',.45,.55,.8,2.5,0],['coral-12',.30,.60,.7,3,0],
+ ['coral-9',.28,.62,.7,2,0],['pacific-17',.9,.34,1.4,3.5,20],
+ ['pacific-14',1.6,.42,1.1,4,35],['pacific-15',1.5,.55,.9,3,25],
+ ['pacific-16',2.2,.40,1.0,4.5,45],['pacific-19',1.1,.45,1.2,5,55],
+ ['pacific-5',2.6,.38,1.3,5,60],['pacific-4',1.8,.85,.6,3,15],
+ ['coral-19',1.05,.38,.8,2.5,10],['pacific-2',2.4,.34,2.6,2,30]];
 const TRIP_FISH_KINDS=[
  // [sprite, real length m, height/length, swim speed m/s]
  ['pacific-9',.35,.30,1.6],['pacific-10',.20,.28,1.8],['pacific-8',.40,.30,1.7],
@@ -1031,9 +1057,14 @@ function updateTripFish(dt){
  trip.fishTimer-=dt;
  const nearSea=trip.phase==='boat'||trip.phase==='dive'||
   (trip.phase==='shore'&&trip.z>70);
- if(nearSea&&trip.fishTimer<=0&&trip.fish.length<(trip.phase==='dive'?6:3)){
-  trip.fishTimer=trip.phase==='dive'?2.5+Math.random()*4:6+Math.random()*9;
-  const kind=TRIP_FISH_KINDS[Math.floor(Math.random()*TRIP_FISH_KINDS.length)];
+ if(nearSea&&trip.fishTimer<=0&&trip.fish.length<(trip.phase==='dive'?8:3)){
+  trip.fishTimer=trip.phase==='dive'?1.8+Math.random()*3.2:6+Math.random()*9;
+  // Rare fish favour deeper water and farther offshore while diving.
+  let kind=null;
+  if(trip.phase==='dive'&&Math.random()<.34){
+   const pool=TRIP_RARE_KINDS.filter(k=>trip.depth>=k[4]-.8&&trip.z>=82+k[5]*.55);
+   if(pool.length)kind=pool[Math.floor(Math.random()*pool.length)]}
+  if(!kind)kind=TRIP_FISH_KINDS[Math.floor(Math.random()*TRIP_FISH_KINDS.length)];
   const bearing=(trip.phase==='shore'||trip.phase==='dive'?yawTarget:trip.heading)
    +(Math.random()*1.7-.85);
   const dist=trip.phase==='dive'?7+Math.random()*13:15+Math.random()*24;
@@ -1175,15 +1206,22 @@ function updateTrip(dt,ix,iy){
    trip.inZ=clamp((trip.inZ||0)+(fz*fwd+rz*strafe)*2.0*dt,-2.6,2.8);
    speedNorm=mag*.45;
   }else if(trip.phase==='dive'){
-   const spd=2.6;
-   let nx=trip.x+(fx*fwd+rx*strafe)*spd*dt;
-   let nz=trip.z+(fz*fwd+rz*strafe)*spd*dt;
-   nx=clamp(nx,-150,150);nz=clamp(nz,80,240);
+   // Swim where you look; stick tilt sets pace. Velocity is smoothed
+   // so starting/stopping feels like water, but full tilt is brisk.
+   const spd=3.4*clamp(Math.hypot(fwd,strafe),0,1);
+   const tvx=(fx*fwd+rx*strafe)*spd,tvz=(fz*fwd+rz*strafe)*spd;
+   const kk=Math.min(1,dt*3.2);
+   trip.swimVx=(trip.swimVx||0)+(tvx-(trip.swimVx||0))*kk;
+   trip.swimVz=(trip.swimVz||0)+(tvz-(trip.swimVz||0))*kk;
+   let nx=clamp(trip.x+trip.swimVx*dt,-150,150);
+   let nz=clamp(trip.z+trip.swimVz*dt,80,240);
    if(TRIP_ISLANDS.some(([ix2,iz2,ir2])=>Math.hypot(nx-ix2,nz-iz2)<ir2)){
+    trip.swimVx*=.4;trip.swimVz*=.4;
     tripBlockedToast('島の浅瀬だよ。向きを変えて泳いでね')}
    else{trip.x=nx;trip.z=nz}
-   // looking down dives deeper, looking up rises toward the surface
-   trip.depth=clamp(trip.depth-pitchTarget*2.2*dt*(mag>.1?1:.35),.6,7);
+   // looking down dives deeper, looking up rises toward the surface;
+   // forward swimming along the gaze also carries you down/up
+   trip.depth=clamp(trip.depth-pitchTarget*(1.1+2.4*clamp(Math.abs(fwd),0,1))*dt,.6,7.5);
    trip.air-=dt*(1+trip.depth*.12);
    if(trip.air<10&&trip.air+dt>=10)
     toast('息が苦しくなってきた。浮上してね',3200);
@@ -6772,6 +6810,30 @@ function drawHall(W,H,t,top,bot,tankX,tankW,ap){
   ctx.restore()}
 }
 let lastDrawTs=0;
+// Photographic finishing pass for every scene: split-tone light,
+// soft vignette and a whisper of film grain, so flat canvas colour
+// reads closer to a photograph. Kept very light for iPhone speed.
+function photoGrade(W,H,t,k){
+ k=k==null?1:k;
+ const wg=ctx.createLinearGradient(0,0,W,H);
+ wg.addColorStop(0,'rgba(255,232,190,'+(.07*k*(1-nightF))+')');
+ wg.addColorStop(.5,'rgba(255,255,255,0)');
+ wg.addColorStop(1,'rgba(8,38,68,'+(.09*k+nightF*.06)+')');
+ ctx.fillStyle=wg;ctx.fillRect(0,0,W,H);
+ const vg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.44,W/2,H/2,
+  Math.max(W,H)*.84);
+ vg.addColorStop(0,'rgba(0,0,0,0)');
+ vg.addColorStop(1,'rgba(2,10,22,'+(.15*k+nightF*.10)+')');
+ ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);
+ if(!calmMotion()){
+  ctx.fillStyle='rgba(255,255,255,.05)';
+  const seed=Math.floor(t*12);
+  for(let i=0;i<70;i++){
+   const gx=((i*173+seed*37)%997)/997*W;
+   const gy=((i*311+seed*53)%991)/991*H;
+   ctx.fillRect(gx,gy,1.1,1.1)}
+ }
+}
 function draw(ts){requestAnimationFrame(draw);
  // Behind a modal sheet (or hidden tab) the hall only needs a slow refresh:
  // saves battery and keeps the sheet itself buttery on iPhone.
@@ -6797,9 +6859,10 @@ const bobAmp=3.4;
 const bob=(calmMotion()?0:(moving?Math.sin(stepPhase)*bobAmp*(.4+speedNorm):Math.sin(t*1.4)*.8))*(1-sitF*.85); // head bob / breathing, calm when seated
 const roll=(moving&&!calmMotion())?Math.sin(stepPhase*.5)*.006:0;
 if(mode==='trip'&&trip){drawTrip(W,H,t);adaptQuality(performance.now()-drawStart,intervalMs);return}
-if(mode==='fureai'&&fureai){drawFureai(W,H,t,bob);adaptQuality(performance.now()-drawStart,intervalMs);return}
+if(mode==='fureai'&&fureai){drawFureai(W,H,t,bob);photoGrade(W,H,t,.8);adaptQuality(performance.now()-drawStart,intervalMs);return}
 if(mode==='walk'){ctx.save();ctx.translate(W/2,H/2+bob);ctx.rotate(roll);ctx.translate(-W/2,-H/2);
  drawCorridor(W,H,t);ctx.restore();
+ photoGrade(W,H,t,.9);
  if(sitting&&sitBench&&sitBench.manpuku)drawManpukuBellySeat(W,H,t);
  if(performance.now()<lagoonTouchFxUntil){ // dolphin touch: reaching hand + hearts
   const f=1-(lagoonTouchFxUntil-performance.now())/2600;
@@ -7378,6 +7441,7 @@ if(nightF>.01){ctx.save();
 // glass reflection
 const gg=ctx.createLinearGradient(0,0,W,H);gg.addColorStop(0,'rgba(255,255,255,.16)');gg.addColorStop(.35,'rgba(255,255,255,0)');gg.addColorStop(1,'rgba(255,255,255,.07)');ctx.save();rr(tankX,top,tankW,tankH,lerp(20,6,ap));ctx.clip();ctx.fillStyle=gg;ctx.fillRect(0,0,W,H);ctx.restore();const vg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.34,W/2,H/2,Math.max(W,H)*.78);vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,12,28,.34)');ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);ctx.fillStyle='rgba(255,255,255,.10)';ctx.beginPath();ctx.moveTo(W*.08,0);ctx.lineTo(W*.30,0);ctx.lineTo(W*.10,H);ctx.lineTo(-W*.04,H);ctx.closePath();ctx.fill();
 if(viewTrans>0){ctx.fillStyle=`rgba(3,14,26,${viewTrans*.42})`;ctx.fillRect(0,0,W,H)}
+photoGrade(W,H,t,.7);
 if(showAnim)drawShow(W,H,t);
 ctx.restore();adaptQuality(performance.now()-drawStart,intervalMs)}
 requestAnimationFrame(draw);
@@ -9616,6 +9680,21 @@ const _tripMix=(a,b)=>{const pa=[1,3,5].map(i=>parseInt(a.substr(i,2),16)),
  pb=[1,3,5].map(i=>parseInt(b.substr(i,2),16));
  return 'rgb('+pa.map((v,i)=>Math.round(v+(pb[i]-v)*nightF)).join(',')+')'};
 const _tripHash=n=>{const s=Math.sin(n*127.1)*43758.5453;return s-Math.floor(s)};
+const _tripImgs={};
+function tripImg(src){let im=_tripImgs[src];
+ if(!im){im=new Image();im.decoding='async';im.src=src;_tripImgs[src]=im}
+ return im.complete&&im.naturalWidth?im:null}
+// Cover-fit a generated photorealistic foreground/background plate.
+// focusX (0..1) chooses which part of a wide plate stays on a portrait
+// screen (e.g. the steering wheel side of the cockpit).
+function drawTripPlate(src,W,H,focusX,alpha,dy,scale){
+ const im=tripImg(src);if(!im)return false;
+ const sc=Math.max(W/im.naturalWidth,H/im.naturalHeight)*(scale||1);
+ const dw=im.naturalWidth*sc,dh=im.naturalHeight*sc;
+ const dx=clamp(W*(focusX==null?.5:focusX)-dw*(focusX==null?.5:focusX),
+  W-dw,0);
+ ctx.save();ctx.globalAlpha=alpha==null?1:alpha;
+ ctx.drawImage(im,dx,(H-dh)/2+(dy||0),dw,dh);ctx.restore();return true}
 function drawTrip(W,H,t){
  if(!trip)return;
  if(trip.phase==='shop'){drawTripShop(W,H,t);return}
@@ -9640,6 +9719,19 @@ function drawTrip(W,H,t){
   ctx.closePath();if(fill){ctx.fillStyle=fill;ctx.fill()}
   if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw||1.2;ctx.stroke()}
   return true};
+ const polyTex=(pts,src,alpha)=>{
+  const im=tripImg(src);if(!im)return false;
+  const ps=pts.map(q=>proj(q[0],q[1],q[2]));
+  if(ps.some(q=>!q))return false;
+  const xs=ps.map(q=>q[0]),ys=ps.map(q=>q[1]);
+  const x0=Math.min(...xs),x1=Math.max(...xs),
+   y0=Math.min(...ys),y1=Math.max(...ys);
+  if(x1-x0<4||y1-y0<4)return false;
+  ctx.save();ctx.globalAlpha=alpha;
+  ctx.beginPath();ps.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));
+  ctx.closePath();ctx.clip();
+  ctx.drawImage(im,x0,y0,x1-x0,y1-y0);
+  ctx.restore();return true};
  const groundQuad=(x0,z0,x1,z1,fill,maxD)=>{
   // grid-subdivide so near ground still draws when a corner is behind us
   const sx=Math.max(1,Math.ceil(Math.abs(x1-x0)/16));
@@ -9745,6 +9837,25 @@ function drawTrip(W,H,t){
    ctx.lineWidth=2;ctx.beginPath();
    const gw2=8+i*4.4+Math.sin(t*2.4+i*1.7)*7;
    ctx.moveTo(gp[0]-gw2,gy2);ctx.lineTo(gp[0]+gw2,gy2);ctx.stroke()}}
+ // photographic sea surface: perspective strips of generated water
+ // texture, scrolling with travel so the surface feels alive
+ const seaIm=tripImg('assets/sprites/tex-sea.webp?v=67');
+ if(seaIm&&horizon<H){
+  const southK=clamp(Math.cos(look)*.5+.5,0,1);
+  ctx.save();
+  for(let i=0;i<22;i++){
+   const u0=i/22,u1=(i+1)/22;
+   const y0=horizon+Math.pow(u0,1.7)*(H-horizon);
+   const y1=horizon+Math.pow(u1,1.7)*(H-horizon)+1;
+   const sy=((u0*seaIm.naturalHeight+t*10+trip.z*2)%seaIm.naturalHeight);
+   ctx.globalAlpha=(.10+.42*u0)*(.35+.65*southK)*(1-nightF*.55)*(1-wf*.35);
+   const dw=W*(1.15+u0*.5),dx=(W-dw)/2-Math.sin(look)*W*.12
+    -((trip.x*4)%40-20)*u0;
+   ctx.drawImage(seaIm,0,sy,seaIm.naturalWidth,
+    Math.min(42,seaIm.naturalHeight-sy),dx,y0,dw,y1-y0);
+  }
+  ctx.restore();
+ }
  // ---- parking lots, sidewalks, roads (the whole grid) ----
  const asphalt=greyMix('#454c54','#2e343a'),pave=greyMix('#c9cdd0','#8b939a');
  groundQuad(TRIP_AQ_PARK.x0,TRIP_AQ_PARK.z0,TRIP_AQ_PARK.x1,TRIP_AQ_PARK.z1,_tripMix('#5c646c','#2a2f36'));
@@ -9794,6 +9905,26 @@ function drawTrip(W,H,t){
   const p=proj(gx,0,gz);if(!p||p[3]>60||p[1]>H)continue;
   ctx.fillStyle=i%3?'rgba(255,255,255,.10)':'rgba(0,0,0,.16)';
   ctx.fillRect(p[0],p[1],Math.max(1,p[2]*.16),Math.max(1,p[2]*.07))}
+ // photographic ground grain (asphalt in town, wet sand at the beach),
+ // pattern offset by world position so it travels with you
+ const grainSrc=trip.z>58?'assets/sprites/tex-sand.webp?v=67'
+  :'assets/sprites/tex-asphalt.webp?v=67';
+ const grainIm=tripImg(grainSrc);
+ if(grainIm&&horizon<H){
+  ctx.save();
+  ctx.beginPath();ctx.rect(0,Math.max(0,horizon),W,H-Math.max(0,horizon));
+  ctx.clip();
+  ctx.globalAlpha=trip.z>58?.20:.16;
+  try{ctx.globalCompositeOperation='overlay'}catch(e){}
+  const pat=ctx.createPattern(grainIm,'repeat');
+  if(pat){
+   if(pat.setTransform)try{pat.setTransform(new DOMMatrix()
+    .translate(-((trip.x*14)%256),-((trip.z*14)%256)).scale(.55))}catch(e){}
+   ctx.fillStyle=pat;
+   ctx.fillRect(0,Math.max(0,horizon),W,H-Math.max(0,horizon));
+  }
+  ctx.restore();
+ }
  if(wf>.3){ // lamp / sign reflections smeared on wet asphalt
   ctx.save();ctx.globalAlpha=(wf-.3)*.5;
   for(const rx0 of TRIP_ROADS_X)for(let z=-64;z<=64;z+=17){
@@ -9835,11 +9966,17 @@ function drawTrip(W,H,t){
   if(Math.hypot(cx-trip.x,cz-trip.z)>44)return;
   const floors=Math.min(4,Math.max(1,Math.floor(h/3.1)));
   const face=(fixed,vertical,from,to)=>{
+   // generated photorealistic facade texture under the window grid
+   const fpts=vertical
+    ?[[fixed,0,from],[fixed,0,to],[fixed,h,to],[fixed,h,from]]
+    :[[from,0,fixed],[to,0,fixed],[to,h,fixed],[from,h,fixed]];
+   polyTex(fpts,'assets/sprites/tex-facade.webp?v=67',
+    .52*(1-nightF*.55)*(1-wf*.25));
    for(let fl=0;fl<floors;fl++)for(let i=0;i<3;i++){
     const u0=from+(to-from)*(.12+i*.28),u1=from+(to-from)*(.30+i*.28);
     const y0=1.1+fl*3.1,y1=y0+1.5;if(y1>h-.4)continue;
     const lit=_tripHash(seed+fl*7+i*13)>.35;
-    const col=nightF>.35&&lit?'rgba(255,214,140,.95)':_tripMix('#a8c8d8','#141c26');
+    const col=nightF>.35&&lit?'rgba(255,214,140,.95)':_tripMix('#8fb6c9','#141c26');
     if(vertical)poly3([[fixed,y0,u0],[fixed,y0,u1],[fixed,y1,u1],[fixed,y1,u0]],col);
     else poly3([[u0,y0,fixed],[u1,y0,fixed],[u1,y1,fixed],[u0,y1,fixed]],col)}};
   if(Math.abs(trip.z-cz)>Math.abs(trip.x-cx)){if(trip.z>cz)face(z1,false,x0,x1);else face(z0,false,x0,x1)}
@@ -9994,6 +10131,19 @@ function drawTrip(W,H,t){
    ctx.arc(p[0]+w*f,p[1]-h*.10,h*.20,0,7);ctx.fill();
    ctx.fillStyle='#9aa6ae';ctx.beginPath();
    ctx.arc(p[0]+w*f,p[1]-h*.10,h*.09,0,7);ctx.fill();ctx.fillStyle='#1c2128'});
+  // door shut-lines, handle, mirror and a sky reflection band
+  ctx.strokeStyle='rgba(10,16,22,.45)';ctx.lineWidth=Math.max(1,s*.05);
+  [-.08,.22].forEach(f=>{ctx.beginPath();
+   ctx.moveTo(p[0]+w*f,p[1]-h*.60);ctx.lineTo(p[0]+w*f,p[1]-h*.16);ctx.stroke()});
+  ctx.fillStyle='rgba(230,240,245,.75)';
+  ctx.fillRect(p[0]+w*.02,p[1]-h*.52,w*.09,Math.max(1.4,s*.07));
+  ctx.fillStyle=_tripMix(col,'#2a323c');
+  ctx.beginPath();ctx.ellipse(p[0]-w*.36,p[1]-h*.66,w*.055,h*.07,0,0,7);ctx.fill();
+  const refl=ctx.createLinearGradient(p[0]-w/2,0,p[0]+w/2,0);
+  refl.addColorStop(0,'rgba(255,255,255,0)');
+  refl.addColorStop(.45,'rgba(255,255,255,'+(.20-wf*.08-nightF*.10)+')');
+  refl.addColorStop(.62,'rgba(255,255,255,0)');
+  ctx.fillStyle=refl;rr(p[0]-w/2,p[1]-h*.62,w,h*.50,h*.16);ctx.fill();
   const front=Math.cos(rel)<-.45,rear=Math.cos(rel)>.45;
   if(front){ctx.fillStyle=nightF>.3?'#ffe9b8':'#eef4f6';
    [-.36,.36].forEach(f=>{ctx.beginPath();
@@ -10032,6 +10182,18 @@ function drawTrip(W,H,t){
   ctx.moveTo(p[0]+2.2*s,p[1]-4.0*s);
   ctx.lineTo(p[0]+3.5*s,p[1]-3.65*s+Math.sin(t*5)*.12*s);
   ctx.lineTo(p[0]+2.2*s,p[1]-3.3*s);ctx.closePath();ctx.fill();
+  // hull shading, waterline reflection and rail highlight
+  const hullG=ctx.createLinearGradient(0,p[1]-1.3*s,0,p[1]+.4*s);
+  hullG.addColorStop(0,'rgba(255,255,255,.28)');
+  hullG.addColorStop(.6,'rgba(255,255,255,0)');
+  hullG.addColorStop(1,'rgba(8,40,66,.35)');
+  ctx.fillStyle=hullG;ctx.beginPath();
+  ctx.moveTo(p[0]-w/2,p[1]-1.1*s);ctx.lineTo(p[0]+w/2,p[1]-1.1*s);
+  ctx.lineTo(p[0]+w*.36,p[1]+.35*s);ctx.lineTo(p[0]-w*.36,p[1]+.35*s);
+  ctx.closePath();ctx.fill();
+  ctx.strokeStyle='rgba(255,255,255,.55)';ctx.lineWidth=Math.max(1.2,.09*s);
+  ctx.beginPath();ctx.moveTo(p[0]-w*.46,p[1]+.55*s);
+  ctx.quadraticCurveTo(p[0],p[1]+.85*s,p[0]+w*.46,p[1]+.55*s);ctx.stroke();
   sign(TRIP_DOCK.x,2.2,TRIP_DOCK.z-2,'うみかぜ丸',.8)});
  // people you meet on the street and the sand (real height, with shadow)
  if(window.drawPersonSprite)for(const p of trip.people||[]){
@@ -10149,6 +10311,34 @@ function drawTrip(W,H,t){
  const interiorA=clamp(Math.cos(viewOff),0,1);
  const interiorX=-Math.sin(viewOff)*W*.85;
  if(trip.phase==='car'&&interiorA>.03){
+  if(tripImg('assets/sprites/car-cockpit.webp?v=67')){
+   ctx.save();ctx.globalAlpha=interiorA;ctx.translate(interiorX,0);
+   const shakeY2=calmMotion()?0:Math.sin(t*29)*spdK*1.6;
+   drawTripPlate('assets/sprites/car-cockpit.webp?v=67',W,H,.67,1,shakeY2,1.02);
+   if(nightF>.05){ctx.fillStyle='rgba(4,10,22,'+(nightF*.42)+')';
+    ctx.fillRect(-W*.2,0,W*1.4,H)}
+   // live speed readout over the photographed cluster area
+   ctx.fillStyle='rgba(6,16,26,.78)';
+   rr(W*.60,H*.545,W*.20,30,9);ctx.fill();
+   ctx.fillStyle='#bfe6f7';ctx.textAlign='center';
+   ctx.font='800 15px sans-serif';
+   ctx.fillText(Math.round(Math.abs(trip.speed)*3.6)+' km/h',W*.70,H*.545+20);
+   ctx.fillStyle='rgba(6,16,26,.66)';
+   rr(W*.10,H*.545,W*.24,30,9);ctx.fill();
+   ctx.fillStyle='#fdf6e3';ctx.font='700 12px sans-serif';
+   ctx.fillText('港まで '+Math.round(tripDistTo(6,68))+'m',W*.22,H*.545+20);
+   if(wf>.35){const wa=Math.sin(t*2.6)*.85;
+    ctx.strokeStyle='rgba(20,26,32,.85)';ctx.lineWidth=4;ctx.lineCap='round';
+    ctx.beginPath();ctx.moveTo(W*.42,H*.56);
+    ctx.lineTo(W*.42+Math.sin(wa)*W*.34,H*.56-Math.cos(wa)*H*.30);ctx.stroke()}
+   if(spdK>.55&&!calmMotion()){
+    ctx.strokeStyle='rgba(255,255,255,'+(.20*(spdK-.55))+')';ctx.lineWidth=2;
+    for(let i=0;i<10;i++){const side=i%2?1:-1;
+     const sy=H*(.18+((i*37+t*260)%55)/100);
+     ctx.beginPath();ctx.moveTo(side>0?W:0,sy);
+     ctx.lineTo(side>0?W-W*.13:W*.13,sy+H*.02);ctx.stroke()}}
+   ctx.restore();
+  }else{
   // A real-feeling cockpit, right-hand drive: roof edge, A-pillars,
   // mirrors, layered dash with stitching and vents, twin dials, nav
   // screen and a wheel that turns with your steering. Original drawing.
@@ -10293,8 +10483,28 @@ function drawTrip(W,H,t){
     ctx.beginPath();
     ctx.moveTo(side>0?W:0,sy);
     ctx.lineTo(side>0?W-W*.13:W*.13,sy+H*.02);ctx.stroke()}}
-  ctx.restore()}
- if(trip.phase==='boat'&&interiorA>.03){
+  ctx.restore()}}
+ if(trip.phase==='boat'&&interiorA>.03&&tripImg('assets/sprites/boat-helm.webp?v=67')){
+  ctx.save();ctx.globalAlpha=interiorA;ctx.translate(interiorX,0);
+  const bobY2=calmMotion()?0:Math.sin(t*1.7)*3+Math.sin(t*2.9)*1.4;
+  const roll2=calmMotion()?0:Math.sin(t*1.3)*.006*(1+spdK);
+  ctx.translate(W/2,H);ctx.rotate(roll2);ctx.translate(-W/2,-H);
+  // wake foam either side of the photographed hull
+  ctx.fillStyle='rgba(255,255,255,'+(.10+.30*spdK)+')';
+  [[.02,.34],[.98,.66]].forEach(([x0,x1])=>{
+   ctx.beginPath();ctx.moveTo(W*x0,H);
+   ctx.lineTo(W*x1,H*.80+bobY2);ctx.lineTo(W*(x1+(x0<x1?.06:-.06)),H*.80+bobY2);
+   ctx.lineTo(W*(x0+(x0<.5?.18:-.18)),H);ctx.closePath();ctx.fill()});
+  drawTripPlate('assets/sprites/boat-helm.webp?v=67',W,H,.5,1,bobY2+H*.30,.62);
+  if(nightF>.05){ctx.fillStyle='rgba(4,10,22,'+(nightF*.40)+')';
+   ctx.fillRect(-W*.2,0,W*1.4,H)}
+  ctx.fillStyle='rgba(6,16,26,.78)';
+  rr(W*.40,H*.615,W*.20,30,9);ctx.fill();
+  ctx.fillStyle='#7fd4f7';ctx.textAlign='center';
+  ctx.font='800 14px sans-serif';
+  ctx.fillText(Math.round(Math.abs(trip.speed)*1.94)+' ノット',W/2,H*.615+20);
+  ctx.restore();
+ }else if(trip.phase==='boat'&&interiorA>.03){
   ctx.save();ctx.globalAlpha=interiorA;ctx.translate(interiorX,0);
   const bobY=calmMotion()?0:Math.sin(t*1.7)*3+Math.sin(t*2.9)*1.4;
   const roll=calmMotion()?0:Math.sin(t*1.3)*.006*(1+spdK);
@@ -10384,20 +10594,24 @@ function drawTrip(W,H,t){
   ctx.beginPath();ctx.moveTo(tipX,tipY);
   ctx.quadraticCurveTo((tipX+bobX)/2,
    (tipY+bobY)/2+(fight&&f.tension<.25?26:6),bobX,bobY);ctx.stroke();
-  // rod: butt in hand, blank bending toward the fish under load
-  ctx.strokeStyle='#4a3826';ctx.lineWidth=5;ctx.lineCap='round';
-  ctx.beginPath();ctx.moveTo(W*.90,H*1.0);
-  ctx.quadraticCurveTo(W*.86,H*.78,tipX,tipY);ctx.stroke();
-  ctx.strokeStyle='rgba(255,235,200,.5)';ctx.lineWidth=1.6;
-  ctx.beginPath();ctx.moveTo(W*.895,H*.99);
-  ctx.quadraticCurveTo(W*.855,H*.78,tipX,tipY);ctx.stroke();
-  // reel body + handle that spins while reeling
-  ctx.fillStyle='#22262c';ctx.beginPath();
-  ctx.arc(W*.875,H*.90,11,0,7);ctx.fill();
-  ctx.strokeStyle='#c9d4da';ctx.lineWidth=2.4;ctx.beginPath();
-  const ra=fight&&(f.reelHold||joy.y<-.25)?t*14:2.2;
-  ctx.moveTo(W*.875,H*.90);
-  ctx.lineTo(W*.875+Math.cos(ra)*15,H*.90+Math.sin(ra)*15);ctx.stroke();
+  // rod + hands: generated photorealistic plate, anchored at its tip,
+  // leaning with the fish and dipping under load
+  const rodIm=tripImg('assets/sprites/fishing-rod.webp?v=67');
+  if(rodIm){
+   const dw=W*1.30,dh=dw*rodIm.naturalHeight/rodIm.naturalWidth;
+   ctx.save();
+   ctx.translate(tipX,tipY);
+   ctx.rotate((fight?f.lateral*.10:0)+bend*.06+
+    (f.state==='castAnim'?Math.sin(castK*Math.PI)*-.35:0));
+   ctx.drawImage(rodIm,-dw*.345,-dh*.015,dw,dh);
+   ctx.restore();
+  }else{
+   ctx.strokeStyle='#4a3826';ctx.lineWidth=5;ctx.lineCap='round';
+   ctx.beginPath();ctx.moveTo(W*.90,H*1.0);
+   ctx.quadraticCurveTo(W*.86,H*.78,tipX,tipY);ctx.stroke();
+   ctx.fillStyle='#22262c';ctx.beginPath();
+   ctx.arc(W*.875,H*.90,11,0,7);ctx.fill();
+  }
   if(fight&&f.sp&&window.drawPersonSprite){
    // the fish at the end of the line, real-ish size for its distance
    const hPx=clamp(f.sp.size/100*46*(1.25-distK),16,86);
@@ -10461,6 +10675,17 @@ function drawTrip(W,H,t){
   hz.addColorStop(0,'rgba(190,202,212,0)');
   hz.addColorStop(1,'rgba(190,202,212,'+(.34*wf*(1-nightF*.5))+')');
   ctx.fillStyle=hz;ctx.fillRect(0,horizon-H*.22,W,H*.32)}
+ // photographic grade: warm sun wash, soft vignette, fine grain
+ if(nightF<.7){const wg=ctx.createLinearGradient(0,0,W,H);
+  wg.addColorStop(0,'rgba(255,226,170,'+(.10*(1-wf)*(1-nightF))+')');
+  wg.addColorStop(.55,'rgba(255,255,255,0)');
+  wg.addColorStop(1,'rgba(10,40,70,'+(.10+nightF*.10)+')');
+  ctx.fillStyle=wg;ctx.fillRect(0,0,W,H)}
+ const vg2=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.42,W/2,H/2,
+  Math.max(W,H)*.82);
+ vg2.addColorStop(0,'rgba(0,0,0,0)');
+ vg2.addColorStop(1,'rgba(2,12,24,'+(.16+nightF*.14)+')');
+ ctx.fillStyle=vg2;ctx.fillRect(0,0,W,H);
  drawTripMap(W,H);
  // small destination chip, clear of the header / status / map
  const chip=WEATHER_LABEL[weather.kind]+'｜'+(trip.phase==='boat'
@@ -10620,7 +10845,12 @@ function drawTripShop(W,H,t){
  const chip=sh.name+'｜所持 '+Math.floor(S.coins).toLocaleString()+'コイン';
  const cw=ctx.measureText(chip).width+24;
  ctx.fillStyle='rgba(8,28,44,.72)';rr(12,88,cw,28,14);ctx.fill();
- ctx.fillStyle='#fdf6e3';ctx.fillText(chip,24,106);ctx.restore()}
+ ctx.fillStyle='#fdf6e3';ctx.fillText(chip,24,106);
+ const airK=clamp(trip.air/45,0,1);
+ ctx.fillStyle='rgba(255,255,255,.22)';rr(12,122,150,9,5);ctx.fill();
+ ctx.fillStyle=trip.air<10?'#e85a4a':'#7fd4f7';
+ rr(12,122,150*airK,9,5);ctx.fill();
+ ctx.restore()}
 // ---- skin diving: underwater first person, fish at real size ----
 function drawTripDive(W,H,t){
  const look=yaw,pitchNow=pitch,focal=W*.95;
@@ -10640,6 +10870,20 @@ function drawTripDive(W,H,t){
  g.addColorStop(1,'rgb('+Math.round(8*dim)+','+Math.round(58*dim)+','+
   Math.round(105*dim)+')');
  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ // generated photorealistic reef plate with parallax from yaw, swim
+ // position and depth, so moving visibly travels through the scene
+ const diveIm=tripImg('assets/bg/dive-reef.webp?v=67');
+ if(diveIm){
+  const sc=Math.max(W/diveIm.naturalWidth,H/diveIm.naturalHeight)*1.28;
+  const dw=diveIm.naturalWidth*sc,dh=diveIm.naturalHeight*sc;
+  const px=clamp((W-dw)/2-Math.sin(look)*W*.10-((trip.x*3)%60-30),W-dw,0);
+  const py=clamp((H-dh)/2+pitchNow*H*.10-(trip.depth-2)*H*.018,H-dh,0);
+  ctx.save();ctx.globalAlpha=.96*(1-nightF*.45);
+  ctx.drawImage(diveIm,px,py,dw,dh);ctx.restore();
+  ctx.fillStyle='rgba(4,42,78,'+(.10+trip.depth*.035+nightF*.38+wf*.12)+')';
+  ctx.fillRect(0,0,W,H);
+ }
+
  // surface shimmer above, light rays slanting down
  if(nightF<.6){ctx.save();ctx.globalAlpha=(.20-wf*.1)*(1-nightF);
   for(let i=0;i<6;i++){const x0=W*(.08+i*.16)+Math.sin(t*.6+i)*14;
@@ -10660,26 +10904,34 @@ function drawTripDive(W,H,t){
    if(pts.some(p=>!p))continue;
    ctx.beginPath();pts.forEach((p,k)=>k?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));
    ctx.closePath();ctx.fillStyle=fill;ctx.fill()}};
- ground(trip.x-90,trip.z-20,trip.x+90,trip.z+110,
+ if(!diveIm)ground(trip.x-90,trip.z-20,trip.x+90,trip.z+110,
   'rgb('+Math.round(196*dim)+','+Math.round(178*dim)+','+Math.round(138*dim)+')');
  const items=[];
  const add=(x,z,fn)=>{const d=Math.hypot(x-trip.x,z-trip.z);
   if(d<80)items.push({d,fn})};
- for(let i=0;i<26;i++){const gx=trip.x-70+_tripHash(i*7+1)*140,
-   gz=trip.z-8+_tripHash(i*7+2)*95;
+ for(let ci=-5;ci<=5;ci++)for(let cj=-1;cj<=7;cj++){
+  const cellX=Math.floor(trip.x/14)+ci,cellZ=Math.floor(trip.z/14)+cj;
+  const gx=cellX*14+_tripHash(cellX*31+cellZ*7+1)*12,
+   gz=cellZ*14+_tripHash(cellX*17+cellZ*13+2)*12;
+  if(gz<82)continue;
+  const i=cellX*7+cellZ;
   add(gx,gz,()=>{const p=proj(gx,-8,gz);if(!p)return;const s=p[2];
    ctx.fillStyle='rgba(38,66,66,'+(.75*dim+.2)+')';ctx.beginPath();
    ctx.ellipse(p[0],p[1],(1.2+_tripHash(i)*1.8)*s,(.6+_tripHash(i+3)*.8)*s,
     0,Math.PI,0);ctx.fill();
    ctx.fillStyle='rgba(255,255,255,'+(.13*dim)+')';ctx.beginPath();
    ctx.ellipse(p[0]-.4*s,p[1]-.5*s,.8*s,.3*s,-.4,0,7);ctx.fill()})}
- for(let i=0;i<20;i++){const gx=trip.x-60+_tripHash(i*11+4)*120,
-   gz=trip.z+2+_tripHash(i*11+5)*80;
+ for(let ci=-4;ci<=4;ci++)for(let cj=0;cj<=6;cj++){
+  const cellX=Math.floor(trip.x/17)+ci,cellZ=Math.floor(trip.z/17)+cj;
+  const gx=cellX*17+_tripHash(cellX*23+cellZ*11+4)*14,
+   gz=cellZ*17+_tripHash(cellX*19+cellZ*29+5)*14;
+  if(gz<84)continue;
+  const i=cellX*11+cellZ;
   add(gx,gz,()=>{const p=proj(gx,-8,gz);if(!p)return;const s=p[2];
    ctx.strokeStyle='rgba(30,110,80,'+(.8*dim+.15)+')';
    ctx.lineWidth=Math.max(1.6,.16*s);ctx.lineCap='round';
    for(let k=-1;k<=1;k++){ctx.beginPath();ctx.moveTo(p[0]+k*.3*s,p[1]);
-    ctx.quadraticCurveTo(p[0]+k*.5*s+Math.sin(t*1.3+i+k)*.3*s,p[1]-1.1*s,
+     ctx.quadraticCurveTo(p[0]+k*.5*s+Math.sin(t*1.3+i+k)*.3*s,p[1]-1.1*s,
      p[0]+k*.35*s+Math.sin(t*1.6+i*2+k)*.55*s,p[1]-2.1*s);ctx.stroke()}})}
  items.sort((a,b)=>b.d-a.d).forEach(it=>it.fn());
  // fish around you, real size and distance, soft blue haze with depth
