@@ -32,3 +32,4 @@
 - 車内コクピット（`assets/sprites/car-cockpit.webp`）、船の操船席（`assets/sprites/boat-helm.webp`）、釣りの竿と手（`assets/sprites/fishing-rod.webp`）、素潜りの海中背景（`assets/bg/dive-reef.webp`）: 生成AIで作成した実写風素材。マゼンタ背景で切り抜いた前景素材と、海中背景素材です。ウェブサイトの写真は使用しておらず、実写写真そのものではありません。元画像は `assets/gen/` に保管しています。
 - 街並み・道路・海面・砂浜の質感（`assets/sprites/tex-facade.webp`、`tex-asphalt.webp`、`tex-sea.webp`、`tex-sand.webp`）: 生成AIで作成した実写風テクスチャ素材を切り分けたもの。ウェブサイトの写真は使用しておらず、実写写真そのものではありません。
 - 車の外観（`car-blue-side/front/rear`、`car-white-side`、`car-silver-side`、`car-red-side`）、船の外観（`boat-side/front/rear`）、街路樹・ヤシ・雲・ビーチパラソル・街灯（`tree-street`、`tree-palm`、`cloud-big`、`cloud-wispy`、`beach-parasol`、`street-lamp`）、建物ファサード4種（`tex-facade-0`〜`tex-facade-3`）: 生成AIで作成した実写風素材をマゼンタ背景で切り抜いたもの。ウェブサイトの写真は使用しておらず、実写写真そのものではありません。実在の車種・船名・施設名・地名は表示していません。
+- 釣りの連打時の竿のしなり・リールの光、車のへこみ・傷・煙・フロントガラスのひび: 上記生成素材の上にゲーム内描画（Canvas）で重ねた表現です。ウェブサイトの写真は使用しておらず、実写写真そのものではありません。
