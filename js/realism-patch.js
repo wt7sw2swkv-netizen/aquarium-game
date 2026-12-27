@@ -207,7 +207,8 @@ function drawBackdropDetailsRaw(W,H,waterY,t,cur,a){
   kelp(W*.06,H,190,t,'#1e6a5a',1);kelp(W*.95,H,220,t,'#175a4e',4)}
  if(cur==='river'||cur==='fresh'){kelp(W*.08,H,170,t,'#2e7d4f',2);kelp(W*.92,H,190,t,'#256b42',6);rock(W*.2,H-14,180,54,'#5a6a5e',3);rock(W*.82,H-10,210,62,'#4e5e54',7)}
  if(cur==='deep'){rock(W*.16,H-16,W*.5,110,'#101c2a',8);rock(W*.86,H-12,W*.44,130,'#0c1622',3)}
- if(cur==='arctic'||cur==='antarctic'){rock(W*.12,H-18,240,70,'#b8d4e6',4);rock(W*.88,H-14,260,80,'#a8c8de',9)}
+ if(cur==='arctic'){rock(W*.12,H-18,240,70,'#6f9cbd',4);rock(W*.88,H-14,260,80,'#5f8cb0',9)}
+ if(cur==='antarctic'){rock(W*.12,H-18,240,70,'#b8d4e6',4);rock(W*.88,H-14,260,80,'#a8c8de',9)}
  ctx.restore();
  // suspended particles / plankton
  ctx.save();const pn=(window.__perfLevel||0)>=2?24:(window.__perfLevel||0)>=1?44:70;
@@ -220,6 +221,55 @@ function drawBackdropDetailsRaw(W,H,waterY,t,cur,a){
   const cn=(window.__perfLevel||0)>=1?9:16;
   for(let i=0;i<cn;i++){ctx.beginPath();const y=H-12-((i*29)%58);
    for(let x=0;x<=W;x+=44)ctx.lineTo(x,y+Math.sin(x*.035+t*1.4+i)*4);ctx.stroke()}ctx.restore()}
+ // mid layer: varied rock clusters, sand ripples, pebbles and plant
+ // tufts per area so no two tanks read as the same flat backdrop.
+ // Deterministic positions (seeded by area) keep the layout stable.
+ ctx.save();
+ const seedBase={river:3,fresh:7,coral:11,pacific:17,deep:23,arctic:29,antarctic:31}[cur]||5;
+ const rockCol={river:'#5a6a5e',fresh:'#4e5e54',coral:'#7a6a58',pacific:'#2a5a72',
+  deep:'#16222e',arctic:'#5f8cb0',antarctic:'#c8dce8'}[cur]||'#4e5e54';
+ for(let i=0;i<5;i++){const fx=.10+((i*37+seedBase*13)%78)/100;
+  const rw=W*(.10+((i*29+seedBase)%14)/100),rh=26+((i*41+seedBase)%46);
+  ctx.globalAlpha=.55+((i*7)%10)/28;
+  rock(W*fx,H-rh*.32,rw,rh,rockCol,seedBase+i*3)}
+ ctx.globalAlpha=1;
+ // sand ripples + pebbles + scattered shells on the floor
+ if(cur!=='deep'){ctx.strokeStyle='rgba(255,248,225,.20)';ctx.lineWidth=1.4;
+  for(let i=0;i<7;i++){ctx.beginPath();const y=H-8-i*7;
+   for(let x=0;x<=W;x+=30)ctx.lineTo(x,y+Math.sin(x*.06+i*1.7+seedBase)*2.6);
+   ctx.stroke()}}
+ for(let i=0;i<34;i++){const px=((i*53+seedBase*17)%100)/100*W;
+  const py=H-4-((i*31+seedBase)%44);
+  ctx.globalAlpha=.35+((i*11)%10)/22;
+  ctx.fillStyle=i%5===0?'#f2e4d2':i%2?'rgba(255,255,255,.8)':'rgba(10,26,38,.8)';
+  ctx.beginPath();ctx.ellipse(px,py,2.4+(i%4),1.3+(i%3)*.6,i,0,7);ctx.fill()}
+ ctx.globalAlpha=1;
+ // plant tufts at varied heights (not only at the glass edges)
+ const plantCol={river:'#2e8a54',fresh:'#2a7a4e',coral:'#2a9a72',
+  pacific:'#1e7a66',deep:'#1e4a3e',arctic:'#3d7a8c',antarctic:'#9ac8d8'}[cur]||'#2e8a54';
+ if(cur!=='antarctic')for(let i=0;i<4;i++){
+  const fx=.18+((i*43+seedBase*7)%64)/100;
+  kelp(W*fx,H,74+((i*37+seedBase)%80),t,plantCol,seedBase+i*5)}
+ // back-wall panel seams: the far wall is a built tank wall, with
+ // faint vertical joints and a top shadow line, not open ocean
+ ctx.strokeStyle='rgba(220,242,255,.07)';ctx.lineWidth=2;
+ for(let i=1;i<5;i++){ctx.beginPath();ctx.moveTo(W*i/5,waterY);
+  ctx.lineTo(W*i/5,H);ctx.stroke()}
+ ctx.fillStyle='rgba(2,14,26,.20)';ctx.fillRect(0,waterY,W,10);
+ if(cur==='deep'){ // vent glow + tube-worm tufts on the black smokers
+  const vg=ctx.createRadialGradient(W*.72,H-30,4,W*.72,H-30,W*.30);
+  vg.addColorStop(0,'rgba(255,140,60,.30)');vg.addColorStop(1,'rgba(255,140,60,0)');
+  ctx.fillStyle=vg;ctx.fillRect(0,waterY,W,H-waterY);
+  ctx.strokeStyle='rgba(240,240,235,.75)';ctx.lineWidth=2;ctx.lineCap='round';
+  for(let i=0;i<16;i++){const px=W*(.60+((i*37)%28)/100);
+   ctx.beginPath();ctx.moveTo(px,H-6);ctx.lineTo(px+Math.sin(i*3+t)*3,H-22-(i%5)*5);ctx.stroke();
+   ctx.fillStyle='#e85a4a';ctx.beginPath();ctx.arc(px+Math.sin(i*3+t)*3,H-24-(i%5)*5,2.6,0,7);ctx.fill()}}
+ if(cur==='arctic'||cur==='antarctic'){ // ice cracks + snow sparkle
+  ctx.strokeStyle='rgba(255,255,255,.35)';ctx.lineWidth=1.3;
+  for(let i=0;i<6;i++){ctx.beginPath();let px=W*((i*29+seedBase)%90)/100,py=waterY+16;
+   ctx.moveTo(px,py);
+   for(let k=0;k<4;k++){px+=((i+k)%3-1)*16;py+=22;ctx.lineTo(px,py)}ctx.stroke()}}
+ ctx.restore();
  // foreground coral / plants (near layer, slight blur via alpha)
  ctx.save();
  if(cur==='coral'){coralBranch(W*.07,H,74,'#ff7f9e',t,1);coralBranch(W*.93,H,88,'#ff9f43',t,3);
@@ -511,14 +561,50 @@ function drawVisitorsReal(W,H,t,pxPerCm){
   ctx.fillStyle='rgba(255,255,255,.22)';ctx.beginPath();ctx.arc(-h*.05,-h*.95,h*.035,0,7);ctx.fill();
   ctx.restore()});
 }
-function drawFoodReal(x,y,i,t){
+function drawFoodReal(x,y,i,t,kind){
+ // Species-appropriate food, drawn at morsel scale: small fish for
+ // dolphins/seals, shell/urchin for otters, greens for turtles and
+ // capybara, flakes/pellets for tropical fish, plankton cloud for
+ // jellyfish and filter feeders, krill, crab and squid where they fit.
  ctx.save();ctx.translate(x,y);ctx.rotate(Math.sin(t*2+i)*.5);
  ctx.fillStyle='rgba(0,0,0,.25)';ctx.beginPath();ctx.ellipse(1,4,6,2,0,0,7);ctx.fill();
- if(i%5===0){ // small fish / shrimp-like morsel
-  ctx.fillStyle='#d8e6ee';ctx.beginPath();ctx.ellipse(0,0,7,2.6,0,0,7);ctx.fill();
+ const k=kind||(i%5===0?'fish':i%3===0?'pellet':'flake');
+ if(k==='fish'||k==='squid'){
+  ctx.fillStyle=k==='squid'?'#e8c8d8':'#d8e6ee';
+  ctx.beginPath();ctx.ellipse(0,0,7,2.6,0,0,7);ctx.fill();
   ctx.beginPath();ctx.moveTo(-6,0);ctx.lineTo(-11,-3.4);ctx.lineTo(-11,3.4);ctx.closePath();ctx.fill();
-  ctx.fillStyle='#223';ctx.beginPath();ctx.arc(4.4,-.6,1,0,7);ctx.fill()}
- else if(i%3===0){ // pellet
+  ctx.fillStyle='#223';ctx.beginPath();ctx.arc(4.4,-.6,1,0,7);ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,.5)';ctx.beginPath();ctx.ellipse(1,-1,3.4,.8,-.2,0,7);ctx.fill()}
+ else if(k==='shell'||k==='urchin'){
+  if(k==='urchin'){ctx.strokeStyle='#2a2438';ctx.lineWidth=1.3;
+   for(let a=0;a<10;a++){const th=a/10*6.283;
+    ctx.beginPath();ctx.moveTo(Math.cos(th)*2.6,Math.sin(th)*2.6);
+    ctx.lineTo(Math.cos(th)*6.4,Math.sin(th)*6.4);ctx.stroke()}
+   ctx.fillStyle='#3a3048';ctx.beginPath();ctx.arc(0,0,3.4,0,7);ctx.fill()}
+  else{ctx.fillStyle='#e8d8c8';ctx.beginPath();
+   ctx.moveTo(-6,3);ctx.quadraticCurveTo(-6,-4,0,-5);
+   ctx.quadraticCurveTo(6,-4,6,3);ctx.closePath();ctx.fill();
+   ctx.strokeStyle='rgba(150,110,80,.7)';ctx.lineWidth=1;
+   [-3.4,0,3.4].forEach(fx=>{ctx.beginPath();ctx.moveTo(fx,3);
+    ctx.quadraticCurveTo(fx*.7,-1,fx*.4,-4.4);ctx.stroke()})}}
+ else if(k==='greens'){
+  ctx.fillStyle=i%2?'#57a84e':'#3f8a4e';
+  ctx.beginPath();ctx.ellipse(0,0,7,3.2,-.4,0,7);ctx.fill();
+  ctx.strokeStyle='rgba(230,255,220,.8)';ctx.lineWidth=1.1;
+  ctx.beginPath();ctx.moveTo(-6,2.4);ctx.quadraticCurveTo(0,-1,6,-2.6);ctx.stroke();
+  ctx.fillStyle='#7ab84a';ctx.beginPath();ctx.ellipse(2.4,2.2,4.6,2.2,.5,0,7);ctx.fill()}
+ else if(k==='plankton'){
+  for(let j=0;j<7;j++){const px=Math.sin(i*7+j*2.4)*5.4,py=Math.cos(i*5+j*1.9)*3.6;
+   ctx.fillStyle='rgba(255,240,210,'+(.55+((j*13)%10)/24)+')';
+   ctx.beginPath();ctx.arc(px,py,1.1+(j%3)*.55,0,7);ctx.fill()}}
+ else if(k==='krill'||k==='crab'||k==='shrimp'){
+  ctx.strokeStyle=k==='crab'?'#c8432a':'#e88a6a';ctx.lineWidth=2.2;ctx.lineCap='round';
+  ctx.beginPath();ctx.arc(0,0,4.6,.5,4.6);ctx.stroke();
+  ctx.lineWidth=1.2;
+  for(let j=0;j<4;j++){ctx.beginPath();ctx.moveTo(-2+j*1.8,3.4);
+   ctx.lineTo(-4+j*2.2,6.4);ctx.stroke()}
+  ctx.fillStyle='#7a2e1e';ctx.beginPath();ctx.arc(4.4,-2.2,1.3,0,7);ctx.fill()}
+ else if(k==='pellet'){
   const g=ctx.createRadialGradient(-1,-1,.5,0,0,4.4);g.addColorStop(0,'#ffe9b0');g.addColorStop(1,'#b87a2e');
   ctx.fillStyle=g;ctx.beginPath();ctx.arc(0,0,3.6,0,7);ctx.fill()}
  else{ // flake

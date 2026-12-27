@@ -30,39 +30,11 @@ function spriteFor(sp,mode){
  if(memo!==undefined)return memo;
  const r=spriteForRaw(sp,mode); spriteMemo.set(mk,r); return r}
 function spriteForRaw(sp,mode){
- if(sp.area==='deep')return sp.id; // all 20 deep species have dedicated photoreal sprites
- if(sp.type==='penguin')return sp.id+(mode==='land'?'-land':'-swim'); // all 6 penguins: dedicated land+swim sprites
- if(EXACT_SET.has(sp.id))return sp.id;
- const t=sp.type;
- if(t==='seal')return 'arctic-9';
- if(t==='whale')return 'antarctic-17';
- if(t==='dolphin')return sp.id==='arctic-5'?'arctic-5':'pacific-2';
- if(t==='orca')return 'pacific-3';
- if(t==='shark')return 'pacific-12';
- if(t==='ray')return 'pacific-1';
- if(t==='jelly')return 'coral-20';
- if(t==='turtle')return 'coral-19';
- if(t==='octopus'||t==='squid')return t==='squid'?'deep-1':'coral-16';
- if(t==='garden_eel')return 'coral-14';
- if(t==='eel')return 'pacific-16';
- if(t==='discus')return 'fresh-4';
- if(t==='puffer')return 'coral-11';
- if(t==='seahorse')return 'coral-13';
- if(t==='lobster'||t==='shrimp')return 'coral-17';
- if(t==='salamander')return 'river-18';
- if(t==='capybara')return 'fresh-0';
- if(t==='otter')return 'fresh-1';
- if(t==='bear')return 'arctic-0';
- if(t==='fox')return 'arctic-17';
- if(t==='angler')return 'deep-0';
- if(t==='fish'){
-   if(sp.area==='coral')return 'coral-1';
-   if(sp.area==='fresh')return sp.size<10?'fresh-6':'fresh-3';
-   if(sp.area==='river')return 'river-4';
-   if(sp.area==='deep')return 'deep-7';
-   return 'pacific-5';
- }
- return null;
+ // All 143 species have a dedicated sprite (penguins land+swim).
+ // No near-relative reuse: clione is a pteropod, not a jellyfish, and
+ // every seal/penguin/whale keeps its own markings in every view.
+ if(sp.type==='penguin')return sp.id+(mode==='land'?'-land':'-swim');
+ return sp.id;
 }
 window.photoSpriteFor=spriteFor;
 // Photoreal people (AI-generated, chroma-keyed): visitors + show trainer.
@@ -93,9 +65,9 @@ window.preloadTrainers=function(){['trainer-signal','trainer-swim','trainer-ride
  .forEach(n=>img('assets/sprites/'+n+'.webp'))};
 window.drawPhotoSprite=function(e,w,h,t){
  const name=e.manpuku?'manpuku-orca':spriteFor(e.sp,e.mode);if(!name)return false;
- const im=img('assets/sprites/'+name+'.webp?v=33');
+ const im=img('assets/sprites/'+name+'.webp?v=62');
  if(!im.complete||!im.naturalWidth)return false;
- const exact=!!e.manpuku||EXACT_SET.has(e.sp.id)||e.sp.type==='penguin';
+ const exact=true; // dedicated sprite for every species
  const ar=im.naturalWidth/im.naturalHeight;
  // w/h already carry the strict linear real size; never inflate a small
  // species to a minimum. Only shrink if the sprite is far taller than the
@@ -171,6 +143,13 @@ window.drawPhotoSprite=function(e,w,h,t){
   }else{
    ctx.drawImage(src,-dw/2,-dh/2,dw,dh);
   }
+ }else if(e.sp.type==='pteropod'&&!e.manpuku){
+  // clione: two wing-like parapodia flap; the body bobs, never pulses
+  // like a jellyfish bell and has no tentacles
+  const flap=Math.sin(wp*2.2);
+  ctx.translate(0,Math.sin(wp*2.2-.7)*dh*.05);ctx.rotate(flap*.06);
+  ctx.scale(1+.10*flap,1-.04*flap);
+  ctx.drawImage(src,-dw/2,-dh/2,dw,dh);
  }else if(e.sp.type==='jelly'&&!e.manpuku){
   const pulse=Math.sin(wp*1.4);
   ctx.scale(1-.05*pulse,1+.07*pulse);
@@ -233,7 +212,7 @@ window.drawPhotoBg=function(W,H,waterY,t,cur,a,walkFrac,par){
  const scale=Math.max(W*1.3/im.naturalWidth,H*1.12/im.naturalHeight);
  const dw=im.naturalWidth*scale/tx,dh=im.naturalHeight*scale/ty;
  const px=W/2-dw/2-yaw*W*.05;
- if(cur==='fresh'||cur==='antarctic'){
+ if(cur==='fresh'||cur==='antarctic'||cur==='arctic'){
   // Align the photo's own waterline (fresh 37%, antarctic exhibit pool
   // 50% down the image) with the tank's
   // waterY, and cover the glass window (W*tx x H*ty screen px) instead of
@@ -241,11 +220,16 @@ window.drawPhotoBg=function(W,H,waterY,t,cur,a,walkFrac,par){
   // waterY and land animals (capybara) float over grass/sky.
   const sc=Math.max(W*tx/im.naturalWidth,H*ty/im.naturalHeight)*1.10;
   const fw=im.naturalWidth*sc/tx,fh=im.naturalHeight*sc/ty;
-  const fx=W/2-fw/2-yaw*W*.05;
-  const fy=waterY-(im.naturalHeight*(cur==='antarctic'?.50:.37)*sc)/ty;
+  const fx=W/2-fw/2-yaw*W*.05+(cur==='arctic'?-W*.16:0); // arctic: iceberg to the side, dark open water centre-stage
+  const fy=waterY-(im.naturalHeight*(cur==='antarctic'?.50:cur==='arctic'?.36:.37)*sc)/ty;
   ctx.drawImage(im,fx,fy,fw,fh);
  }else ctx.drawImage(im,px,(H-dh)/2,dw,dh);
  if(cur==='deep'){ctx.fillStyle='rgba(2,10,24,.10)';ctx.fillRect(0,0,W,H)}
+ if(cur==='arctic'){ // tone the white ice down so white animals read against it
+  const ag=ctx.createLinearGradient(0,0,0,waterY);
+  ag.addColorStop(0,'rgba(70,120,165,.20)');ag.addColorStop(1,'rgba(40,90,140,.34)');
+  ctx.fillStyle=ag;ctx.fillRect(0,0,W,waterY);
+  ctx.fillStyle='rgba(8,44,84,.22)';ctx.fillRect(0,waterY,W,H-waterY)}
  // water tint so creatures sit in the same water
  const gk=cur+'|'+Math.round(waterY)+'|'+Math.round(H);
  if(drawPhotoBg._gk!==gk){drawPhotoBg._gk=gk;
@@ -259,15 +243,24 @@ window.drawPhotoBg=function(W,H,waterY,t,cur,a,walkFrac,par){
  if(a.land){ctx.fillStyle=drawPhotoBg._g2;ctx.fillRect(0,0,W,waterY)}
  return true;
 };
-const DECOR_PHOTO={'サンゴ':'decor-d0','宝箱':'decor-d5','沈没船':'decor-d6','イソギンチャク':'decor-d9'};
+// All 22 decorations are generated photorealistic-style sprites
+// (not real photographs; see CREDITS.md). Same sprite in the tank,
+// the walking view and the decoration list.
+const DECOR_PHOTO={'サンゴ':'decor-d0','岩':'decor-d1','流木':'decor-d2',
+'水草':'decor-d3','貝殻':'decor-d4','宝箱':'decor-d5','沈没船':'decor-d6',
+'トンネル':'decor-d7','アーチ':'decor-d8','イソギンチャク':'decor-d9',
+'海藻':'decor-d10','砂山':'decor-d11','氷山':'decor-d12','雪だるま':'decor-d13',
+'滝':'decor-d14','橋':'decor-d15','灯台':'decor-d16','気泡柱':'decor-d17',
+'光の柱':'decor-d18','洞窟':'decor-d19','柱':'decor-d20','ボール':'decor-d21'};
 window.drawPhotoDecor=function(name,t){
  const f=DECOR_PHOTO[name];if(!f)return false;
  const im=img('assets/sprites/'+f+'.webp');
  if(!im.complete||!im.naturalWidth)return false;
  const ar=im.naturalWidth/im.naturalHeight,dw=150,dh=dw/ar;
  ctx.save();
- if(name==='サンゴ'||name==='イソギンチャク')
-  ctx.rotate(Math.sin(t*.9)*.016); // flexible pieces sway in the current
+ if(name==='サンゴ'||name==='イソギンチャク'||name==='水草'||name==='海藻')
+  ctx.rotate(Math.sin(t*.9)*.02); // flexible pieces sway in the current
+ if(name==='ボール')ctx.translate(0,Math.sin(t*1.3)*2.5); // gentle bob
  ctx.fillStyle='rgba(2,16,30,.34)';ctx.beginPath();
  ctx.ellipse(3,-1,dw*.40,8,0,0,7);ctx.fill();
  ctx.fillStyle='rgba(2,16,30,.18)';ctx.beginPath();
@@ -289,20 +282,43 @@ window.drawPhotoDecor=function(name,t){
     ctx.lineTo(x,yy+Math.sin(x*.06+t*2.1+i*1.9)*3.2);
    ctx.stroke()}
   ctx.globalAlpha=1}
+ // living details so the pieces sit in the same water as the fish
+ if(name==='気泡柱'){ctx.strokeStyle='rgba(230,250,255,.75)';ctx.lineWidth=1.2;
+  for(let i=0;i<14;i++){const f=(t*.22+i/14)%1;
+   ctx.beginPath();ctx.arc(Math.sin(i*7.3+t*2)*dw*.16,-dh*f,
+    1.5+f*3.2,0,7);ctx.stroke()}}
+ else if(name==='光の柱'){ctx.globalAlpha=.10+.05*Math.sin(t*2.3);
+  const lg=ctx.createLinearGradient(0,-dh,0,0);
+  lg.addColorStop(0,'rgba(255,236,180,.9)');lg.addColorStop(1,'rgba(255,236,180,0)');
+  ctx.fillStyle=lg;ctx.beginPath();
+  ctx.ellipse(0,-dh/2,dw*.42,dh*.52,0,0,7);ctx.fill();ctx.globalAlpha=1}
+ else if(name==='滝'){ctx.strokeStyle='rgba(235,250,255,.4)';ctx.lineWidth=1.6;
+  for(let i=0;i<5;i++){const xx=(i-2)*dw*.09;
+   ctx.beginPath();ctx.moveTo(xx,-dh*.72);
+   ctx.quadraticCurveTo(xx+Math.sin(t*6+i)*2,-dh*.4,xx*1.6,-dh*.06);ctx.stroke()}}
+ else if(name==='灯台'){const pu=.5+.5*Math.sin(t*1.7);
+  ctx.globalAlpha=.16+.14*pu;ctx.fillStyle='#ffe9a8';ctx.beginPath();
+  ctx.arc(0,-dh*.93,dw*.30,0,7);ctx.fill();ctx.globalAlpha=1}
+ else if(name==='氷山'||name==='雪だるま'){
+  ctx.fillStyle='rgba(255,255,255,.8)';
+  for(let i=0;i<7;i++){const sx=Math.sin(i*12.9)*dw*.36,
+    sy=-dh*(.25+((i*37)%60)/100);
+   ctx.globalAlpha=.25+.55*Math.abs(Math.sin(t*1.8+i*2.4));
+   ctx.fillRect(sx-1,sy,2,2)}ctx.globalAlpha=1}
  ctx.restore();return true;
 };
 // dex / gacha thumbnails: real sprite photo
 const origSpeciesArt=window.speciesArt;
 window.speciesArt=function(sp,got){
  const name=spriteFor(sp,'water');
- if(name&&got)return '<img loading="lazy" decoding="async" src="assets/sprites/'+name+'.webp?v=33" alt="" style="width:100%;height:74px;object-fit:contain;background:linear-gradient(#7fd0ee,#146b9c);border-radius:11px;display:block">';
- if(name&&!got)return '<img loading="lazy" decoding="async" src="assets/sprites/'+name+'.webp?v=33" alt="" style="width:100%;height:74px;object-fit:contain;background:linear-gradient(#7fd0ee,#146b9c);border-radius:11px;display:block;filter:brightness(0) opacity(.55)">';
+ if(name&&got)return '<img loading="lazy" decoding="async" src="assets/sprites/'+name+'.webp?v=62" alt="" style="width:100%;height:74px;object-fit:contain;background:linear-gradient(#7fd0ee,#146b9c);border-radius:11px;display:block">';
+ if(name&&!got)return '<img loading="lazy" decoding="async" src="assets/sprites/'+name+'.webp?v=62" alt="" style="width:100%;height:74px;object-fit:contain;background:linear-gradient(#7fd0ee,#146b9c);border-radius:11px;display:block;filter:brightness(0) opacity(.55)">';
  return origSpeciesArt?origSpeciesArt(sp,got):'';
 };
 const origDecorIcon=window.decorIcon;
 window.decorIcon=function(name){
  const f=DECOR_PHOTO[name];
- if(f)return '<img loading="lazy" decoding="async" src="assets/sprites/'+f+'.webp" alt="" style="width:100%;height:74px;object-fit:contain;background:radial-gradient(120% 90% at 50% 0%,#bfeafb 0%,#4aa8cc 45%,#0f5578 100%);border-radius:11px;display:block;filter:saturate(1.08) contrast(1.05) drop-shadow(0 5px 5px rgba(2,20,36,.45))">';
+ if(f)return '<img loading="lazy" decoding="async" src="assets/sprites/'+f+'.webp?v=62" alt="" style="width:100%;height:74px;object-fit:contain;background:radial-gradient(120% 90% at 50% 0%,#bfeafb 0%,#4aa8cc 45%,#0f5578 100%);border-radius:11px;display:block;filter:saturate(1.08) contrast(1.05) drop-shadow(0 5px 5px rgba(2,20,36,.45))">';
  return origDecorIcon?origDecorIcon(name):'';
 };
 window.tutorialArt=function(i){
@@ -314,11 +330,17 @@ window.areaBgImg=function(id){return BG[id]?img(BG[id]):null};
 // Only what the corridor/tank actually shows: the background plus the
 // sprites of species the player owns in that area. Unowned species load
 // lazily from the field guide / gacha thumbnails instead of up front.
-window.preloadArea=function(areaId){window.preloadPeople();
+let decorQueued=false;
+window.preloadDecor=function(){if(decorQueued)return;decorQueued=true;
+ const load=()=>Object.values(DECOR_PHOTO).forEach(f=>
+  img('assets/sprites/'+f+'.webp?v=62'));
+ if(window.requestIdleCallback)requestIdleCallback(load,{timeout:4000});
+ else setTimeout(load,2500)};
+window.preloadArea=function(areaId){window.preloadPeople();window.preloadDecor();
  if(BG[areaId])img(BG[areaId]);
  let owned=window.__ownedForPreload||{};
  (window.SPECIES||[]).filter(s=>s.area===areaId&&owned[s.id]>0).forEach(s=>{
-  const n=spriteFor(s,'water');if(n)img('assets/sprites/'+n+'.webp?v=33');
-  const n2=spriteFor(s,'land');if(n2&&n2!==n)img('assets/sprites/'+n2+'.webp?v=33')});
+  const n=spriteFor(s,'water');if(n)img('assets/sprites/'+n+'.webp?v=62');
+  const n2=spriteFor(s,'land');if(n2&&n2!==n)img('assets/sprites/'+n2+'.webp?v=62')});
 };
 })();
