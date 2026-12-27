@@ -11,6 +11,12 @@ if(typeof palette==='undefined')window.palette=()=>({top:'#2a6a9e',mid:'#5a96bd'
 ['drawBackdropDetails','drawVisitorsReal','drawFoodReal','drawDecorReal'].forEach(k=>{if(typeof window[k]!=='function')window[k]=()=>{}});
 const _spMap=new Map(SPECIES.map(s=>[s.id,s])),_arMap=new Map(AREAS.map(a=>[a.id,a]));
 const byId=id=>_spMap.get(id), areaById=id=>_arMap.get(id);
+// Whales are far too large for a tank: they are never exhibited, fed or
+// drawn from the gacha. They live in the sea and are met from the boat;
+// the field guide keeps them as sea encounters (S.whaleSeen counts).
+const SEA_WHALES=SPECIES.filter(sp=>sp.type==='whale');
+const isSeaWhale=sp=>!!sp&&sp.type==='whale';
+const whaleSeenCount=id=>Math.max(0,Math.round(+(S&&S.whaleSeen&&S.whaleSeen[id])||0));
 // ===== Gift-shop catalogue (displayed in the walk-in shop at route end) =====
 // manpukuPlush keeps its original save key; the rest are new in v36.
 const SHOP_PRODUCTS=[
@@ -42,10 +48,13 @@ if(!S||S.v!==1){S={v:1,name:'マイ水族館',coins:8000,area:'coral',owned:{},l
 // individual (gacha, breeding, or an older save) is converted to coins.
 const MAX_PER_SPECIES=2;
 const duplicateCoinValue=sp=>Math.min(900,Math.floor(200+(sp?sp.rarity:1)*80));
-let _capTrimmed=0,_capRefund=0;
+let _capTrimmed=0,_capRefund=0,_whaleMigrated=0;
 // Normalize older saves so a missing field cannot break a menu screen.
-S=Object.assign({name:'マイ水族館',coins:8000,area:'coral',admission:800,staff:1,water:100,happy:70,visitors:0,night:false,volume:.8,muted:false,tutorial:0,pity:0,calm:false,motionLevel:1,textScale:1,collectionRewards:[],photoSouvenir:'',lastShow:0,lastBreed:0,shop:{manpukuPlush:0},manpukuShow:false},S);
-['owned','levels','full','shop'].forEach(k=>{if(!S[k]||typeof S[k]!=='object')S[k]={}});
+S=Object.assign({name:'マイ水族館',coins:8000,area:'coral',admission:800,staff:1,water:100,happy:70,visitors:0,night:false,volume:.8,muted:false,tutorial:0,pity:0,calm:false,motionLevel:1,textScale:1,collectionRewards:[],photoSouvenir:'',whaleSeen:{},lastShow:0,lastBreed:0,shop:{manpukuPlush:0},manpukuShow:false},S);
+['owned','levels','full','shop','whaleSeen'].forEach(k=>{if(!S[k]||typeof S[k]!=='object')S[k]={}});
+Object.keys(S.whaleSeen).forEach(id=>{const sp=byId(id),n=Math.round(+S.whaleSeen[id]);
+ if(!isSeaWhale(sp)||!(n>0))delete S.whaleSeen[id];
+ else S.whaleSeen[id]=Math.min(9999,n)});
 [['whaleSharkPlush','dolphinPlush'],['jellyLamp','orcaSable'],
  ['toteBag','shiagatteru'],['postcardSet','manpukuMini']].forEach(([o,n])=>{
   if(S.shop[o]){S.shop[n]=(S.shop[n]||0)+S.shop[o];delete S.shop[o]}});
@@ -73,14 +82,21 @@ S.discovered=[...new Set(S.discovered.filter(id=>SPECIES.some(x=>x.id===id)))];
 Object.keys(S.owned).forEach(id=>{const sp=byId(id);
  if(!sp||!(S.owned[id]>0)){delete S.owned[id];return}
  const n=Math.round(S.owned[id]);
+ if(isSeaWhale(sp)){ // old tank whales become sea-encounter records;
+  // the count and discovery are kept, the purchase value is refunded
+  S.whaleSeen[id]=Math.min(9999,(S.whaleSeen[id]||0)+n);
+  if(!S.discovered.includes(id))S.discovered.push(id);
+  _whaleMigrated+=n;_capRefund+=n*duplicateCoinValue(sp);
+  delete S.owned[id];return}
  if(n>MAX_PER_SPECIES){const excess=n-MAX_PER_SPECIES;
   _capTrimmed+=excess;_capRefund+=excess*duplicateCoinValue(sp);
   S.owned[id]=MAX_PER_SPECIES}
  else S.owned[id]=n});
-if(_capTrimmed){S.coins=Math.min(1e9,S.coins+_capRefund);
+if(_capTrimmed||_whaleMigrated){S.coins=Math.min(1e9,S.coins+_capRefund);
  // Persist the migration at once so the same excess cannot be refunded
  // again on the next load.
- try{localStorage.setItem('aquarium-save-v1',JSON.stringify(S))}catch(e){}}
+ try{localStorage.setItem('aquarium-save-v1',JSON.stringify(S))}catch(e){}
+ if(_whaleMigrated)setTimeout(()=>toast('クジラは水槽展示をやめて、海で出会える生き物になったよ。記録は図鑑に残っているよ',5200),1400)}
 S.decor=S.decor.filter(d=>d&&DECOR.some(x=>x.id===d.id)&&AREAS.some(a=>a.id===d.area))
  .map(d=>({id:d.id,area:d.area,x:_num(d.x,.5,.03,.97),y:_num(d.y,.78,.05,.97),
   scale:_num(d.scale,1,.4,2),rot:_num(d.rot,0,-6.3,6.3)}));
@@ -116,7 +132,7 @@ let nightF=S.night?1:0; // eased 0..1 so day/night cross-fades, never snaps
 // How busy the hall feels: grows with total visitors + happiness, thins
 // out at night. Drives how many people stand at the glass.
 const crowdLevel=()=>clamp(.38+Math.log10(1+S.visitors)/4.2+S.happy/320-(S.night?.16:0),.32,1.12);
-let cur=S.area, entities=[], foods=[], bubbles=[], showAnim=null, dragDecor=null, fureai=null;
+let cur=S.area, entities=[], foods=[], bubbles=[], showAnim=null, dragDecor=null, selectedDecor=null, dragDecorOff={x:0,y:0}, fureai=null;
 // First-person state. Two modes:
 //  'walk' = corridor with tanks on BOTH sides; pos = position along the corridor
 //           (one unit per tank slot), lat = sideways offset (-1 left wall / +1 right wall)
@@ -847,7 +863,7 @@ function startTrip(){
  velZ=0;velLat=0;speedNorm=0;pitchTarget=0;
  // start in the aquarium parking, facing south into the town grid
  trip={phase:'car',x:1.9,z:-66,heading:0,speed:0,steer:0,lookHold:0,
-  carPos:null,fish:[],fishTimer:5,dolphinTimer:14,blockToastAt:0,
+  carPos:null,fish:[],fishTimer:5,dolphinTimer:14,whaleTimer:20+Math.random()*16,whale:null,blockToastAt:0,
   npc:makeTripNpc(),people:makeTripPeople(),event:makeTripEvent(),
   fishing:null,shop:null,diveFrom:null,air:45,depth:2};
  yawTarget=0;yaw=0;
@@ -863,7 +879,7 @@ function startTripWalk(){
  pos=routeZInv(CAR.z);lat=(CAR.x+1.35)/1.55;hotelFloor=1;hotelInside=false;
  velZ=0;velLat=0;speedNorm=0;pitchTarget=0;
  trip={phase:'shore',x:4.6,z:-66,heading:0,speed:0,steer:0,lookHold:0,
-  carPos:{x:1.9,z:-66,heading:0},fish:[],fishTimer:5,dolphinTimer:14,
+  carPos:{x:1.9,z:-66,heading:0},fish:[],fishTimer:5,dolphinTimer:14,whaleTimer:20+Math.random()*16,whale:null,
   blockToastAt:0,npc:makeTripNpc(),people:makeTripPeople(),
   event:makeTripEvent(),fishing:null,shop:null,diveFrom:null,air:45,depth:2};
  yawTarget=0;yaw=0;
@@ -1193,7 +1209,57 @@ function updateTripFish(dt){
  if(trip.dolphin){trip.dolphin.t+=dt/2.6;
   trip.dolphin.x+=Math.sin(trip.dolphin.heading)*4.2*dt;
   trip.dolphin.z+=Math.cos(trip.dolphin.heading)*4.2*dt;
-  if(trip.dolphin.t>=1)trip.dolphin=null}}
+  if(trip.dolphin.t>=1)trip.dolphin=null}
+ // Whales live out here, not in a tank. Well offshore from the boat,
+ // one occasionally surfaces: spout, back, then the tail fluke as it
+ // dives. Meeting one registers it in the field guide.
+ if(trip.phase==='boat'&&trip.z>106&&!trip.whale){
+  trip.whaleTimer=(trip.whaleTimer==null?24:trip.whaleTimer)-dt;
+  if(trip.whaleTimer<=0){
+   trip.whaleTimer=85+Math.random()*70;
+   const weights={'antarctic-16':34,'antarctic-17':30,'antarctic-18':16,
+    'arctic-6':12,'arctic-4':8};
+   let total=0;const bag=SEA_WHALES.map(sp=>{
+    const w=(weights[sp.id]||10)*(S.discovered.includes(sp.id)?1:2.2);
+    total+=w;return[sp,w]});
+   let roll=Math.random()*total,sp=bag[0][0];
+   for(const [cand,w] of bag){roll-=w;if(roll<=0){sp=cand;break}}
+   const lenM=sp.size/100;
+   let wx=trip.x,wz=trip.z+52,bearing=trip.heading;
+   for(let tries=0;tries<8;tries++){
+    bearing=trip.heading+(Math.random()*1.7-.85);
+    const dist=clamp(lenM*3.6,30,58)+Math.random()*14;
+    wx=clamp(trip.x+Math.sin(bearing)*dist,-150,150);
+    wz=clamp(trip.z+Math.cos(bearing)*dist,96,235);
+    if(tripSailable(wx,wz))break}
+   trip.whale={sp,x:wx,z:wz,t:0,
+    heading:bearing+Math.PI/2+(Math.random()<.5?0:Math.PI)+(Math.random()*.5-.25),
+    speed:1.4+Math.max(0,14-lenM)*.08};
+   const first=!S.discovered.includes(sp.id);
+   if(first)S.discovered.push(sp.id);
+   S.whaleSeen[sp.id]=Math.min(9999,whaleSeenCount(sp.id)+1);
+   const reward=first?800:120;
+   S.coins+=reward;S.happy=Math.min(100,S.happy+(first?4:2));save();
+   let rel=bearing-yawTarget;
+   while(rel>Math.PI)rel-=Math.PI*2;while(rel<-Math.PI)rel+=Math.PI*2;
+   const where=Math.abs(rel)<.45?'前方':rel>0?'右手':'左手';
+   toast('クジラだ！ '+where+'で'+sp.name+'が潮を吹いた'+
+    (first?'｜図鑑に登録 +'+reward+'コイン':' +'+reward+'コイン'),5600);
+   noiseBurst({dur:.9,freq:1500,slideTo:500,peak:.030,q:.6,white:true});
+   toneSlide({from:210,to:96,dur:1.5,peak:.035,delay:.25,attack:.25});
+   toneSlide({from:150,to:82,dur:1.3,peak:.026,delay:1.5,attack:.3})}}
+ if(trip.whale){const w=trip.whale;
+  const dx=w.x-trip.x,dz=w.z-trip.z,dist=Math.hypot(dx,dz)||1;
+  let speed=w.speed;
+  if(dist<22){ // it keeps its distance and dives away from the boat
+   const away=Math.atan2(dx,dz);
+   let dh=away-w.heading;
+   while(dh>Math.PI)dh-=Math.PI*2;while(dh<-Math.PI)dh+=Math.PI*2;
+   w.heading+=clamp(dh,-dt*.5,dt*.5);speed*=1.45;w.t+=dt/26}
+  w.t+=dt/20;
+  w.x+=Math.sin(w.heading)*speed*dt;
+  w.z+=Math.cos(w.heading)*speed*dt;
+  if(w.t>=1||dist>160)trip.whale=null}}
 function tripBlockedToast(msg){
  const now=performance.now();
  if(now-(trip.blockToastAt||0)>3600){trip.blockToastAt=now;blockedToast(msg)}}
@@ -1720,13 +1786,15 @@ function invalidateOwned(){_ownedCache=null;_ownedByArea=null;_decorCache=null;
 const save=()=>{S.last=Date.now();invalidateOwned();
  try{localStorage.setItem('aquarium-save-v1',JSON.stringify(S))}catch(e){}renderHead()};
 const ownedList=()=>{if(!_ownedCache)_ownedCache=Object.keys(S.owned)
- .filter(id=>S.owned[id]>0).map(byId).filter(Boolean);return _ownedCache};
+ .filter(id=>S.owned[id]>0).map(byId).filter(sp=>sp&&!isSeaWhale(sp));return _ownedCache};
 const ownedInArea=id=>{if(!_ownedByArea){_ownedByArea={};
   ownedList().forEach(sp=>{(_ownedByArea[sp.area]=_ownedByArea[sp.area]||[]).push(sp)})}
  return _ownedByArea[id]||[]};
 const decorInArea=id=>{if(!_decorCache||_decorCache.id!==id)
  _decorCache={id,list:S.decor.filter(d=>d.area===id)};return _decorCache.list};
-const capacity=()=>30+S.staff*10+S.decor.length*2, totalCount=()=>Object.values(S.owned).reduce((a,b)=>a+b,0);
+const capacity=()=>30+S.staff*10+S.decor.length*2,
+ totalCount=()=>Object.entries(S.owned).reduce((a,[id,n])=>
+  a+(isSeaWhale(byId(id))?0:Math.max(0,+n||0)),0);
 let _toastTimer=0;
 function toast(t,ms=2600){const e=$('#toast');if(!e)return;e.textContent=t;
  e.classList.remove('reason');e.style.opacity=1;clearTimeout(_toastTimer);
@@ -2773,14 +2841,15 @@ function plaqueSpriteImg(sp){
  return _plaqueImgCache[name]}
 function tankPlaqueUI(areaId){const a=areaById(areaId);if(!a)return;
  const list=SPECIES.filter(sp=>sp.area===areaId);
- const ownedN=list.filter(sp=>S.owned[sp.id]).length;
+ const ownedN=list.filter(sp=>!isSeaWhale(sp)&&S.owned[sp.id]).length;
  sfx(720);
  openModal(`<h2>${escHtml(a.name)}の生き物一覧</h2>
  <p class="small">${escHtml(a.desc)}｜全${list.length}種｜この水槽に ${ownedN}種</p>
- <div class="grid">${list.map(sp=>{const n=S.owned[sp.id]||0;
+ <div class="grid">${list.map(sp=>{const whale=isSeaWhale(sp);
+  const n=whale?whaleSeenCount(sp.id):(S.owned[sp.id]||0);
   return `<div class="card"><div class="decorThumb">${speciesArt(sp,true)}</div>
-  <b>${escHtml(sp.name)}</b>${n?` <span class="small">×${n}</span>`:''}
-  <span class="small">${starIcons(sp.rarity)}｜大きさ約${sp.size}cm｜餌 ${escHtml(sp.food)}<br>${escHtml(sp.desc)}</span></div>`}).join('')}</div>
+  <b>${escHtml(sp.name)}</b>${n?` <span class="small">${whale?'出会った '+n+'回':'×'+n}</span>`:''}
+  <span class="small">${starIcons(sp.rarity)}｜大きさ約${sp.size}cm｜${whale?'海で出会える（水槽展示なし）':'餌 '+escHtml(sp.food)}<br>${escHtml(sp.desc)}</span></div>`}).join('')}</div>
  <button type="button" class="btn" onclick="plaqueToTank('${a.id}')">水槽を見る</button>
  <button type="button" class="btn alt" data-close-modal>閉じる</button>`)}
 window.tankPlaqueUI=tankPlaqueUI;
@@ -7373,10 +7442,10 @@ const moving=speedNorm>.04;
 const bobAmp=3.4;
 const bob=(calmMotion()?0:(moving?Math.sin(stepPhase)*bobAmp*(.4+speedNorm):Math.sin(t*1.4)*.8))*(1-sitF*.85); // head bob / breathing, calm when seated
 const roll=(moving&&!calmMotion())?Math.sin(stepPhase*.5)*.006:0;
-if(mode==='trip'&&trip){drawTrip(W,H,t);adaptQuality(performance.now()-drawStart,intervalMs);return}
+if(mode==='trip'&&trip){drawTrip(W,H,t);if(window.drawFriendsTrip)drawFriendsTrip(W,H,t);adaptQuality(performance.now()-drawStart,intervalMs);return}
 if(mode==='fureai'&&fureai){drawFureai(W,H,t,bob);photoGrade(W,H,t,.8);adaptQuality(performance.now()-drawStart,intervalMs);return}
 if(mode==='walk'){ctx.save();ctx.translate(W/2,H/2+bob);ctx.rotate(roll);ctx.translate(-W/2,-H/2);
- drawCorridor(W,H,t);ctx.restore();
+ drawCorridor(W,H,t);if(window.drawFriendsWalk)drawFriendsWalk(W,H,t);ctx.restore();
  photoGrade(W,H,t,.9);
  if(sitting&&sitBench&&sitBench.manpuku)drawManpukuBellySeat(W,H,t);
  if(performance.now()<lagoonTouchFxUntil){ // dolphin touch: reaching hand + hearts
@@ -7449,7 +7518,15 @@ decorInArea(cur).forEach(d=>{const m=DECOR.find(x=>x.id===d.id);
  ctx.save();ctx.translate(d.x*W-yaw*W*(.02+d.y*.14),d.y*H);
  ctx.scale(sc,sc*yComp);ctx.rotate(d.rot||0);
  if(!(window.drawPhotoDecor&&drawPhotoDecor(m?m.name:'岩',t)))drawDecorReal(m?m.name:'岩',t);
- ctx.restore()});
+ ctx.restore();
+ if(d===selectedDecor||d===dragDecor){ // gold ring: this decor can be dragged now
+  const cx2=d.x*W-yaw*W*(.02+d.y*.14),cy2=d.y*H;
+  const rx=Math.max(34,cm*depthPxPerCm(.45+d.y*.5)/tScale*.58);
+  ctx.save();ctx.strokeStyle='rgba(255,196,64,.95)';ctx.lineWidth=2.4/Math.max(.35,tScale);
+  ctx.setLineDash([9/Math.max(.35,tScale),7/Math.max(.35,tScale)]);
+  ctx.beginPath();ctx.ellipse(cx2,cy2,rx,rx*.72*yComp,0,0,7);ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle='rgba(255,196,64,.95)';ctx.beginPath();
+  ctx.arc(cx2,cy2-rx*.72*yComp,5/Math.max(.35,tScale),0,7);ctx.fill();ctx.restore()}});
 // bubbles only in water: streams from three floor vents, wobbling and
 // swelling as they rise, with a specular highlight
 bubbles.forEach((b,bi)=>{if((window.__perfLevel||0)>=2&&bi%2)return;
@@ -9231,17 +9308,24 @@ if(pointers.size===1){tapStart={x:e.clientX,y:e.clientY,t:Date.now()};
   const hit=(phit||pendingShop)?null:[...tankQuads].reverse().find(q=>pointInQuad(px2,py2,q.pts));
   pendingTank=hit?hit.areaId:null}}
 dragDecor=null;
-if(mode==='view'&&approach>.45&&tankRect){const r=cv.getBoundingClientRect();
+if(mode==='view'&&tankRect&&pointers.size===1){const r=cv.getBoundingClientRect();
  const x=(e.clientX-r.left-tankRect.x)/tankRect.w,y=(e.clientY-r.top-tankRect.y)/tankRect.h;
- dragDecor=[...S.decor].reverse().find(d=>d.area===cur&&Math.abs(d.x-x)<.09&&Math.abs(d.y-y)<.09)||null}});
+ dragDecor=[...S.decor].reverse().find(d=>{if(d.area!==cur)return false;
+  const cx2=d.x-yaw*(.02+d.y*.14); // drawn centre, incl. look-around parallax
+  const rad=Math.max(46,54*(d.scale||1)); // finger-sized, grows with the decor
+  return Math.hypot((x-cx2)*tankRect.w,(y-d.y)*tankRect.h)<rad})||null;
+ if(dragDecor){selectedDecor=dragDecor;dragDecorOff={x:dragDecor.x-x,y:dragDecor.y-y};
+  tapStart=null}}});
 cv.addEventListener('pointermove',e=>{if(!pointers.has(e.pointerId))return;
 if(resyncPtr.has(e.pointerId)){resyncPtr.delete(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});return}
 const old=pointers.get(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
 if(pointers.size===2){const p=[...pointers.values()],d=Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);
+ if(dragDecor){const dd=dragDecor;dragDecor=null;save();
+  const dm=DECOR.find(x=>x.id===dd.id);toast((dm?dm.name:'飾り')+'の位置を保存したよ')}
  if(pinchD&&mode==='view')approachTarget=clamp01(approachTarget+(d-pinchD)/230);pinchD=d;tapStart=null}
 else if(dragDecor&&tankRect){const r=cv.getBoundingClientRect();
- dragDecor.x=Math.max(.03,Math.min(.97,(e.clientX-r.left-tankRect.x)/tankRect.w));
- dragDecor.y=Math.max(.05,Math.min(.97,(e.clientY-r.top-tankRect.y)/tankRect.h))}
+ dragDecor.x=Math.max(.03,Math.min(.97,(e.clientX-r.left-tankRect.x)/tankRect.w+dragDecorOff.x));
+ dragDecor.y=Math.max(.05,Math.min(.97,(e.clientY-r.top-tankRect.y)/tankRect.h+dragDecorOff.y))}
 else{const dx=e.clientX-old.x,dy=e.clientY-old.y;
  // Drag = turn your head the way you drag, everywhere. Corridor yaw is
  // right-positive; trip heading is bearing-style (south 0, east +90deg),
@@ -9279,7 +9363,7 @@ const endP=e=>{const wasTap=tapStart&&pointers.size===1&&Date.now()-tapStart.t<5
 cv.addEventListener('pointerup',endP);
 const cancelP=e=>{pointers.delete(e.pointerId);resyncPtr.delete(e.pointerId);
  if(pointers.size<2)pinchD=0;pointers.forEach((v,id)=>resyncPtr.add(id));
- tapStart=null;dragDecor=null};
+ tapStart=null;if(dragDecor){dragDecor=null;save()}};
 cv.addEventListener('pointercancel',cancelP);
 cv.addEventListener('lostpointercapture',cancelP);
 // A pointerup/cancel that lands outside the canvas (modal, system UI)
@@ -9432,7 +9516,8 @@ const premium10Price=()=>premium10CampaignActive()?PREMIUM10_CAMPAIGN_PRICE:PREM
 function doGacha(kind,count){const cost=kind==='premium'?(count===10?premium10Price():750):(count===10?2250:250);
 if(S.coins<cost){const label=(kind==='premium'?'プレミアム':kind==='area'?areaById(cur).name+'エリア指定':'通常')+(count===10?'10連':'1回');
  return blockedToast(coinShortageReason(cost,label)+(kind==='premium'&&count===10?'。容量が原因ではないよ':''))}
-let pool=kind==='area'?SPECIES.filter(s=>s.area===cur):SPECIES;
+let pool=(kind==='area'?SPECIES.filter(s=>s.area===cur):SPECIES)
+ .filter(s=>!isSeaWhale(s)); // whales are met at sea, never drawn
 // Capacity is a management/display figure only: it must never block a
 // gacha pull. (It used to stop premium 10-pulls from about the 4th pull
 // once totalCount passed capacity+20.) Same-species duplicates past the
@@ -9440,14 +9525,14 @@ let pool=kind==='area'?SPECIES.filter(s=>s.area===cur):SPECIES;
 S.coins-=cost;let results=[];
 for(let i=0;i<count;i++){let sp=pick(pool,kind==='premium');
  // Premium pity: a rarity-4 is guaranteed by the 15th premium pull.
- if(kind==='premium'){S.pity++;if(S.pity>=15&&sp.rarity<4)sp=pick(SPECIES.filter(x=>x.rarity===4),true);
+ if(kind==='premium'){S.pity++;if(S.pity>=15&&sp.rarity<4)sp=pick(SPECIES.filter(x=>x.rarity===4&&!isSeaWhale(x)),true);
   if(sp.rarity===4)S.pity=0}
  results.push(sp)}
-if(kind==='premium'&&count===10){const un=SPECIES.filter(s=>!S.owned[s.id]);
+if(kind==='premium'&&count===10){const un=SPECIES.filter(s=>!S.owned[s.id]&&!isSeaWhale(s));
  if(un.length){const g=un[Math.floor(Math.random()*un.length)];results[0]=g;
   // the guaranteed unowned species must not also appear as a duplicate slot
   for(let i=1;i<results.length;i++)if(results[i].id===g.id)results[i]=pick(pool.filter(x=>x.id!==g.id),true)}
- if(!results.some(s=>s.rarity>=3))results[1]=pick(SPECIES.filter(s=>s.rarity>=3),true)}
+ if(!results.some(s=>s.rarity>=3))results[1]=pick(SPECIES.filter(s=>s.rarity>=3&&!isSeaWhale(s)),true)}
 if(count===10&&kind!=='premium'&&!results.some(s=>s.rarity>=2))results[0]=pick(pool.filter(s=>s.rarity>=2),false);
 const before=new Set(S.discovered);let refund=0;const converted=new Map();
 results.forEach((sp,i)=>{if(!S.discovered.includes(sp.id))S.discovered.push(sp.id);
@@ -9459,7 +9544,7 @@ _gachaResultHtml=`<h2>ガチャ結果</h2><p class="small">生き物の画像や
 openModal(_gachaResultHtml)}
 function gachaUI(){const campaign=premium10CampaignActive(),p10=premium10Price();
 const btn=(cls,kind,count,cost,label)=>`<button type="button" class="btn${cls}"${blockedAttrs(S.coins<cost?coinShortageReason(cost,label)+(kind==='premium'&&count===10?'。容量が原因ではないよ':''):'')} onclick="doGacha('${kind}',${count})">${label} ${cost.toLocaleString()}${S.coins<cost?'（あと'+Math.ceil(cost-S.coins).toLocaleString()+'不足）':''}</button>`;
-openModal(`<h2>ガチャ</h2><p>コイン ${Math.floor(S.coins).toLocaleString()}｜図鑑 ${S.discovered.length}/143</p><p class="small">同じ種類は1水槽に2匹まで。3匹目以降はコインに変換されます。容量 ${totalCount()}/${capacity()}匹は表示用で、ガチャを止めません。</p>
+openModal(`<h2>ガチャ</h2><p>コイン ${Math.floor(S.coins).toLocaleString()}｜図鑑 ${S.discovered.length}/143</p><p class="small">同じ種類は1水槽に2匹まで。3匹目以降はコインに変換されます。クジラはガチャでは出ず、船で海へ出ると出会えます。容量 ${totalCount()}/${capacity()}匹は表示用で、ガチャを止めません。</p>
 ${btn('','normal',1,250,'通常 1回')}${btn('','normal',10,2250,'通常 10連（星2以上1体確定）')}
 ${btn(' alt','area',1,250,areaById(cur).name+'エリア指定 1回')}${btn(' alt','area',10,2250,areaById(cur).name+'エリア指定 10連')}
 <h3>プレミアムガチャ</h3>${campaign?`<div class="campaignBox"><b>1週間限定 値下げキャンペーン中！</b><span>プレミアム10連 <s>9,000</s> → <strong>2,500コイン</strong>（6,500コインOFF）</span><span>2027年1月2日 23:59まで｜未所持1体＋星3以上1体確定はそのまま</span></div>`:''}<p class="small">星2 55% / 星3 33% / 星4 12%。10連は未所持1体＋星3以上1体確定。星4は15回以内に確定（あと${15-S.pity}回）。</p>
@@ -9475,6 +9560,8 @@ const SPECIES_TRAITS={
  'fresh-2':'アマゾンの巨大魚。大きなうろこの縁が赤く染まるのがピラルクの目印。',
  'deep-13':'深海を漂うユメナマコ。半透明の体と周りのひれのような膜でゆっくり泳ぐ。'};
 function speciesTrait(sp){
+ if(isSeaWhale(sp))return sp.name+'は大きすぎて水槽では展示せず、海で暮らしている。'+
+  '船で沖へ出ると、潮吹きや背中、尾びれが見られることがある。';
  if(SPECIES_TRAITS[sp.id])return SPECIES_TRAITS[sp.id];
  const byType={penguin:'陸では直立して歩き、水中では翼を羽ばたかせて速く泳ぐ。',
   seal:'陸では体をくねらせ、水中では後ろひれで力強く泳ぐ。',
@@ -9525,9 +9612,13 @@ function speciesDetailUI(id,backTo){
   <div class="card"><b>レア度</b><span class="small">${rarityName(sp.rarity)} 星${sp.rarity}</span></div>
   <div class="card"><b>大きさ</b><span class="small">約${sp.size}cm</span></div>
   <div class="card"><b>餌</b><span class="small">${escHtml(sp.food)}</span></div>
-  <div class="card"><b>所持数</b><span class="small">${owned}匹${got?'':'｜未発見'}（1水槽に2匹まで）</span></div>
+  ${isSeaWhale(sp)
+   ?`<div class="card"><b>出会った回数</b><span class="small">${whaleSeenCount(sp.id)}回${got?'':'｜未発見'}</span></div>
+  <div class="card"><b>出会える場所</b><span class="small">海（船で沖へ）</span></div>
+  <div class="card"><b>展示</b><span class="small">水槽展示なし</span></div>`
+   :`<div class="card"><b>所持数</b><span class="small">${owned}匹${got?'':'｜未発見'}（1水槽に2匹まで）</span></div>
   <div class="card"><b>エリア</b><span class="small">${escHtml(areaById(sp.area).name)}</span></div>
-  <div class="card"><b>満腹度</b><span class="small">${owned?Math.round(S.full[sp.id]==null?50:S.full[sp.id])+'%':'まだいない'}</span></div>
+  <div class="card"><b>満腹度</b><span class="small">${owned?Math.round(S.full[sp.id]==null?50:S.full[sp.id])+'%':'まだいない'}</span></div>`}
  </div>
  <p>${escHtml(speciesTrait(sp))}</p>
  ${back}
@@ -9614,14 +9705,16 @@ function dexUI(){const list=SPECIES.filter(sp=>(dexFilter==='all'||sp.area===dex
  openModal(`<h2>図鑑 ${S.discovered.length}/143</h2>
  <div class="chips">${chips}</div>
  <input id="dexQ" type="search" placeholder="名前で探す" value="${escHtml(dexQuery)}" oninput="dexQuery=this.value.trim();dexUI();const q=document.querySelector('#dexQ');q.focus();q.setSelectionRange(q.value.length,q.value.length)">
- <div class="grid">${list.map(sp=>{const got=S.discovered.includes(sp.id);return `<div class="card"><button type="button" class="resultRow" style="background:none;border:0;padding:0" onclick="speciesDetailUI('${sp.id}','dex')" aria-label="${escHtml(sp.name)}の詳細"><span class="speciesMini">${speciesArt(sp,got)}</span><span><b>${got?escHtml(sp.name):'？？？'}</b><span class="small">詳細を見る</span></span></button><span class="small">${areaById(sp.area).name}｜${rarityName(sp.rarity)}<br>${got?sp.desc+'<br>大きさ約'+sp.size+'cm｜餌 '+sp.food:'未発見。エリア指定ガチャで狙える'}</span>${got&&(S.owned[sp.id]||0)>=MAX_PER_SPECIES?`<button type="button" class="btn"${blockedAttrs(breedWaitMs()?'繁殖は6時間に1回までだよ。あと'+breedWaitText()+'待ってね':'')} onclick="breed('${sp.id}')">${breedWaitMs()?'繁殖（あと'+breedWaitText()+'）':'繁殖（3匹目はコイン変換）'}</button>`:''}${got?`<button type="button" class="btn alt"${blockedAttrs(S.coins<200*(S.levels[sp.id]||1)?coinShortageReason(200*(S.levels[sp.id]||1),sp.name+'を育てる'):'')} onclick="grow('${sp.id}')">育てる Lv${S.levels[sp.id]||1}（${(200*(S.levels[sp.id]||1)).toLocaleString()}コイン）</button>`:''}</div>`}).join('')||'<p>見つからなかったよ。</p>'}</div>`)}
+ <div class="grid">${list.map(sp=>{const got=S.discovered.includes(sp.id);return `<div class="card"><button type="button" class="resultRow" style="background:none;border:0;padding:0" onclick="speciesDetailUI('${sp.id}','dex')" aria-label="${escHtml(sp.name)}の詳細"><span class="speciesMini">${speciesArt(sp,got)}</span><span><b>${got?escHtml(sp.name):'？？？'}</b><span class="small">詳細を見る</span></span></button><span class="small">${isSeaWhale(sp)?'海で出会える':areaById(sp.area).name}｜${rarityName(sp.rarity)}<br>${got?sp.desc+'<br>大きさ約'+sp.size+'cm'+(isSeaWhale(sp)?'｜出会った '+whaleSeenCount(sp.id)+'回':'｜餌 '+sp.food):isSeaWhale(sp)?'未発見。船で沖へ出ると出会えるかも':'未発見。エリア指定ガチャで狙える'}</span>${got&&!isSeaWhale(sp)&&(S.owned[sp.id]||0)>=MAX_PER_SPECIES?`<button type="button" class="btn"${blockedAttrs(breedWaitMs()?'繁殖は6時間に1回までだよ。あと'+breedWaitText()+'待ってね':'')} onclick="breed('${sp.id}')">${breedWaitMs()?'繁殖（あと'+breedWaitText()+'）':'繁殖（3匹目はコイン変換）'}</button>`:''}${got&&!isSeaWhale(sp)?`<button type="button" class="btn alt"${blockedAttrs(S.coins<200*(S.levels[sp.id]||1)?coinShortageReason(200*(S.levels[sp.id]||1),sp.name+'を育てる'):'')} onclick="grow('${sp.id}')">育てる Lv${S.levels[sp.id]||1}（${(200*(S.levels[sp.id]||1)).toLocaleString()}コイン）</button>`:''}</div>`}).join('')||'<p>見つからなかったよ。</p>'}</div>`)}
 function breed(id){const sp=byId(id);if(!sp)return blockedToast('その生き物が見つからなかったよ。図鑑を開き直してね');
+ if(isSeaWhale(sp))return blockedToast(sp.name+'は海で暮らしているから、繁殖はできないよ。船で沖へ出ると出会えるよ');
  if((S.owned[id]||0)<MAX_PER_SPECIES)return blockedToast('繁殖には'+sp.name+'が2匹必要だよ。今は'+(S.owned[id]||0)+'匹だよ');
  if(breedWaitMs())return blockedToast('繁殖は6時間に1回までだよ。あと'+breedWaitText()+'待ってね');
  const v=duplicateCoinValue(sp);S.lastBreed=Date.now();S.coins+=v;
  S.happy=Math.min(100,S.happy+1);save();spawn();
  toast(sp.name+'の赤ちゃん誕生｜同種2匹上限のため +'+v+'コイン変換');dexUI()}
-function grow(id){const sp=byId(id);if(!sp)return blockedToast('その生き物が見つからなかったよ。図鑑を開き直してね');const cost=200*((S.levels[id]||1));if(S.coins<cost)return blockedToast(coinShortageReason(cost,sp.name+'を育てる'));S.coins-=cost;S.levels[id]=(S.levels[id]||1)+1;S.happy=Math.min(100,S.happy+2);save();toast(sp.name+' Lv'+S.levels[id]+(S.levels[id]%5===0?' 進化！':''));dexUI()}
+function grow(id){const sp=byId(id);if(!sp)return blockedToast('その生き物が見つからなかったよ。図鑑を開き直してね');
+ if(isSeaWhale(sp))return blockedToast(sp.name+'は海で暮らしているから、育てることはできないよ。船で沖へ出ると出会えるよ');const cost=200*((S.levels[id]||1));if(S.coins<cost)return blockedToast(coinShortageReason(cost,sp.name+'を育てる'));S.coins-=cost;S.levels[id]=(S.levels[id]||1)+1;S.happy=Math.min(100,S.happy+2);save();toast(sp.name+' Lv'+S.levels[id]+(S.levels[id]%5===0?' 進化！':''));dexUI()}
 function startFureai(id){if(!id)return blockedToast('ふれあい散歩できる生き物がまだいないよ。ペンギン・アザラシ・カワウソ・カピバラなどをガチャで迎えてね');const sp=byId(id);if(!sp)return blockedToast('その生き物が見つからなかったよ。ショー画面を開き直してね');
  closeModal();if(trip)exitTripToPlaza(false);cancelAutoPath();if(sitting)standUp();showAnim=null;syncShowBtns();
  mode='fureai';syncShopBar();setArea(sp.area);yawTarget=0;pitchTarget=-.10;
@@ -10001,14 +10094,63 @@ function decorUI(){openModal(`<h2>飾り（22種）</h2><div class="grid">${DECO
  const areas=(DECOR_AREAS[d.name]||AREAS.map(a=>a.id)).map(id=>areaById(id).name).join('・');
  const reason=!fit?d.name+'は'+areaById(cur).name+'には置けないよ。置けるのは'+areas+'だよ。エリアを移動してから置いてね':S.coins<d.price?coinShortageReason(d.price,d.name):'';
  return `<div class="card"><div class="decorThumb">${decorIcon(d.name)}</div><b>${d.name}</b><span class="small">${d.price}コイン${fit?'':'｜このエリアには合わない'}</span><button type="button" class="btn"${blockedAttrs(reason)} onclick="buyDecor('${d.id}')">${areaById(cur).name}に置く${fit&&S.coins<d.price?'（あと'+Math.ceil(d.price-S.coins).toLocaleString()+'不足）':''}</button></div>`}).join('')}</div>
-<h3>配置済み</h3>${S.decor.map((d,i)=>{const m=DECOR.find(x=>x.id===d.id);return `<div class="card"><span class="decorMini">${decorIcon(m.name)}</span> ${m.name}（${areaById(d.area).name}）<div class="row"><button type="button" class="btn" onclick="decorOp(${i},'area')">エリア移動</button><button type="button" class="btn" onclick="decorOp(${i},'big')">大きく</button><button type="button" class="btn" onclick="decorOp(${i},'small')">小さく</button><button type="button" class="btn" onclick="decorOp(${i},'rot')">回転</button><button type="button" class="btn" onclick="decorOp(${i},'del')">しまう</button></div></div>`}).join('')||'<p>まだないよ</p>'}`)}
+<h3>配置済み</h3><p class="small">「位置を変える」で水槽を開いて、飾りをドラッグして動かせるよ。矢印・大きさ・向き・エリアもここで変えられるよ。</p>${S.decor.map((d,i)=>{const m=DECOR.find(x=>x.id===d.id);if(!m)return'';
+ const fitAreas=AREAS.filter(a=>decorFits(m.name,a.id));
+ const deg=Math.round(((d.rot||0)*180/Math.PI%360+360)%360);
+ return `<div class="card decorCard"><span class="decorMini">${decorIcon(m.name)}</span> <b style="display:inline">${m.name}</b>（${areaById(d.area).name}）<span class="small">大きさ${Math.round((d.scale||1)*100)}％｜向き${deg}度</span>
+ <button type="button" class="btn" onclick="decorEdit(${i})">位置を変える（ドラッグ）</button>
+ <div class="row decorCtl"><button type="button" class="btn" aria-label="左へ動かす" onclick="decorOp(${i},'left')">←</button><button type="button" class="btn" aria-label="上へ動かす" onclick="decorOp(${i},'up')">↑</button><button type="button" class="btn" aria-label="下へ動かす" onclick="decorOp(${i},'down')">↓</button><button type="button" class="btn" aria-label="右へ動かす" onclick="decorOp(${i},'right')">→</button></div>
+ <div class="row decorCtl"><button type="button" class="btn" onclick="decorOp(${i},'small')">小さく</button><button type="button" class="btn" onclick="decorOp(${i},'big')">大きく</button><button type="button" class="btn" onclick="decorOp(${i},'rotL')">左回転</button><button type="button" class="btn" onclick="decorOp(${i},'rotR')">右回転</button></div>
+ <label class="small">置くエリア<select aria-label="${m.name}を置くエリア" onchange="decorArea(${i},this.value)">${fitAreas.map(a=>`<option value="${a.id}"${a.id===d.area?' selected':''}>${a.name}</option>`).join('')}</select></label>
+ <button type="button" class="btn" onclick="decorOp(${i},'del')">しまう</button></div>`}).join('')||'<p>まだないよ</p>'}`)}
+function decorAt(i){const d=S.decor[i];
+ if(!d){blockedToast('その飾りはもう配置されていないよ。飾り画面を開き直してね');return null}
+ const m=DECOR.find(x=>x.id===d.id);
+ if(!m){blockedToast('その飾りのデータが見つからなかったよ。飾り画面を開き直してね');return null}
+ return{d,m}}
+function decorEdit(i){const got=decorAt(i);if(!got)return;const{d,m}=got;
+ selectedDecor=d;closeModal();enterView(d.area);
+ approach=.55;approachTarget=.55;yawTarget=0;pitchTarget=0;
+ toast(m.name+'をドラッグして動かしてね',3600)}
+function decorArea(i,areaId){const got=decorAt(i);if(!got)return;const{d,m}=got;
+ if(d.area===areaId)return;
+ if(!AREAS.some(a=>a.id===areaId)||!decorFits(m.name,areaId)){
+  const areas=AREAS.filter(a=>decorFits(m.name,a.id)).map(a=>a.name).join('・');
+  decorUI();return blockedToast(m.name+'はそのエリアには置けないよ。置けるのは'+areas+'だよ')}
+ d.area=areaId;selectedDecor=d;save();toast(m.name+'を'+areaById(areaId).name+'へ移したよ');
+ const sh=document.querySelector('#sheet'),st=sh?sh.scrollTop:0;decorUI();
+ const sh2=document.querySelector('#sheet');if(sh2)sh2.scrollTop=st}
 function buyDecor(id){const d=DECOR.find(x=>x.id===id);if(!d)return blockedToast('その飾りが見つからなかったよ。飾り画面を開き直してね');
  if(!decorFits(d.name,cur)){const areas=(DECOR_AREAS[d.name]||AREAS.map(a=>a.id)).map(x=>areaById(x).name).join('・');return blockedToast(d.name+'は'+areaById(cur).name+'には置けないよ。置けるのは'+areas+'だよ')}
  if(S.coins<d.price)return blockedToast(coinShortageReason(d.price,d.name));
- S.coins-=d.price;S.decor.push({id,area:cur,x:.5,y:.78,scale:1,rot:0});S.happy=Math.min(100,S.happy+2);save();toast(d.name+'を置いた');decorUI()}
-function decorOp(i,op){const d=S.decor[i];if(!d)return blockedToast('その飾りはもう配置されていないよ。飾り画面を開き直してね');const m=DECOR.find(x=>x.id===d.id);if(!m)return blockedToast('その飾りのデータが見つからなかったよ。飾り画面を開き直してね');
- if(op==='area'){const ok=AREAS.filter(a=>decorFits(m?m.name:'',a.id));
-  const nx=ok[(ok.findIndex(a=>a.id===d.area)+1)%ok.length];d.area=nx.id;save();toast(nx.name+'へ移した');decorUI();return}if(op==='big')d.scale=Math.min(2,(d.scale||1)*1.2);if(op==='small')d.scale=Math.max(.4,(d.scale||1)*.85);if(op==='rot')d.rot=(d.rot||0)+.3;if(op==='del')S.decor.splice(i,1);save();decorUI()}
+ S.coins-=d.price;const placed={id,area:cur,x:.5,y:.78,scale:1,rot:0};
+ S.decor.push(placed);selectedDecor=placed;S.happy=Math.min(100,S.happy+2);save();
+ toast(d.name+'を置いたよ。「位置を変える」で動かせるよ');decorUI()}
+function decorOp(i,op){const got=decorAt(i);if(!got)return;const{d,m}=got;
+ const step=.045;
+ if(op==='left'||op==='right'||op==='up'||op==='down'){
+  const nx=Math.max(.03,Math.min(.97,d.x+(op==='left'?-step:op==='right'?step:0)));
+  const ny=Math.max(.05,Math.min(.97,d.y+(op==='up'?-step:op==='down'?step:0)));
+  if(nx===d.x&&ny===d.y)return blockedToast(m.name+'は水槽の端まで来ているよ。これ以上その向きへは動かせないよ');
+  d.x=nx;d.y=ny}
+ else if(op==='big'){if((d.scale||1)>=2)return blockedToast(m.name+'はこれ以上大きくできないよ（最大200％）');
+  d.scale=Math.min(2,(d.scale||1)*1.15)}
+ else if(op==='small'){if((d.scale||1)<=.4)return blockedToast(m.name+'はこれ以上小さくできないよ（最小40％）');
+  d.scale=Math.max(.4,(d.scale||1)/1.15)}
+ else if(op==='rotL'||op==='rotR'||op==='rot'){
+  d.rot=(d.rot||0)+(op==='rotL'?-Math.PI/12:Math.PI/12);
+  while(d.rot>Math.PI)d.rot-=Math.PI*2;while(d.rot<-Math.PI)d.rot+=Math.PI*2}
+ else if(op==='area'){ // legacy: cycle to the next fitting area
+  const ok=AREAS.filter(a=>decorFits(m.name,a.id));
+  if(ok.length<2)return blockedToast(m.name+'は'+areaById(d.area).name+'にしか置けないよ');
+  const nx=ok[(ok.findIndex(a=>a.id===d.area)+1)%ok.length];
+  d.area=nx.id;save();toast(nx.name+'へ移したよ');decorUI();return}
+ else if(op==='del'){S.decor.splice(i,1);if(selectedDecor===d)selectedDecor=null;
+  save();toast(m.name+'をしまったよ');decorUI();return}
+ else return blockedToast('その操作が見つからなかったよ。飾り画面を開き直してね');
+ selectedDecor=d;save();
+ const sh=document.querySelector('#sheet'),st=sh?sh.scrollTop:0;decorUI();
+ const sh2=document.querySelector('#sheet');if(sh2)sh2.scrollTop=st}
 // ===== 売店: walk-in gift shop after the final (Arctic) tank =====
 // Drawn in drawCorridor as a real shop interior; purchase bar shows
 // only while the player is inside, joystick stays available.
@@ -10249,7 +10391,7 @@ async function takePhoto(){hideRouteMap=true;photoCapturing=true;
 function settingsUI(){openModal(`<h2>設定</h2>
 <section class="showCodeBox" aria-label="合言葉入力"><h3>合言葉入力</h3>
 <input id="showCode" type="text" aria-label="合言葉入力" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="合言葉入力">
-<button type="button" class="btn alt" onclick="addShowStars()">使う</button></section>
+<button type="button" class="btn alt" onclick="addShowStars()">使う</button></section>${window.friendSettingsHTML?friendSettingsHTML():''}
 <label>水族館名<input id="aqname" maxlength="24" value="${escHtml(S.name)}"></label><button type="button" class="btn" onclick="setName()">名前を変更</button>
 <div class="settingRow"><label>音量 <span id="volVal">${Math.round(S.volume*100)}%</span></label>
 <input id="vol" type="range" min="0" max="100" value="${Math.round(S.volume*100)}" oninput="setVol()"></div>
@@ -10442,7 +10584,10 @@ function preloadTripAssets(){
   'assets/sprites/boat-rear.webp?v=68','assets/sprites/tree-street.webp?v=68',
   'assets/sprites/tree-palm.webp?v=68','assets/sprites/cloud-big.webp?v=68',
   'assets/sprites/cloud-wispy.webp?v=68','assets/sprites/street-lamp.webp?v=68',
-  'assets/sprites/beach-parasol.webp?v=68'];
+  'assets/sprites/beach-parasol.webp?v=68',
+  'assets/sprites/arctic-4.webp','assets/sprites/arctic-6.webp',
+  'assets/sprites/antarctic-16.webp','assets/sprites/antarctic-17.webp',
+  'assets/sprites/antarctic-18.webp'];
  let i=0;
  const idleCall=window.requestIdleCallback||(f=>setTimeout(f,400));
  const step=()=>{ // a few per idle slice: never block a frame
@@ -11126,7 +11271,60 @@ function drawTrip(W,H,t){
      {rot:(d.t-.5)*1.5});
     if(d.t<.18||d.t>.82){ctx.strokeStyle='rgba(255,255,255,.7)';ctx.lineWidth=2;
      for(let i=0;i<5;i++){ctx.beginPath();
-      ctx.arc(p[0]-26+i*13,p[1]+hPx*.7,4+((t*22+i*7)%8),Math.PI,0);ctx.stroke()}}}}}
+      ctx.arc(p[0]-26+i*13,p[1]+hPx*.7,4+((t*22+i*7)%8),Math.PI,0);ctx.stroke()}}}}
+  if(trip.whale){ // spout, back, then the fluke as it dives -- real size
+   const w=trip.whale,sp=w.sp,lenM=sp.size/100;
+   const p=proj(w.x,0,w.z);
+   if(p){const sc=p[2],wPx=lenM*sc; // real length at this distance
+    // sprite aspect per species, so the drawn width is the real length
+    const ar={'arctic-4':3.24,'arctic-6':1.98,'antarctic-16':2.93,
+     'antarctic-17':2.31,'antarctic-18':2.61}[sp.id]||2.6;
+    const hPx=wPx/ar;
+    const surf=w.t<.16?w.t/.16*.45
+     :w.t<.58?.45+Math.sin((w.t-.16)/.42*Math.PI)*.35
+     :Math.max(0,.8*(1-(w.t-.58)/.34));
+    let rel=w.heading-look;while(rel>Math.PI)rel-=Math.PI*2;
+    while(rel<-Math.PI)rel+=Math.PI*2;
+    const flip=Math.sin(rel)<0;
+    const dive=w.t>.58?Math.min(1,(w.t-.58)/.30):0;
+    const rot=(flip?-1:1)*dive*.38; // head down, tail fluke rises
+    const baseY=p[1]+hPx*(1-surf*.50)+dive*hPx*.35;
+    ctx.strokeStyle='rgba(255,255,255,'+(.22+.34*surf)+')';
+    ctx.lineWidth=Math.max(1.2,.05*sc);
+    ctx.beginPath();
+    ctx.ellipse(p[0],p[1]+2,wPx*(.40+w.t*.20),Math.max(2,wPx*.055),0,0,7);
+    ctx.stroke();
+    ctx.strokeStyle='rgba(255,255,255,'+(.14+.22*surf)+')';
+    ctx.beginPath();
+    ctx.ellipse(p[0],p[1]+2,wPx*.30,Math.max(1.5,wPx*.04),0,0,7);
+    ctx.stroke();
+    // dim body under the surface, then the part above it, clipped
+    // exactly at the waterline so it never looks pasted on top
+    drawPersonSprite(sp.id,p[0],baseY,hPx,flip,.30*(1-nightF*.4),{rot});
+    ctx.save();ctx.beginPath();ctx.rect(0,0,W,p[1]+2);ctx.clip();
+    drawPersonSprite(sp.id,p[0],baseY,hPx,flip,.97-nightF*.25,{rot});
+    ctx.restore();
+    const spoutK=w.t<.20?Math.sin(w.t/.20*Math.PI):0;
+    if(spoutK>.03){ // blow: a misty column from the head end
+     const headX=p[0]+(flip?-1:1)*wPx*.36;
+     const headY=p[1]-hPx*surf*.42,spH=2.3*sc*spoutK;
+     ctx.strokeStyle='rgba(242,252,255,'+(.55*spoutK)+')';
+     ctx.lineWidth=Math.max(1.4,.07*sc);ctx.lineCap='round';
+     for(let i=-3;i<=3;i++){ctx.beginPath();
+      ctx.moveTo(headX,headY);
+      ctx.quadraticCurveTo(headX+i*.16*sc,headY-spH,
+       headX+i*.34*sc,headY-spH*.42);ctx.stroke()}
+     ctx.fillStyle='rgba(242,252,255,'+(.5*spoutK)+')';
+     for(let i=0;i<12;i++){const a=i/12*Math.PI;
+      ctx.beginPath();
+      ctx.arc(headX+Math.cos(a)*1.1*sc,headY-spH*.72-Math.sin(a)*.5*sc,
+       Math.max(1,.09*sc),0,7);ctx.fill()}}
+    if(surf>.3){ // foam sliding along the back
+     ctx.strokeStyle='rgba(255,255,255,'+(.30*surf)+')';
+     ctx.lineWidth=Math.max(1.2,.06*sc);
+     ctx.beginPath();
+     ctx.ellipse(p[0],p[1]+1,wPx*.46,Math.max(2,wPx*.05),0,Math.PI*.08,Math.PI*.92);
+     ctx.stroke()}}}}
  // gulls
  ctx.strokeStyle=_tripMix('#5a6a72','#aebac2');ctx.lineWidth=2;
  for(let i=0;i<4;i++){const gx=((i*173+t*24*(i%2+1)+look*120)%(W+80)+(W+80))%(W+80)-40,
