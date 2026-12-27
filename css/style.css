@@ -419,3 +419,19 @@ header button,#coins{padding:8px 10px;white-space:nowrap}
  #pedals button{width:88px}
  #steeringWheel{width:132px;height:132px;right:calc(32.9vw - 66px)}
 }
+
+/* ===== v74: decor position/size/rotation/area controls ===== */
+.decorCard{margin:10px 0}
+.decorCtl{flex-wrap:wrap;margin:2px 0}
+.decorCtl .btn{flex:1 1 21%;min-width:0;padding:11px 2px;font-size:15px;margin:4px 0}
+.decorCard select{margin:4px 0 2px}
+
+/* Friends in the same room code: status chip + short stamp buttons */
+#friendChip{position:absolute;left:10px;top:92px;z-index:36;padding:6px 11px;border-radius:999px;background:rgba(8,28,44,.82);border:1px solid rgba(232,207,150,.55);color:#fdf6e3;font-size:12px;font-weight:700;letter-spacing:.04em;pointer-events:none;max-width:52vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#friendChip[hidden],#stampBar[hidden]{display:none}
+#stampBar{position:absolute;left:10px;top:128px;z-index:36;display:flex;flex-direction:column;gap:6px}
+#stampBar button{border:1px solid rgba(232,207,150,.55);border-radius:999px;background:rgba(8,28,44,.82);color:#fdf6e3;font-size:12px;font-weight:700;padding:8px 12px;min-height:36px;cursor:pointer;touch-action:manipulation}
+#stampBar button:active{transform:scale(.96);background:rgba(28,92,134,.92)}
+.friendGender{display:flex;gap:8px;margin:6px 0 4px}
+.friendGender .btn{flex:1;margin:0;min-height:48px}
+.friendBox label{display:block;margin-top:10px}
