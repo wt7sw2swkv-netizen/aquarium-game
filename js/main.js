@@ -2,7 +2,7 @@ const $=s=>document.querySelector(s), cv=$('#tank');
 // alpha:false lets the compositor skip blending the full-screen canvas;
 // desynchronized cuts input-to-photon latency on supporting browsers.
 let ctx=cv.getContext('2d',{alpha:false,desynchronized:true});
-ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='medium';
+ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
 const AREAS=window.AREAS, SPECIES=window.SPECIES, DECOR=window.DECOR;
 // Fallbacks so a stale/mixed cache can never leave the bottom menu dead.
 window.realIcon=window.realIcon||(()=> '');window.starIcons=window.starIcons||(r=>'');
@@ -138,6 +138,27 @@ let plaqueQuads=[],pendingPlaque=null,pendingShop=null; // wall species plaques 
 let viewTrans=0,pendingTank=null; // frontal-view dolly-in transition + tapped tank highlight
 const slotSide=i=>i%2===0?-1:1; // areas alternate left / right along the route
 const joy={x:0,y:0,mag:0,active:false};
+// Car controls are a real wheel + pedals, not the joystick: drag the
+// wheel round to steer (it self-centres on release), hold the pedals.
+const driveInput={wheel:0,dragging:false,pointerId:null,lastAngle:0,
+ accel:false,brake:false};
+let safeBottomPx=0;
+function paintWheel(){const r=$('#wheelRotor'),w=$('#steeringWheel');
+ if(r)r.style.transform='rotate('+(driveInput.wheel*57.2958).toFixed(1)+'deg)';
+ if(w)w.setAttribute('aria-valuenow',Math.round(driveInput.wheel/2.2*100))}
+function resetDriveInput(){driveInput.wheel=0;driveInput.dragging=false;
+ driveInput.pointerId=null;driveInput.accel=false;driveInput.brake=false;
+ document.querySelectorAll('#pedals button.on').forEach(b=>b.classList.remove('on'));
+ paintWheel()}
+function syncDriveControls(){
+ const driving=mode==='trip'&&!!trip&&trip.phase==='car';
+ const dc=$('#driveControls'),joyEl=$('#joy');
+ if(dc)dc.hidden=!driving;
+ document.body.classList.toggle('driving',driving);
+ if(joyEl&&!showAnim)joyEl.style.display=driving?'none':'';
+ if(!driving&&(driveInput.accel||driveInput.brake||driveInput.dragging))
+  resetDriveInput();
+ if(driving)paintWheel()}
 const keys=new Set();
 // ===== Real-life scale: ONE linear px-per-cm at each camera distance =====
 // No compression curve and no minimum size: at the same distance a 120cm
@@ -797,6 +818,7 @@ function syncTripBtns(){
  if(!trip)return;
  if(bb)bb.hidden=true; // no warp-back button: you drive/sail back yourself
  if(hb)hb.hidden=true;
+ syncDriveControls();
  const label=tripContextLabel(),sub=tripSecondaryLabel();
  if(cb){cb.hidden=false;if(cb.textContent!==label)cb.textContent=label}
  if(sb){sb.hidden=!sub;sb.style.left='';sb.style.right='';
@@ -806,7 +828,7 @@ function exitTripToPlaza(showToast){
  trip=null;mode='walk';hotelFloor=1;hotelInside=false;inLagoon=false;
  pos=routeZInv(CAR.z);lat=(CAR.x+1.35)/1.55;
  yawTarget=-Math.PI/2;pitchTarget=0;velZ=0;velLat=0;speedNorm=0;
- lastZoneId='O';
+ lastZoneId='O';syncDriveControls();
  const bb=$('#backBtn');if(bb){bb.hidden=true;bb.textContent='← 戻る'}
  _contextState='';
  resetInputs();syncShopBar();syncContextBtn();
@@ -828,7 +850,7 @@ function startTrip(){
  yawTarget=0;yaw=0;
  resetInputs();syncShopBar();syncTripBtns();sfx(520,.2);
  setTimeout(()=>sfx(392,.25),180);
- toast('自分で運転して海岸へ。スティック上アクセル・下ブレーキ・左右ハンドル。止まればどこでも降りて街を歩ける',5200)}
+ toast('自分で運転して海岸へ。ハンドルを回して曲がり、アクセルとブレーキで進む。止まればどこでも降りて街を歩ける',5200)}
 function startTripWalk(){
  if(mode!=='walk'||!nearCar())
   return blockedToast('街へは、ホテル前の駐車スペースから歩いて出られるよ。車の横まで来てね');
@@ -882,7 +904,7 @@ function tripContext(){
  try{audio()}catch(e){}
  if(trip.phase==='car'){
   if(Math.abs(trip.speed)>.6)
-   return blockedToast('走っている間は降りられないよ。スティックを下に倒して止まってから押してね');
+   return blockedToast('走っている間は降りられないよ。ブレーキを踏んで止まってから押してね');
   if(tripInRect(trip.x,trip.z,TRIP_AQ_PARK)){exitTripToPlaza(true);return}
   // stop anywhere and get out: the town is walkable from any street
   trip.carPos={x:trip.x,z:trip.z,heading:trip.heading};
@@ -1169,7 +1191,7 @@ function updateTrip(dt,ix,iy){
  if(keys.has('arrowup')||keys.has('w'))ay-=1;
  if(keys.has('arrowdown')||keys.has('s'))ay+=1;
  const mag=clamp(Math.hypot(ax,ay),0,1);
- const throttle=clamp(-ay,-1,1), steerIn=clamp(ax,-1,1);
+ let throttle=clamp(-ay,-1,1), steerIn=clamp(ax,-1,1);
  trip.lookHold=Math.max(0,(trip.lookHold||0)-dt);
  if(trip.fishing){ // rod out: you stand / sit still and fish
   const f=trip.fishing;f.t+=dt;
@@ -1228,10 +1250,24 @@ function updateTrip(dt,ix,iy){
     endFishing('遠くへ走られて逃げられた。休んだら巻いてね');
   }}
  if(trip.phase==='car'){
+  // Wheel + pedals only (keyboard still works): the wheel self-centres
+  // when released, like a real car, faster once rolling.
+  if(!driveInput.dragging&&!keys.has('arrowleft')&&!keys.has('a')&&
+   !keys.has('arrowright')&&!keys.has('d')){
+   const back=(1.7+2.6*clamp(Math.abs(trip.speed)/12.5,0,1))*dt;
+   driveInput.wheel=Math.abs(driveInput.wheel)<=back?0:
+    driveInput.wheel-Math.sign(driveInput.wheel)*back}
+  paintWheel();
   // Arcade driving feel (in the spirit of Asphalt 8, original tuning):
   // the wheel answers at once, acceleration is eager low down and keeps
   // pulling, braking while turning tucks the nose in (a light drift),
   // and the view widens with speed so velocity is felt, not just read.
+  steerIn=clamp(driveInput.wheel/2.2+
+   ((keys.has('arrowright')||keys.has('d'))?.75:0)-
+   ((keys.has('arrowleft')||keys.has('a'))?.75:0),-1,1);
+  throttle=driveInput.accel&&!driveInput.brake?1
+   :driveInput.brake&&!driveInput.accel?(trip.speed>.35?-1:-.55)
+   :driveInput.accel||driveInput.brake?0:throttle;
   const steerBoost=Math.sign(steerIn)*Math.pow(Math.abs(steerIn),1.2);
   trip.steer+=(steerBoost-trip.steer)*Math.min(1,dt*13);
   const thrBoost=Math.sign(throttle)*Math.pow(Math.abs(throttle),1.15);
@@ -1254,7 +1290,7 @@ function updateTrip(dt,ix,iy){
    clamp(Math.abs(trip.speed)/1.1,Math.abs(throttle)>.08?.72:0,1);
   const dhCar=-trip.steer*dt*rate*dir;
   trip.heading+=dhCar;
-  yawTarget=trip.heading;pitchTarget=clamp(pitchTarget,-.12,.12); // eyes front while driving
+  yawTarget=trip.heading;pitchTarget+=(0-pitchTarget)*Math.min(1,dt*7); // eyes front while driving
   const nx=trip.x+Math.sin(trip.heading)*trip.speed*dt;
   const nz=trip.z+Math.cos(trip.heading)*trip.speed*dt;
   if(tripDrivable(nx,nz)){trip.x=nx;trip.z=nz}
@@ -1263,7 +1299,7 @@ function updateTrip(dt,ix,iy){
   else if(tripDrivable(trip.x,nz)){trip.z=nz;trip.speed*=.65;
    tripBlockedToast('ここは建物で進めないよ。道路か駐車場を走ってね')}
   else{trip.speed*=.25;
-   tripBlockedToast('ここは進めないよ。ハンドルを切るか、スティック下で下がってね')}
+   tripBlockedToast('ここは進めないよ。ハンドルを切るか、ブレーキ／バックで下がってね')}
   trip.shakeT=Math.max(0,(trip.shakeT||0)-dt);
   // hitting another car: both dent, shake and stop (no gore, just damage)
   for(const n of [...(trip.npc||[]),...TRIP_PARKED_CARS]){
@@ -1573,7 +1609,7 @@ function openModal(html){resetInputs();body.innerHTML=html;modal.hidden=false;bo
 // visibility change so view control can never stay stuck.
 function resetInputs(){try{pointers.clear()}catch(e){}
  try{pinchD=0;tapStart=null;dragDecor=null;pendingTank=null;pendingPlaque=null;pendingShop=null}catch(e){}
- joy.x=0;joy.y=0;joy.mag=0;joy.active=false;
+ joy.x=0;joy.y=0;joy.mag=0;joy.active=false;resetDriveInput();
  if(window.__resetJoy)window.__resetJoy();
  const knob=$('#joyKnob');if(knob)knob.style.transform='translate(-50%,-50%)';
  keys.clear()}
@@ -1669,6 +1705,8 @@ window.__perfLevel=0;
 let viewW=0,viewH=0;
 function resize(){const r=cv.parentElement.getBoundingClientRect(),d=qualityDpr;
  viewW=r.width;viewH=r.height;
+ safeBottomPx=parseFloat(getComputedStyle(document.documentElement)
+  .getPropertyValue('--safe-bottom'))||0;
  const w=Math.max(1,Math.round(r.width*d)),h=Math.max(1,Math.round(r.height*d));
  if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
  ctx.setTransform(d,0,0,d,0,0);ctx.imageSmoothingQuality='medium'}
@@ -7848,6 +7886,7 @@ function syncShowBtns(){
   const sub=hype.querySelector('.hypeSub');
   if(sub&&inShow)sub.textContent='押すと観客が盛り上がる'}
  if(joyEl)joyEl.style.display=inShow?'none':''; // no stick in ANY show
+ syncDriveControls(); // and no stick in the car either (wheel+pedals)
 }
 function hypeShow(){if(!showAnim)return;
  const now=performance.now();
@@ -8701,7 +8740,7 @@ else{const dx=e.clientX-old.x,dy=e.clientY-old.y;
  // (This was the "drag right, view goes left" bug outside.)
  const vw=Math.max(1,cv.clientWidth),vh=Math.max(1,cv.clientHeight);
  if(mode==='trip'&&trip&&trip.phase==='car'){
-  yawTarget=trip.heading;pitchTarget=clamp(pitchTarget-dy/vh*.35,-.12,.12)}
+  yawTarget=trip.heading;pitchTarget=0} // front only: steer with the wheel
  else if(mode==='trip'){yawTarget=wrapYaw(yawTarget-dx/vw*2.35);
   if(trip)trip.lookHold=5}
  else if(mode==='walk')yawTarget=wrapYaw(yawTarget+dx/vw*2.6);
@@ -8794,6 +8833,47 @@ cv.addEventListener('wheel',e=>{e.preventDefault();
  joyEl.addEventListener('lostpointercapture',endJoy);
  addEventListener('pointerup',endJoy);addEventListener('pointercancel',endJoy);
  addEventListener('blur',()=>endJoy(null))})();
+// --- steering wheel (drag round) + pedals (hold) ---
+(function(){const wheel=$('#steeringWheel');if(!wheel)return;
+ const angleOf=e=>{const r=wheel.getBoundingClientRect();
+  return Math.atan2(e.clientY-(r.top+r.height/2),
+   e.clientX-(r.left+r.width/2))};
+ const radiusOf=e=>{const r=wheel.getBoundingClientRect();
+  return Math.hypot(e.clientX-(r.left+r.width/2),
+   e.clientY-(r.top+r.height/2))};
+ wheel.addEventListener('pointerdown',e=>{
+  if(!(mode==='trip'&&trip&&trip.phase==='car'))return;
+  e.preventDefault();e.stopPropagation();
+  try{wheel.setPointerCapture(e.pointerId)}catch(err){}
+  driveInput.dragging=true;driveInput.pointerId=e.pointerId;
+  driveInput.lastAngle=angleOf(e);try{audio()}catch(err){}});
+ wheel.addEventListener('pointermove',e=>{
+  if(!driveInput.dragging||e.pointerId!==driveInput.pointerId)return;
+  e.preventDefault();e.stopPropagation();
+  if(radiusOf(e)<16)return; // hub: angle is meaningless there
+  const a=angleOf(e);let d=a-driveInput.lastAngle;
+  while(d>Math.PI)d-=Math.PI*2;while(d<-Math.PI)d+=Math.PI*2;
+  driveInput.lastAngle=a;
+  driveInput.wheel=clamp(driveInput.wheel+d,-2.2,2.2);paintWheel()});
+ const endWheel=e=>{if(e&&driveInput.pointerId!==null&&
+   e.pointerId!==driveInput.pointerId)return;
+  driveInput.dragging=false;driveInput.pointerId=null};
+ wheel.addEventListener('pointerup',endWheel);
+ wheel.addEventListener('pointercancel',endWheel);
+ wheel.addEventListener('lostpointercapture',endWheel);
+ const pedal=(id,key)=>{const b=$(id);if(!b)return;
+  const on=e=>{if(!(mode==='trip'&&trip&&trip.phase==='car'))return;
+   e.preventDefault();e.stopPropagation();
+   try{b.setPointerCapture(e.pointerId)}catch(err){}
+   driveInput[key]=true;b.classList.add('on');try{audio()}catch(err){}};
+  const off=e=>{driveInput[key]=false;b.classList.remove('on')};
+  b.addEventListener('pointerdown',on);
+  b.addEventListener('pointerup',off);
+  b.addEventListener('pointercancel',off);
+  b.addEventListener('lostpointercapture',off);
+  b.addEventListener('contextmenu',e=>e.preventDefault())};
+ pedal('#accelBtn','accel');pedal('#brakeBtn','brake');
+ addEventListener('blur',resetDriveInput)})();
 // --- back to corridor + bench + keyboard (WASD/arrows, walking only) ---
 (function(){
  const bb=$('#backBtn');if(bb)bb.addEventListener('click',()=>{if(mode==='trip')tripBack();else if(mode==='fureai')exitFureai();else exitView()});
@@ -9870,25 +9950,74 @@ function drawTrip(W,H,t){
   const f=dx*fx+dz*fz,r=dx*rx+dz*rz;
   if(f<.6)return null;
   return[W/2+r/f*focal,horizon+(eyeY-y)/f*focal,focal/f,f]};
+ // Clip a world polygon against the near plane (f >= .55m) so ground,
+ // roads and facades that pass beside/behind the camera still fill the
+ // foreground correctly instead of vanishing and leaving sea/base colour.
+ const clipNear=(pts,uvs)=>{
+  const out=[],outUv=[];
+  const fOf=q=>(q[0]-trip.x)*fx+(q[2]-trip.z)*fz;
+  for(let i=0;i<pts.length;i++){
+   const a=pts[i],b=pts[(i+1)%pts.length],fa=fOf(a),fb=fOf(b);
+   const ua=uvs?uvs[i]:null,ub=uvs?uvs[(i+1)%pts.length]:null;
+   if(fa>=.55){out.push(a);if(uvs)outUv.push(ua)}
+   if((fa>=.55)!==(fb>=.55)){
+    const k=(.55-fa)/(fb-fa);
+    out.push([a[0]+(b[0]-a[0])*k,a[1]+(b[1]-a[1])*k,a[2]+(b[2]-a[2])*k]);
+    if(uvs)outUv.push([ua[0]+(ub[0]-ua[0])*k,ua[1]+(ub[1]-ua[1])*k])}}
+  return{pts:out,uvs:outUv}};
  const poly3=(pts,fill,stroke,lw)=>{
-  const ps=pts.map(p=>proj(p[0],p[1],p[2]));
-  if(ps.some(p=>!p))return false;
-  ctx.beginPath();ps.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));
+  const clipped=clipNear(pts).pts;
+  if(clipped.length<3)return false;
+  const ps=clipped.map(q=>proj(q[0],q[1],q[2]));
+  if(ps.some(q=>!q))return false;
+  ctx.beginPath();ps.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));
   ctx.closePath();if(fill){ctx.fillStyle=fill;ctx.fill()}
   if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw||1.2;ctx.stroke()}
   return true};
+ // Texture a quad with subdivided affine triangles. The old version
+ // stretched the whole image over the quad's screen bounding box, which
+ // smeared facades/sea across the road when seen at an angle.
+ const drawTexTri=(im,src,dst)=>{
+  const [x0,y0]=src[0],[x1,y1]=src[1],[x2,y2]=src[2];
+  const [u0,v0]=dst[0],[u1,v1]=dst[1],[u2,v2]=dst[2];
+  const den=(y1-y2)*(x0-x2)+(x2-x1)*(y0-y2);
+  if(!den)return;
+  const m11=((y1-y2)*(u0-u2)-(y0-y2)*(u1-u2))/den;
+  const m12=(-(x1-x2)*(u0-u2)+(x0-x2)*(u1-u2))/den;
+  const m21=((y1-y2)*(v0-v2)-(y0-y2)*(v1-v2))/den;
+  const m22=(-(x1-x2)*(v0-v2)+(x0-x2)*(v1-v2))/den;
+  ctx.save();
+  ctx.beginPath();ctx.moveTo(u0,v0);ctx.lineTo(u1,v1);ctx.lineTo(u2,v2);
+  ctx.closePath();ctx.clip();
+  ctx.transform(m11,m21,m12,m22,
+   u2-m11*x2-m12*y2,v2-m21*x2-m22*y2);
+  ctx.drawImage(im,0,0);
+  ctx.restore()};
  const polyTex=(pts,src,alpha)=>{
   const im=tripImg(src);if(!im)return false;
-  const ps=pts.map(q=>proj(q[0],q[1],q[2]));
-  if(ps.some(q=>!q))return false;
-  const xs=ps.map(q=>q[0]),ys=ps.map(q=>q[1]);
-  const x0=Math.min(...xs),x1=Math.max(...xs),
-   y0=Math.min(...ys),y1=Math.max(...ys);
-  if(x1-x0<4||y1-y0<4)return false;
+  const uvs=[[0,1],[1,1],[1,0],[0,0]];
+  const ps0=pts.map(q=>proj(q[0],q[1],q[2]));
+  const vis=ps0.filter(Boolean);
+  if(!vis.length)return false;
+  const bw=Math.max(...vis.map(q=>q[0]))-Math.min(...vis.map(q=>q[0]));
+  const bh=Math.max(...vis.map(q=>q[1]))-Math.min(...vis.map(q=>q[1]));
+  const nx=clamp(Math.round(bw/110),1,6),ny=clamp(Math.round(bh/110),1,6);
+  const at=(u,v)=>{ // bilinear world point + uv
+   const top=pts[3].map((c,i)=>c+(pts[2][i]-c)*u);
+   const bot=pts[0].map((c,i)=>c+(pts[1][i]-c)*u);
+   return{pt:bot.map((c,i)=>c+(top[i]-c)*v),uv:[u,1-v]}};
   ctx.save();ctx.globalAlpha=alpha;
-  ctx.beginPath();ps.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));
-  ctx.closePath();ctx.clip();
-  ctx.drawImage(im,x0,y0,x1-x0,y1-y0);
+  for(let i=0;i<nx;i++)for(let j=0;j<ny;j++){
+   const cs=[at(i/nx,j/ny),at((i+1)/nx,j/ny),
+    at((i+1)/nx,(j+1)/ny),at(i/nx,(j+1)/ny)];
+   const clipped=clipNear(cs.map(c=>c.pt),cs.map(c=>c.uv));
+   if(clipped.pts.length<3)continue;
+   const dst=clipped.pts.map(q=>proj(q[0],q[1],q[2]));
+   if(dst.some(q=>!q))continue;
+   const srcPx=clipped.uvs.map(([u,v])=>[u*im.naturalWidth,v*im.naturalHeight]);
+   for(let k=1;k<dst.length-1;k++)
+    drawTexTri(im,[srcPx[0],srcPx[k],srcPx[k+1]],
+     [dst[0],dst[k],dst[k+1]])}
   ctx.restore();return true};
  const spriteBill=(src,x,z,widthM,flip,alpha,yBase)=>{
   const im=tripImg(src);if(!im)return false;
@@ -10018,25 +10147,8 @@ function drawTrip(W,H,t){
    ctx.lineWidth=2;ctx.beginPath();
    const gw2=8+i*4.4+Math.sin(t*2.4+i*1.7)*7;
    ctx.moveTo(gp[0]-gw2,gy2);ctx.lineTo(gp[0]+gw2,gy2);ctx.stroke()}}
- // photographic sea surface: perspective strips of generated water
- // texture, scrolling with travel so the surface feels alive
- const seaIm=tripImg('assets/sprites/tex-sea.webp?v=68');
- if(seaIm&&horizon<H){
-  const southK=clamp(Math.cos(look)*.5+.5,0,1);
-  ctx.save();
-  for(let i=0;i<22;i++){
-   const u0=i/22,u1=(i+1)/22;
-   const y0=horizon+Math.pow(u0,1.7)*(H-horizon);
-   const y1=horizon+Math.pow(u1,1.7)*(H-horizon)+1;
-   const sy=((u0*seaIm.naturalHeight+t*10+trip.z*2)%seaIm.naturalHeight);
-   ctx.globalAlpha=(.34+.58*u0)*(.45+.55*southK)*(1-nightF*.55)*(1-wf*.35);
-   const dw=W*(1.15+u0*.5),dx=(W-dw)/2-Math.sin(look)*W*.12
-    -((trip.x*4)%40-20)*u0;
-   ctx.drawImage(seaIm,0,sy,seaIm.naturalWidth,
-    Math.min(42,seaIm.naturalHeight-sy),dx,y0,dw,y1-y0);
-  }
-  ctx.restore();
- }
+ // (Sea texture lives on the sea ground quad only. A screen-space
+ // strip layer used to paint water across the road/bonnet in town.)
  // ---- parking lots, sidewalks, roads (the whole grid) ----
  const asphalt=greyMix('#454c54','#2e343a'),pave=greyMix('#c9cdd0','#8b939a');
  groundQuad(TRIP_AQ_PARK.x0,TRIP_AQ_PARK.z0,TRIP_AQ_PARK.x1,TRIP_AQ_PARK.z1,_tripMix('#5c646c','#2a2f36'));
@@ -10090,26 +10202,6 @@ function drawTrip(W,H,t){
   const p=proj(gx,0,gz);if(!p||p[3]>60||p[1]>H)continue;
   ctx.fillStyle=i%3?'rgba(255,255,255,.10)':'rgba(0,0,0,.16)';
   ctx.fillRect(p[0],p[1],Math.max(1,p[2]*.16),Math.max(1,p[2]*.07))}
- // photographic ground grain (asphalt in town, wet sand at the beach),
- // pattern offset by world position so it travels with you
- const grainSrc=trip.z>58?'assets/sprites/tex-sand.webp?v=68'
-  :'assets/sprites/tex-asphalt.webp?v=68';
- const grainIm=tripImg(grainSrc);
- if(grainIm&&horizon<H){
-  ctx.save();
-  ctx.beginPath();ctx.rect(0,Math.max(0,horizon),W,H-Math.max(0,horizon));
-  ctx.clip();
-  ctx.globalAlpha=trip.z>58?.20:.16;
-  try{ctx.globalCompositeOperation='overlay'}catch(e){}
-  const pat=ctx.createPattern(grainIm,'repeat');
-  if(pat){
-   if(pat.setTransform)try{pat.setTransform(new DOMMatrix()
-    .translate(-((trip.x*14)%256),-((trip.z*14)%256)).scale(.55))}catch(e){}
-   ctx.fillStyle=pat;
-   ctx.fillRect(0,Math.max(0,horizon),W,H-Math.max(0,horizon));
-  }
-  ctx.restore();
- }
  if(wf>.3){ // lamp / sign reflections smeared on wet asphalt
   ctx.save();ctx.globalAlpha=(wf-.3)*.5;
   for(const rx0 of TRIP_ROADS_X)for(let z=-64;z<=64;z+=17){
@@ -10150,7 +10242,7 @@ function drawTrip(W,H,t){
  const windows=(x0,x1,h,z0,z1,seed)=>{
   // lit window grid on the two faces toward the camera, near only
   const cx=(x0+x1)/2,cz=(z0+z1)/2;
-  if(Math.hypot(cx-trip.x,cz-trip.z)>44)return;
+  if(Math.hypot(cx-trip.x,cz-trip.z)>78)return;
   const floors=Math.min(4,Math.max(1,Math.floor(h/3.1)));
   const face=(fixed,vertical,from,to)=>{
    // generated photorealistic facade texture under the window grid
@@ -10167,8 +10259,10 @@ function drawTrip(W,H,t){
     const col=nightF>.35&&lit?'rgba(255,214,140,.95)':_tripMix('#8fb6c9','#141c26');
     if(vertical)poly3([[fixed,y0,u0],[fixed,y0,u1],[fixed,y1,u1],[fixed,y1,u0]],col);
     else poly3([[u0,y0,fixed],[u1,y0,fixed],[u1,y1,fixed],[u0,y1,fixed]],col)}};
-  if(Math.abs(trip.z-cz)>Math.abs(trip.x-cx)){if(trip.z>cz)face(z1,false,x0,x1);else face(z0,false,x0,x1)}
-  else if(trip.x>cx)face(x1,true,z0,z1);else face(x0,true,z0,z1);
+  // both faces the camera can see get the facade (corner buildings
+  // used to show one textured wall and one huge blank wall)
+  if(trip.z>cz)face(z1,false,x0,x1);else face(z0,false,x0,x1);
+  if(trip.x>cx)face(x1,true,z0,z1);else face(x0,true,z0,z1);
   // floor slab lines + balcony rails break up the flat facade
   for(let fl=1;fl<floors;fl++){const y=fl*3.1;
    poly3([[x0,y,z1+.02],[x1,y,z1+.02],[x1,y+.16,z1+.02],[x0,y+.16,z1+.02]],
@@ -10470,24 +10564,36 @@ function drawTrip(W,H,t){
  const interiorA=trip.phase==='car'?1:clamp(Math.cos(viewOff),0,1);
  const interiorX=trip.phase==='car'?0:-Math.sin(viewOff)*W*.85;
  if(trip.phase==='car'&&interiorA>.03){
-  if(tripImg('assets/sprites/car-cockpit.webp?v=70')){
-   ctx.save();ctx.globalAlpha=interiorA;ctx.translate(interiorX,0);
-   const shakeY2=calmMotion()?0:Math.sin(t*29)*spdK*1.6;
-   drawTripPlateBottom('assets/sprites/car-cockpit.webp?v=70',W,H,1.08,.62,shakeY2+H*.045);
-   if(nightF>.05){ctx.fillStyle='rgba(4,10,22,'+(nightF*.42)+')';
-    ctx.fillRect(-W*.2,0,W*1.4,H)}
-   // live speed readout over the photographed cluster area
-   ctx.fillStyle='rgba(6,16,26,.78)';
-   rr(W*.58,H*.705,W*.22,30,9);ctx.fill();
+  const cockpitIm=tripImg('assets/sprites/car-cockpit.webp?v=71');
+  if(cockpitIm){
+   // Portrait phone, landscape cockpit plate: draw it as two crops so
+   // the mirror sits at the TOP and the dash/wheel above the bottom
+   // menu. (Bottom-aligning the whole plate put the mirror mid-screen
+   // and buried the wheel under the area/menu bars.)
+   ctx.save();ctx.globalAlpha=interiorA;
+   const shakeY2=calmMotion()?0:Math.sin(t*29)*spdK*1.4;
+   const navTop=H-120-safeBottomPx; // top edge of area+menu bars
+   if(nightF>.05)ctx.filter='brightness('+(1-nightF*.45)+')';
+   // roof + rear-view mirror + A-pillar tops (source y 0..360)
+   {const dw=W*1.30,dh=dw*360/1280,dx=W/2-dw*(532/1280);
+    ctx.drawImage(cockpitIm,0,0,1280,360,dx,56+shakeY2*.4,dw,dh)}
+   // dash + wheel (source y 330..720), bottom resting on the menu bars;
+   // wheel centre lands at x=.67W, y=navTop-79, under the DOM wheel
+   const dw2=W*1.18,dh2=dw2*390/1280,dx2=W*.63-dw2*.63;
+   const dashTop=navTop-dh2+shakeY2;
+   ctx.drawImage(cockpitIm,0,330,1280,390,dx2,dashTop,dw2,dh2);
+   ctx.filter='none';
+   // live speed on the nav screen, distance under it
+   const navX=dx2+dw2*(540/1280),navY=dashTop+dh2*(75/390);
+   ctx.fillStyle='rgba(6,16,26,.82)';
+   rr(navX-40,navY-15,80,30,8);ctx.fill();
    ctx.fillStyle='#bfe6f7';ctx.textAlign='center';
    ctx.font='800 15px sans-serif';
-   ctx.fillText(Math.round(Math.abs(trip.speed)*3.6)+' km/h',W*.69,H*.705+20);
-   ctx.fillStyle='rgba(6,16,26,.66)';
-   rr(W*.08,H*.705,W*.26,30,9);ctx.fill();
-   ctx.fillStyle='#fdf6e3';ctx.font='700 12px sans-serif';
-   ctx.fillText('港まで '+Math.round(tripDistTo(6,68))+'m',W*.21,H*.705+20);
+   ctx.fillText(Math.round(Math.abs(trip.speed)*3.6)+' km/h',navX,navY+5);
+   ctx.fillStyle='rgba(253,246,227,.92)';ctx.font='700 11px sans-serif';
+   ctx.fillText('港まで '+Math.round(tripDistTo(6,68))+'m',navX,navY+30);
    if((trip.carDmg||0)>0){ // crack + scratches on your windshield
-    const cx3=W*.16,cy3=H*.58;
+    const cx3=W*.16,cy3=H*.42;
     ctx.strokeStyle='rgba(235,245,250,.55)';ctx.lineWidth=1.3;
     for(let i=0;i<Math.ceil(trip.carDmg)*3;i++){
      const a=-.4+i*.42;ctx.beginPath();ctx.moveTo(cx3,cy3);
@@ -10496,21 +10602,15 @@ function drawTrip(W,H,t){
     ctx.beginPath();ctx.arc(cx3,cy3,W*.09,.4,2.6);ctx.stroke()}
    if(wf>.35){const wa=Math.sin(t*2.6)*.85;
     ctx.strokeStyle='rgba(20,26,32,.85)';ctx.lineWidth=4;ctx.lineCap='round';
-    ctx.beginPath();ctx.moveTo(W*.42,H*.70);
-    ctx.lineTo(W*.42+Math.sin(wa)*W*.34,H*.70-Math.cos(wa)*H*.30);ctx.stroke()}
-   if(spdK>.55&&!calmMotion()){
-    ctx.strokeStyle='rgba(255,255,255,'+(.20*(spdK-.55))+')';ctx.lineWidth=2;
-    for(let i=0;i<10;i++){const side=i%2?1:-1;
-     const sy=H*(.18+((i*37+t*260)%55)/100);
-     ctx.beginPath();ctx.moveTo(side>0?W:0,sy);
-     ctx.lineTo(side>0?W-W*.13:W*.13,sy+H*.02);ctx.stroke()}}
+    ctx.beginPath();ctx.moveTo(W*.42,dashTop+6);
+    ctx.lineTo(W*.42+Math.sin(wa)*W*.34,dashTop+6-Math.cos(wa)*H*.30);ctx.stroke()}
    ctx.restore();
   }else{
   // A real-feeling cockpit, right-hand drive: roof edge, A-pillars,
   // mirrors, layered dash with stitching and vents, twin dials, nav
   // screen and a wheel that turns with your steering. Original drawing.
   ctx.save();ctx.globalAlpha=interiorA;ctx.translate(interiorX,0);
-  const dashY=H*.80,shakeY=calmMotion()?0:Math.sin(t*29)*spdK*1.6;
+  const dashY=H-252-safeBottomPx,shakeY=calmMotion()?0:Math.sin(t*29)*spdK*1.6;
   ctx.translate(0,shakeY);
   const trim=_tripMix('#434a54','#171c23'),trimD=_tripMix('#2c323b','#0e1218'),
    trimL=_tripMix('#59626e','#232a33');
@@ -10617,8 +10717,8 @@ function drawTrip(W,H,t){
   dial(clX+W*.072,'回転',clamp(.18+spdK*.75+
    (Math.abs(trip.steer)>.5?.08:0),0,1),'');
   // steering wheel: rim, spokes, hub, turning with your input
-  const whX=W*.68,whY=H*1.04,whR=Math.min(W,H)*.155;
-  ctx.save();ctx.translate(whX,whY);ctx.rotate(trip.steer*1.15);
+  const whX=W*.671,whY=H-199-safeBottomPx,whR=68;
+  ctx.save();ctx.translate(whX,whY);ctx.rotate(driveInput.wheel);
   ctx.strokeStyle=trimD;ctx.lineWidth=11;
   ctx.beginPath();ctx.arc(0,0,whR,0,7);ctx.stroke();
   ctx.strokeStyle='rgba(255,255,255,.16)';ctx.lineWidth=3;
@@ -10763,7 +10863,7 @@ function drawTrip(W,H,t){
    (tipY+bobY)/2+(fight&&f.tension<.25?26:6),bobX,bobY);ctx.stroke();
   // rod + hands: generated photorealistic plate, anchored at its tip,
   // leaning with the fish and dipping under load
-  const rodIm=tripImg('assets/sprites/fishing-rod.webp?v=70');
+  const rodIm=tripImg('assets/sprites/fishing-rod.webp?v=71');
   if(rodIm){
    const dw=W*.98,dh=dw*rodIm.naturalHeight/rodIm.naturalWidth;
    const tapAge=f.tapAt?(performance.now()-f.tapAt)/1000:9;
