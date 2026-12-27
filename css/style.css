@@ -333,3 +333,14 @@ textarea.saveCode{width:100%;min-height:96px;border-radius:14px;border:1px solid
 .settingRow{margin:14px 0}
 .settingRow label{display:flex;justify-content:space-between;gap:10px;font-weight:700;color:var(--ink)}
 .settingRow input[type=range]{width:100%;min-height:44px}
+
+/* v68: stacked action buttons never overlap; catch modal on top */
+#contextBtn{right:14px;bottom:calc(186px + env(safe-area-inset-bottom));max-width:46vw}
+#sitBtn{left:auto;right:14px;transform:none;bottom:calc(262px + env(safe-area-inset-bottom));max-width:52vw;min-width:118px}
+#sitBtn:active{transform:scale(.96)}
+@media (max-height:700px){#contextBtn{bottom:calc(168px + env(safe-area-inset-bottom))}#sitBtn{bottom:calc(240px + env(safe-area-inset-bottom))}}
+#modal{z-index:80}
+#toast{z-index:95}
+.catchCard{animation:catchPop .45s cubic-bezier(.2,1.6,.4,1)}
+@keyframes catchPop{0%{transform:scale(.82);opacity:0}100%{transform:scale(1);opacity:1}}
+.catchCard .detailArt img{height:190px}
