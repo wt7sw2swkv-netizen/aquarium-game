@@ -746,6 +746,22 @@ function tripWalkable(x,z){
   if(x>b.x0+.3&&x<b.x0+b.w-.3&&z>b.z0+.3&&z<b.z0+b.d-.3)return false;
  return true}
 const tripDistTo=(x,z)=>trip?Math.hypot(trip.x-x,trip.z-z):1e9;
+// Where the boat can put you ashore: beside the pier, at the harbour
+// mooring, or in the shallows off the beach. Null = too far from land.
+function boatLandingSpot(){
+ if(!trip||trip.phase!=='boat')return null;
+ const pdx=Math.max(TRIP_PIER.x0-trip.x,0,trip.x-TRIP_PIER.x1);
+ const pdz=Math.max(TRIP_PIER.z0-trip.z,0,trip.z-TRIP_PIER.z1);
+ if(Math.hypot(pdx,pdz)<=7.5)
+  return{name:'桟橋',label:'桟橋へ降りる',
+   x:clamp(trip.x,TRIP_PIER.x0+.8,TRIP_PIER.x1-.8),
+   z:clamp(trip.z,TRIP_PIER.z0+2,TRIP_PIER.z1-2)};
+ if(tripDistTo(TRIP_DOCK.x,TRIP_DOCK.z)<16)
+  return{name:'港',label:'港へ降りる',x:TRIP_PIER.x1-1.2,z:TRIP_DOCK.z};
+ if(trip.z<=91&&Math.abs(trip.x)<=66)
+  return{name:'砂浜',label:'砂浜へ降りる',
+   x:clamp(trip.x,-60,60),z:81.5};
+ return null}
 function tripContextLabel(){
  if(!trip)return'';
  if(trip.phase==='car')return'車を降りる';
@@ -753,17 +769,19 @@ function tripContextLabel(){
  if(trip.phase==='dive')return'浮上する';
  if(trip.phase==='shore'){
   if(tripShopNear())return'店に入る';
-  if(tripDistTo(TRIP_DOCK.x-5,TRIP_DOCK.z)<4.6)return'船に乗る';
+  if(tripDistTo(TRIP_DOCK.x-5,TRIP_DOCK.z)<4.6||
+   (trip.boatPos&&tripDistTo(trip.boatPos.x,trip.boatPos.z)<9))return'船に乗る';
   if(trip.carPos&&tripDistTo(trip.carPos.x,trip.carPos.z)<4.6)return'車に乗る';
   if(tripInRect(trip.x,trip.z,TRIP_AQ_PARK))return'水族館へ戻る';
   return'乗る'}
- if(Math.abs(trip.speed)>.5)return'降りる';
- return tripDistTo(TRIP_DOCK.x,TRIP_DOCK.z)<14?'船を降りる':'素潜り'}
+ const spot=boatLandingSpot();
+ if(spot)return spot.label;
+ return Math.abs(trip.speed)>.5?'陸へ降りる':'素潜り'}
 function tripSecondaryLabel(){
  if(!trip)return'';
  if(trip.fishing){const fs=trip.fishing.state;
   return fs==='power'?'投げる！':fs==='bite'?'アワセ！'
-   :fs==='fight'?'巻く（長押し）':'竿を上げる'}
+   :fs==='fight'?'巻く（連打！）':'竿を上げる'}
  if(trip.phase==='shop'&&trip.shop)
   return trip.shop.item+' '+trip.shop.price.toLocaleString()+'で買う';
  if(trip.phase==='boat')return Math.abs(trip.speed)>.5?'釣りをする':'釣りをする';
@@ -852,7 +870,7 @@ function makeTripNpc(){
  const cols=['#c9c9c9','#7fa8c9','#a8b8a0','#c98a7f','#e2e2e2','#8a9ab0'];
  return cols.map((col,i)=>({col,
   x:TRIP_ROADS_X[i%TRIP_ROADS_X.length]+(i%2?1.9:-1.9),
-  z:-55+i*19,heading:i%2?Math.PI:0,speed:5.5+(i%3)}))}
+  z:-55+i*19,heading:i%2?Math.PI:0,speed:4.2+(i%3)*.7,dmg:0,hitCd:0,shakeT:0}))}
 function tripBack(){
  // Escape / back never warps: it only gets you out of the vehicle when
  // you have actually parked / moored, otherwise it explains why not.
@@ -888,9 +906,11 @@ function tripContext(){
    trip.inX=0;trip.inZ=2.2;trip.speed=0;
    yawTarget=Math.PI;syncTripBtns();sfx(784,.2);
    toast(sh.name+'に入った',3000);return}
-  if(tripDistTo(TRIP_DOCK.x-5,TRIP_DOCK.z)<4.6){
-   trip.phase='boat';trip.x=TRIP_DOCK.x;trip.z=TRIP_DOCK.z;
-   trip.heading=0;trip.speed=0;yawTarget=0;
+  if(tripDistTo(TRIP_DOCK.x-5,TRIP_DOCK.z)<4.6||
+   (trip.boatPos&&tripDistTo(trip.boatPos.x,trip.boatPos.z)<9)){
+   const bp=trip.boatPos||TRIP_DOCK;
+   trip.phase='boat';trip.x=bp.x;trip.z=bp.z;
+   trip.heading=bp.heading||0;trip.speed=0;yawTarget=trip.heading;
    S.tripCount=(S.tripCount||0)+1;S.happy=Math.min(100,S.happy+2);save();
    syncTripBtns();sfx(587,.3);
    toast('船に乗った。スティック上前進・下後退・左右で舵。止まれば釣りや素潜りもできる',5200);return}
@@ -905,13 +925,20 @@ function tripContext(){
   return blockedToast('近くに乗れるものがないよ。船まで約'+Math.max(1,Math.round(db))+
    'm、車まで約'+Math.max(1,Math.round(dc))+'m。店の入口に近づくと入れるよ')}
  if(trip.phase==='boat'){
+  const spot=boatLandingSpot();
   if(Math.abs(trip.speed)>.5)
-   return blockedToast('船が動いている間は降りられないよ。スティックを下に倒して止まってから押してね');
-  if(tripDistTo(TRIP_DOCK.x,TRIP_DOCK.z)<14){
-   trip.phase='shore';trip.x=TRIP_PIER.x1-1.2;trip.z=TRIP_DOCK.z;
+   return blockedToast(spot
+    ?spot.name+'のそばだよ。スティックを下に倒して止まれば「'+spot.label+'」で降りられるよ'
+    :'船が動いている間は降りられないよ。港・桟橋・砂浜に近づいて止まってね（港まで約'+
+     Math.max(1,Math.round(tripDistTo(TRIP_DOCK.x,TRIP_DOCK.z)))+'m）');
+  if(spot){
+   trip.boatPos={x:trip.x,z:trip.z,heading:trip.heading};
+   trip.phase='shore';trip.x=spot.x;trip.z=spot.z;
    trip.heading=Math.PI;trip.speed=0;yawTarget=Math.PI;trip.fishing=null;
+   trip.landingHint=false;
    syncTripBtns();sfx(660,.2);
-   toast('船着き場に戻った。駐車場の車まで歩いて行けるよ',4200);return}
+   toast(spot.name+'へ降りた。駐車場の車まで歩いて行けるよ。船はここに置いてあるよ',4600);
+   return}
   startDive('boat');return}}
 function startDive(from){
  if(!trip||trip.phase==='dive')return;
@@ -956,8 +983,8 @@ function tripSecondary(){
 // Modelled on real fishing games: time the cast, watch the float for
 // the nibble, set the hook inside a short window, then reel while
 // managing line tension against a fish that runs, shakes and jumps.
-// Reel by holding the button or pushing the stick up; ease off (stick
-// down) when it runs, and lean the stick toward the fish to follow it.
+// Mash the button to reel (each tap cranks the handle); stop mashing
+// and ease off (stick down) when it runs, lean the stick to follow it.
 const FISH_POOL=[ // [species id, weight shore, weight boat]
  ['pacific-10',22,14],['pacific-9',20,16],['pacific-8',16,16],
  ['pacific-11',12,10],['coral-10',10,6],['coral-1',8,4],
@@ -975,7 +1002,7 @@ function pickCatch(){
  return SPECIES.find(x=>x.id==='pacific-9')}
 function startFishing(){
  if(trip.fishing)return;
- trip.fishing={state:'power',t:0,power:0,dir:1,reelHold:false};
+ trip.fishing={state:'power',t:0,power:0,dir:1,reelPulse:0,taps:0,tapAt:0};
  syncTripBtns();sfx(587,.2);
  toast('ゲージがいい所で「投げる！」を押してね。遠くへ投げるほど大物が来やすいよ',4200)}
 function castFishing(){
@@ -998,7 +1025,7 @@ function hookSet(){
  f.phase='run';f.phaseT=.8+Math.random();f.lateral=0;f.latV=0;
  f.slackT=0;f.overT=0;f.jumpT=0;
  syncTripBtns();sfx(1180,.2);
- toast('かかった！ 長押しで巻いて、走ったら緩めてね',3600)}
+ toast('かかった！ 連打で巻いて、走ったら連打を止めてスティック下で緩めてね',4200)}
 function endFishing(msg){
  trip.fishing=null;syncTripBtns();if(msg)toast(msg,3600)}
 function landFish(){
@@ -1041,7 +1068,12 @@ function reelFishing(){
  const f=trip.fishing;if(!f)return;
  if(f.state==='power'){castFishing();return}
  if(f.state==='bite'){hookSet();return}
- if(f.state==='fight')return; // holding is handled by pointer/stick
+ if(f.state==='fight'){ // mash to reel: each tap is one crank of the handle
+  f.taps=(f.taps||0)+1;f.tapAt=performance.now();
+  f.reelPulse=Math.min(1,(f.reelPulse||0)+.46);
+  sfx(f.taps%2?1320:1180,.05);
+  try{if(navigator.vibrate)navigator.vibrate(7)}catch(e){}
+  return}
  endFishing('竿を上げた')}
 const TRIP_RARE_KINDS=[
  // [sprite, real length m, height/length, swim speed, min depth, offshore]
@@ -1104,6 +1136,29 @@ function updateTripFish(dt){
 function tripBlockedToast(msg){
  const now=performance.now();
  if(now-(trip.blockToastAt||0)>3600){trip.blockToastAt=now;blockedToast(msg)}}
+function crashSound(strength){
+ try{if(!AC||S.muted)return;
+  const dur=.28,n=Math.floor(AC.sampleRate*dur);
+  const buf=AC.createBuffer(1,n,AC.sampleRate),ch=buf.getChannelData(0);
+  for(let i=0;i<n;i++)ch[i]=(Math.random()*2-1)*Math.pow(1-i/n,1.6);
+  const src=AC.createBufferSource();src.buffer=buf;
+  const flt=AC.createBiquadFilter();flt.type='lowpass';flt.frequency.value=520;
+  const g=AC.createGain();g.gain.value=clamp(.16+strength*.10,0,.5);
+  src.connect(flt).connect(g).connect(sfxBus||master);src.start();
+  sfx(72,.32)}catch(e){}
+ try{if(navigator.vibrate)navigator.vibrate([35,40,55])}catch(e){}}
+function carBump(strength,msg){
+ trip.shakeT=Math.max(trip.shakeT||0,.35+strength*.22);
+ trip.carDmg=Math.min(3,(trip.carDmg||0)+(strength>1.15?1:.5));
+ crashSound(strength);
+ if(msg)tripBlockedToast(msg)}
+const TRIP_PARKED_CARS=[
+ {x:-8,z:-64,heading:Math.PI/2,col:'#c9c9c9',dmg:0,hitCd:0,shakeT:0},
+ {x:11,z:-70,heading:-Math.PI/2,col:'#a8b8a0',dmg:0,hitCd:0,shakeT:0},
+ {x:-11,z:62,heading:Math.PI/2,col:'#c98a7f',dmg:0,hitCd:0,shakeT:0},
+ {x:13,z:60,heading:-Math.PI/2,col:'#e2e2e2',dmg:0,hitCd:0,shakeT:0},
+ {x:33.9,z:-22,heading:0,col:'#8a9ab0',dmg:0,hitCd:0,shakeT:0},
+ {x:-33.9,z:34,heading:Math.PI,col:'#7fa8c9',dmg:0,hitCd:0,shakeT:0}];
 function updateTrip(dt,ix,iy){
  if(!trip)return;
  // Raw stick axes, not the corridor-normalised ones: pushing up-right
@@ -1130,7 +1185,8 @@ function updateTrip(dt,ix,iy){
   else if(f.state==='bite'&&f.t>1.05){
    endFishing('逃げられた。浮きが沈んだらすぐアワセてね')}
   else if(f.state==='fight'){
-   const reeling=f.reelHold||throttle>.25;
+   f.reelPulse=Math.max(0,(f.reelPulse||0)-dt*2.7); // one tap cranks briefly
+   const reeling=f.reelPulse>.16;
    const easing=throttle<-.25;
    f.phaseT-=dt;
    if(f.phaseT<=0){ // fish cycles: run / shake / jump / rest
@@ -1149,14 +1205,17 @@ function updateTrip(dt,ix,iy){
    const follow=1-Math.abs(clamp(steerIn,-1,1)-f.lateral)*.38;
    // tension: reeling into a run spikes it; easing lets line out
    const target=clamp(.30+runF*f.pull*.42
-    +(reeling?.34*follow:0)-(easing?.30:0)
+    +(reeling?.20+.26*f.reelPulse*follow:0)-(easing?.30:0)
     -(f.phase==='jump'?.22:0),0,1.25);
    f.tension+=(target-f.tension)*Math.min(1,dt*5);
    if(reeling&&f.tension<1.02){
-    f.fishDist-=dt*(1.5+2.6*follow)*(f.phase==='rest'?1.35:.8);
-    f.stamina-=dt*(.75+.5*f.tension)}
-   else if(f.phase==='run')f.fishDist+=dt*1.5*f.pull; // it takes line
-   if(easing)f.fishDist+=dt*.7;
+    // drag slips while it runs; mash hard when it rests to gain line
+    const phaseK=f.phase==='run'?.22:f.phase==='shake'?.75
+     :f.phase==='jump'?.9:2.3;
+    f.fishDist-=dt*(1.5+4.2*follow)*(.5+.8*f.reelPulse)*phaseK;
+    f.stamina-=dt*(.9+.6*f.tension)}
+   else if(f.phase==='run')f.fishDist+=dt*1.0*f.pull; // it takes line
+   if(easing)f.fishDist+=dt*.35;
    f.fishDist=clamp(f.fishDist,0,46);
    if(f.tension>1.0){f.overT+=dt;
     if(f.overT>.45)endFishing('糸が切れた。魚が走ったら緩めてね')}
@@ -1173,29 +1232,29 @@ function updateTrip(dt,ix,iy){
   // the wheel answers at once, acceleration is eager low down and keeps
   // pulling, braking while turning tucks the nose in (a light drift),
   // and the view widens with speed so velocity is felt, not just read.
-  const steerBoost=Math.sign(steerIn)*Math.pow(Math.abs(steerIn),.72);
-  trip.steer+=(steerBoost-trip.steer)*Math.min(1,dt*24);
-  const thrBoost=Math.sign(throttle)*Math.pow(Math.abs(throttle),.78);
+  const steerBoost=Math.sign(steerIn)*Math.pow(Math.abs(steerIn),1.2);
+  trip.steer+=(steerBoost-trip.steer)*Math.min(1,dt*13);
+  const thrBoost=Math.sign(throttle)*Math.pow(Math.abs(throttle),1.15);
   const braking=thrBoost<-.08&&trip.speed>.6;
-  const accel=thrBoost>0?thrBoost*(16-7*clamp(trip.speed/23,0,1))
-   :braking?thrBoost*30:thrBoost*14;
-  trip.speed+=(accel-trip.speed*.22)*dt;
-  if(thrBoost>.25&&trip.speed<0)trip.speed=Math.min(0,trip.speed+dt*30); // push up never keeps reversing
-  if(Math.abs(throttle)<.05)trip.speed*=Math.pow(.62,dt); // gentle coast
-  trip.speed=clamp(trip.speed,-6.5,23);
+  const accel=thrBoost>0?thrBoost*(7.2-3.4*clamp(trip.speed/12.5,0,1))
+   :braking?thrBoost*15:thrBoost*7;
+  trip.speed+=(accel-trip.speed*.30)*dt;
+  if(thrBoost>.25&&trip.speed<0)trip.speed=Math.min(0,trip.speed+dt*16); // push up never keeps reversing
+  if(Math.abs(throttle)<.05)trip.speed*=Math.pow(.55,dt); // gentle coast
+  trip.speed=clamp(trip.speed,-4,12.5); // town pace: max about 45 km/h
   if(Math.abs(trip.speed)<.05&&Math.abs(throttle)<.05)trip.speed=0;
-  const spdF=clamp(Math.abs(trip.speed)/23,0,1);
-  trip.driftF=clamp(((braking&&Math.abs(trip.steer)>.45&&Math.abs(trip.speed)>6)
+  const spdF=clamp(Math.abs(trip.speed)/12.5,0,1);
+  trip.driftF=clamp(((braking&&Math.abs(trip.steer)>.55&&Math.abs(trip.speed)>7)
    ?1:0)-(trip.driftF||0),-dt*2.2,dt*3.2)+(trip.driftF||0);
   if(trip.driftF>.4)trip.speed*=Math.pow(.72,dt); // drift scrubs speed
   // Tight enough to turn at an intersection, steadier at speed;
   // reverse flips the wheel like a real car.
   const dir=trip.speed<-.1?-1:1;
-  const rate=(2.35-1.05*spdF)*(1+.55*(trip.driftF||0))*
+  const rate=(1.5-.55*spdF)*(1+.4*(trip.driftF||0))*
    clamp(Math.abs(trip.speed)/1.1,Math.abs(throttle)>.08?.72:0,1);
   const dhCar=-trip.steer*dt*rate*dir;
   trip.heading+=dhCar;
-  yawTarget=wrapYaw(yawTarget+dhCar); // view turns with the car, no snap-back
+  yawTarget=trip.heading;pitchTarget=clamp(pitchTarget,-.12,.12); // eyes front while driving
   const nx=trip.x+Math.sin(trip.heading)*trip.speed*dt;
   const nz=trip.z+Math.cos(trip.heading)*trip.speed*dt;
   if(tripDrivable(nx,nz)){trip.x=nx;trip.z=nz}
@@ -1205,11 +1264,40 @@ function updateTrip(dt,ix,iy){
    tripBlockedToast('ここは建物で進めないよ。道路か駐車場を走ってね')}
   else{trip.speed*=.25;
    tripBlockedToast('ここは進めないよ。ハンドルを切るか、スティック下で下がってね')}
-  // gentle bump stop for the other cars on the grid
-  for(const n of trip.npc||[])
-   if(Math.hypot(n.x-trip.x,n.z-trip.z)<3.4&&Math.abs(trip.speed)>1){
-    trip.speed*=.25;tripBlockedToast('前の車にぶつかりそうだよ。少し離れてね')}
-  speedNorm=clamp(Math.abs(trip.speed)/23,0,1);
+  trip.shakeT=Math.max(0,(trip.shakeT||0)-dt);
+  // hitting another car: both dent, shake and stop (no gore, just damage)
+  for(const n of [...(trip.npc||[]),...TRIP_PARKED_CARS]){
+   n.hitCd=Math.max(0,(n.hitCd||0)-dt);n.shakeT=Math.max(0,(n.shakeT||0)-dt);
+   const dx=n.x-trip.x,dz=n.z-trip.z,d=Math.hypot(dx,dz);
+   if(d<3.7&&Math.abs(trip.speed)>.7&&n.hitCd<=0){
+    const strength=clamp(Math.abs(trip.speed)/4,.5,2.4);
+    n.dmg=Math.min(3,(n.dmg||0)+1);n.hitCd=1.4;n.shakeT=.7;
+    if(d>.01){n.x+=dx/d*strength*.8;n.z+=dz/d*strength*.8;
+     trip.x-=dx/d*.35;trip.z-=dz/d*.35}
+    if(n.speed!==undefined)n.speed*=.25;
+    trip.speed*=.18;
+    carBump(strength,n.dmg>=2
+     ?'ぶつかった！相手の車がへこんで煙が出てる。離れてね'
+     :'ぶつかった！車がへこんだよ。少し離れてね')}}
+  // hitting a person: they leap aside, or tumble and sit up (unhurt)
+  for(const p of trip.people||[]){
+   p.hitCd=Math.max(0,(p.hitCd||0)-dt);
+   const dx=p.x-trip.x,dz=p.z-trip.z,d=Math.hypot(dx,dz);
+   if(d<2.5&&Math.abs(trip.speed)>.8&&p.hitCd<=0){
+    const fx2=Math.sin(trip.heading),fz2=Math.cos(trip.heading);
+    const rightDot=dx*-fz2+dz*fx2,side=rightDot>=0?1:-1;
+    p.dodgeVx=-fz2*side*4.6;p.dodgeVz=fx2*side*4.6;
+    p.dodgeT=.85;p.hitCd=2.5;if(!p.origPhrase)p.origPhrase=p.phrase;p.phrase='危ない！';
+    const fell=d<1.55&&Math.abs(trip.speed)>3.4;
+    if(fell)p.fallT=1.7;
+    trip.speed*=fell?.3:.5;
+    trip.shakeT=Math.max(trip.shakeT||0,.3);
+    sfx(880,.16);setTimeout(()=>sfx(880,.16),170);
+    try{if(navigator.vibrate)navigator.vibrate(45)}catch(e){}
+    tripBlockedToast(fell
+     ?'人が転んだ！大丈夫そうだけど、止まって様子を見てね'
+     :'人が飛びのいた！気をつけて運転してね')}}
+  speedNorm=clamp(Math.abs(trip.speed)/12.5,0,1);
  }else if(trip.phase==='shore'||trip.phase==='shop'||trip.phase==='dive'){
   // walk town / beach / pier / shop, or swim: gaze-relative, tilt-sized
   const fwd=trip.fishing?0:throttle,strafe=trip.fishing?0:steerIn;
@@ -1281,6 +1369,10 @@ function updateTrip(dt,ix,iy){
   else{trip.speed*=.3;
    tripBlockedToast('ここは進めないよ。舵を切るか、スティック下で下がってね')}
   speedNorm=clamp(Math.abs(trip.speed)/8.5,0,1);
+  const spot2=boatLandingSpot();
+  if(spot2&&!trip.landingHint){trip.landingHint=true;
+   toast(spot2.name+'のそばに来た。止まれば「'+spot2.label+'」で陸へ降りられるよ',4600)}
+  else if(!spot2)trip.landingHint=false;
  }
  // other cars keep driving the grid
  for(const n of trip.npc||[]){
@@ -1301,6 +1393,13 @@ function updateTrip(dt,ix,iy){
    n.x+=((Math.round(n.x/30)*30)+(Math.cos(n.heading)>0?1.9:-1.9)-n.x)*dt*.4}
  // townsfolk stroll the sidewalks; beachgoers wander the sand
  for(const p of trip.people||[]){
+  p.fallT=Math.max(0,(p.fallT||0)-dt);
+  if((p.dodgeT||0)>0){p.dodgeT-=dt;
+   p.x=clamp(p.x+(p.dodgeVx||0)*dt,-66,66);
+   p.z=clamp(p.z+(p.dodgeVz||0)*dt,-72,84);
+   p.dodgeVx*=.86;p.dodgeVz*=.86;continue}
+  if(p.fallT>0)continue; // sitting up again in a moment
+  if(p.origPhrase&&p.phrase==='危ない！'){p.phrase=p.origPhrase;p.origPhrase=null}
   if(p.beach){p.x+=Math.sin(p.heading)*.55*dt;
    if(p.x<-42||p.x>42)p.heading+=Math.PI;
    p.z=79.5+Math.sin(performance.now()/9000+p.ph)*1.4}
@@ -8601,11 +8700,14 @@ else{const dx=e.clientX-old.x,dy=e.clientY-old.y;
  // where turning right DECREASES the angle -- so the sign flips there.
  // (This was the "drag right, view goes left" bug outside.)
  const vw=Math.max(1,cv.clientWidth),vh=Math.max(1,cv.clientHeight);
- if(mode==='trip'){yawTarget=wrapYaw(yawTarget-dx/vw*2.35);
+ if(mode==='trip'&&trip&&trip.phase==='car'){
+  yawTarget=trip.heading;pitchTarget=clamp(pitchTarget-dy/vh*.35,-.12,.12)}
+ else if(mode==='trip'){yawTarget=wrapYaw(yawTarget-dx/vw*2.35);
   if(trip)trip.lookHold=5}
  else if(mode==='walk')yawTarget=wrapYaw(yawTarget+dx/vw*2.6);
  else yawTarget=clamp(yawTarget+dx/vw*1.9,-1.15,1.15); // at the glass
- pitchTarget=clamp(pitchTarget-dy/vh*1.30,-1.22,1.22); // up looks up
+ if(!(mode==='trip'&&trip&&trip.phase==='car'))
+  pitchTarget=clamp(pitchTarget-dy/vh*1.30,-1.22,1.22); // up looks up
  if(mode==='view'&&Math.abs(dy)>Math.abs(dx)*1.6)
   approachTarget=clamp01(approachTarget-dy/Math.max(1,cv.clientHeight)*1.15)}});
 const endP=e=>{const wasTap=tapStart&&pointers.size===1&&Date.now()-tapStart.t<560&&
@@ -8703,16 +8805,15 @@ cv.addEventListener('wheel',e=>{e.preventDefault();
    if(performance.now()-lastHypePress>450)hypeShow()})}
  const cb2=$('#contextBtn');if(cb2)cb2.addEventListener('click',()=>contextAction());
  const sb=$('#sitBtn');
- if(sb){ // hold to reel during a fishing fight
-  const reelOn=e=>{if(mode==='trip'&&trip&&trip.fishing&&
-    trip.fishing.state==='fight'){trip.fishing.reelHold=true;
-    e.preventDefault();e.stopPropagation()}};
-  const reelOff=()=>{if(trip&&trip.fishing)trip.fishing.reelHold=false};
-  sb.addEventListener('pointerdown',reelOn);
-  sb.addEventListener('pointerup',reelOff);
-  sb.addEventListener('pointercancel',reelOff);
-  sb.addEventListener('lostpointercapture',reelOff)}
+ let lastFishingTap=0;
+ if(sb){ // fishing actions fire on pointerdown so mashing feels instant
+  sb.addEventListener('pointerdown',e=>{
+   if(mode==='trip'&&trip&&trip.fishing){
+    e.preventDefault();e.stopPropagation();
+    lastFishingTap=performance.now();try{audio()}catch(err){}
+    tripSecondary()}})}
  if(sb)sb.addEventListener('click',()=>{try{audio()}catch(e){}
+  if(performance.now()-lastFishingTap<450)return; // already handled on tap
   if(mode==='trip'&&trip){tripSecondary();return}
   if(sleeping)wakeUp();else if(sitting)standUp();
   else if(nearestBed())sleepDown(nearestBed());
@@ -8720,6 +8821,7 @@ cv.addEventListener('wheel',e=>{e.preventDefault();
  addEventListener('keydown',e=>{const k=e.key.toLowerCase();
   if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k))e.preventDefault();
   if(k!=='shift')keys.add(k);
+  if(k===' '&&!e.repeat&&mode==='trip'&&trip&&trip.fishing)tripSecondary();
   if(k==='escape'){if(!modal.hidden)closeModal();else if(mode==='trip')tripBack();else if(mode==='fureai')exitFureai();else if(mode==='view')exitView()}
   if(k==='e'&&mode==='walk'){if(sleeping)wakeUp();else if(sitting)standUp();
    else if(nearestBed())sleepDown(nearestBed());else sitDown(nearestBench())}});
@@ -9757,10 +9859,10 @@ function drawTrip(W,H,t){
  if(trip.phase==='dive'){drawTripDive(W,H,t);return}
  const look=yaw, pitchNow=pitch;
  const eyeY=trip.phase==='boat'?2.3:trip.phase==='car'?1.25:1.62;
- const spdK=trip.phase==='car'?clamp(Math.abs(trip.speed)/23,0,1)
+ const spdK=trip.phase==='car'?clamp(Math.abs(trip.speed)/12.5,0,1)
   :trip.phase==='boat'?clamp(Math.abs(trip.speed)/10.5,0,1):0;
- const focal=W*(.95-.16*spdK); // view widens with speed: velocity you feel
- const shake=calmMotion()?0:spdK*spdK*2.2;
+ const focal=W*(.95-.07*spdK); // slight widening with speed
+ const shake=calmMotion()?0:spdK*spdK*1.2+((trip.shakeT||0)>0?Math.sin(t*68)*5*trip.shakeT:0);
  const horizon=H*.46+pitchNow*H*.45+Math.sin(t*31)*shake*.4;
  const fx=Math.sin(look),fz=Math.cos(look),rx=-fz,rz=fx;
  const proj=(x,y,z)=>{
@@ -10181,7 +10283,7 @@ function drawTrip(W,H,t){
    ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(top[0],top[1]);ctx.stroke();
    sign(sx,3.35,sz,txt,.95)}));
  // parked + moving ordinary cars (billboards at real size)
- const carBill=(x,z,heading,col)=>{
+ const carBill=(x,z,heading,col,dmg,shakeT)=>{
   const q=proj(x,0,z);if(!q||q[3]>125)return;const sc=q[2];
   let rel=heading-look;while(rel>Math.PI)rel-=Math.PI*2;
   while(rel<-Math.PI)rel+=Math.PI*2;
@@ -10193,24 +10295,53 @@ function drawTrip(W,H,t){
   else{src='assets/sprites/car-'+sideCol+'-side.webp?v=68';wm=4.35;flip=Math.sin(rel)>0}
   ctx.fillStyle='rgba(0,0,0,.30)';ctx.beginPath();
   ctx.ellipse(q[0],q[1]+2,wm*.52*sc,.16*sc,0,0,7);ctx.fill();
+  const shX=(shakeT||0)>0?Math.sin(t*64+x)*3*shakeT:0;
+  ctx.save();ctx.translate(shX,0);
   if(!spriteBill(src,x,z,wm,flip,.99-nightF*.18)){
    ctx.fillStyle=_tripMix(col,'#2a323c');
    rr(q[0]-wm*sc/2,q[1]-1.45*sc,wm*sc,1.45*sc,6);ctx.fill()}
-  if(nightF>.3&&Math.cos(rel)<-.55)drawGlow(q[0],q[1]-.62*sc,1.5*sc,.65)};
- [[-8,-64,Math.PI/2,'#c9c9c9'],[11,-70,-Math.PI/2,'#a8b8a0'],
-  [-11,62,Math.PI/2,'#c98a7f'],[13,60,-Math.PI/2,'#e2e2e2'],
-  [33.9,-22,0,'#8a9ab0'],[-33.9,34,Math.PI,'#7fa8c9']].forEach(([x,z,hd,col])=>
-  addItem(x,z,()=>carBill(x,z,hd,col)));
- for(const n of trip.npc||[])addItem(n.x,n.z,()=>carBill(n.x,n.z,n.heading,n.col));
+  if(nightF>.3&&Math.cos(rel)<-.55)drawGlow(q[0],q[1]-.62*sc,1.5*sc,.65);
+  if(dmg>0){ // dents, scratches, a bent panel; smoke when badly hit
+   const cw2=wm*sc,ch2=cw2*(wm>3?.40:.72),cy2=q[1]-ch2*.52;
+   for(let i=0;i<dmg;i++){
+    const dx2=q[0]+(i-(dmg-1)/2)*cw2*.24,dy2=cy2+((i%2)*ch2*.16);
+    const dg2=ctx.createRadialGradient(dx2,dy2,1,dx2,dy2,cw2*.17);
+    dg2.addColorStop(0,'rgba(18,22,28,.78)');
+    dg2.addColorStop(.65,'rgba(40,46,54,.42)');
+    dg2.addColorStop(1,'rgba(40,46,54,0)');
+    ctx.fillStyle=dg2;ctx.beginPath();
+    ctx.ellipse(dx2,dy2,cw2*.17,ch2*.30,.4,0,7);ctx.fill();
+    ctx.strokeStyle='rgba(235,240,245,.75)';
+    ctx.lineWidth=Math.max(1,sc*.035);
+    for(let k=0;k<3;k++){ctx.beginPath();
+     ctx.moveTo(dx2-cw2*.11,dy2-ch2*.10+k*ch2*.09);
+     ctx.lineTo(dx2+cw2*.10,dy2-ch2*.02+k*ch2*.09);ctx.stroke()}}
+   if(dmg>=2)for(let i=0;i<4;i++){ // thin smoke from the bonnet
+    const u=((t*.55+i*.27)%1);
+    ctx.fillStyle='rgba(120,128,136,'+(.34*(1-u))+')';
+    ctx.beginPath();
+    ctx.arc(q[0]+cw2*.18+Math.sin(t*3+i)*4,q[1]-ch2-u*ch2*.85,
+     ch2*(.10+u*.20),0,7);ctx.fill()}
+   if(Math.floor(t*2.4)%2===0){ // hazard blinkers after a crash
+    ctx.fillStyle='rgba(255,170,40,.95)';
+    [-1,1].forEach(sd=>{ctx.beginPath();
+     ctx.arc(q[0]+sd*cw2*.44,q[1]-ch2*.30,Math.max(2,sc*.09),0,7);
+     ctx.fill()})}}
+  ctx.restore()};
+ for(const pc of TRIP_PARKED_CARS)
+  addItem(pc.x,pc.z,()=>carBill(pc.x,pc.z,pc.heading,pc.col,pc.dmg,pc.shakeT));
+ for(const n of trip.npc||[])
+  addItem(n.x,n.z,()=>carBill(n.x,n.z,n.heading,n.col,n.dmg,n.shakeT));
  // your parked car (seen while walking the shore)
  if(trip.phase==='shore'&&trip.carPos)
   addItem(trip.carPos.x,trip.carPos.z,
    ()=>carBill(trip.carPos.x,trip.carPos.z,trip.carPos.heading,'#7fa8c9'));
  // the boat at its mooring (seen from shore / car)
- if(trip.phase!=='boat')addItem(TRIP_DOCK.x,TRIP_DOCK.z,()=>{
+ if(trip.phase!=='boat'){const bp2=trip.boatPos||TRIP_DOCK;
+  addItem(bp2.x,bp2.z,()=>{
   const bobY=Math.sin(t*1.6)*.10;
-  const q=proj(TRIP_DOCK.x,0,TRIP_DOCK.z);if(!q)return;const sc=q[2];
-  let rel=0-look;while(rel>Math.PI)rel-=Math.PI*2;
+  const q=proj(bp2.x,0,bp2.z);if(!q)return;const sc=q[2];
+  let rel=(bp2.heading||0)-look;while(rel>Math.PI)rel-=Math.PI*2;
   while(rel<-Math.PI)rel+=Math.PI*2;
   let src,wm,flip=false;
   if(Math.cos(rel)>.55){src='assets/sprites/boat-rear.webp?v=68';wm=3.6}
@@ -10218,24 +10349,30 @@ function drawTrip(W,H,t){
   else{src='assets/sprites/boat-side.webp?v=68';wm=8.8;flip=Math.sin(rel)>0}
   ctx.fillStyle='rgba(255,255,255,.38)';ctx.beginPath();
   ctx.ellipse(q[0],q[1]+.28*sc,wm*.52*sc,.42*sc,0,0,7);ctx.fill();
-  spriteBill(src,TRIP_DOCK.x,TRIP_DOCK.z,wm,flip,.99-nightF*.18,bobY-.25);
+  spriteBill(src,bp2.x,bp2.z,wm,flip,.99-nightF*.18,bobY-.25);
   ctx.strokeStyle='rgba(255,255,255,.55)';ctx.lineWidth=Math.max(1.2,.09*sc);
   ctx.beginPath();ctx.moveTo(q[0]-wm*.44*sc,q[1]+.5*sc);
   ctx.quadraticCurveTo(q[0],q[1]+.8*sc,q[0]+wm*.44*sc,q[1]+.5*sc);ctx.stroke();
-  sign(TRIP_DOCK.x,3.4,TRIP_DOCK.z-2,'うみかぜ丸',.8)});
+  sign(bp2.x,3.4,bp2.z-2,'うみかぜ丸',.8)})}
  // people you meet on the street and the sand (real height, with shadow)
  if(window.drawPersonSprite)for(const p of trip.people||[]){
   addItem(p.x,p.z,()=>{
    const gp=proj(p.x,0,p.z);if(!gp||gp[3]>95)return;
-   const hPx=1.66*gp[2],bob=Math.abs(Math.sin(t*4.4+p.ph))*hPx*.02;
+   const hPx=1.66*gp[2];
+   const leaping=(p.dodgeT||0)>.25;
+   const bob=leaping?Math.sin((.85-p.dodgeT)/.85*Math.PI)*hPx*.16
+    :Math.abs(Math.sin(t*4.4+p.ph))*hPx*.02;
+   const fallK=(p.fallT||0)>0
+    ?Math.sin(clamp((1.7-p.fallT)/1.7,0,1)*Math.PI)*1.18:0;
    ctx.fillStyle='rgba(10,25,35,'+(.28-nightF*.1)+')';ctx.beginPath();
    ctx.ellipse(gp[0]+hPx*.12,gp[1]+2,hPx*.20,hPx*.045,0,0,7);ctx.fill();
    let rel=p.heading-look;while(rel>Math.PI)rel-=Math.PI*2;
    while(rel<-Math.PI)rel+=Math.PI*2;
    const back=Math.cos(rel)>.35;
    drawPersonSprite(back?'visitor-back-'+(p.spr%8):'visitor-'+(p.spr%8),
-    gp[0],gp[1]-bob,hPx,Math.sin(rel)<0,.97);
-   if(gp[3]<7&&trip.phase==='shore'){ // a word when you pass close
+    gp[0],gp[1]-bob,hPx,Math.sin(rel)<0,.97,{rot:fallK});
+   if((gp[3]<7&&trip.phase==='shore')||
+    ((p.dodgeT||0)>0||(p.fallT||0)>0)&&gp[3]<26){ // a word when you pass close
     ctx.save();ctx.textAlign='center';ctx.font='600 12px sans-serif';
     const tw=ctx.measureText(p.phrase).width+18;
     ctx.fillStyle='rgba(8,28,44,.78)';
@@ -10330,13 +10467,13 @@ function drawTrip(W,H,t){
  let viewOff=look-trip.heading;
  while(viewOff>Math.PI)viewOff-=Math.PI*2;
  while(viewOff<-Math.PI)viewOff+=Math.PI*2;
- const interiorA=clamp(Math.cos(viewOff),0,1);
- const interiorX=-Math.sin(viewOff)*W*.85;
+ const interiorA=trip.phase==='car'?1:clamp(Math.cos(viewOff),0,1);
+ const interiorX=trip.phase==='car'?0:-Math.sin(viewOff)*W*.85;
  if(trip.phase==='car'&&interiorA>.03){
-  if(tripImg('assets/sprites/car-cockpit.webp?v=68')){
+  if(tripImg('assets/sprites/car-cockpit.webp?v=70')){
    ctx.save();ctx.globalAlpha=interiorA;ctx.translate(interiorX,0);
    const shakeY2=calmMotion()?0:Math.sin(t*29)*spdK*1.6;
-   drawTripPlateBottom('assets/sprites/car-cockpit.webp?v=68',W,H,1.32,.66,shakeY2+H*.015);
+   drawTripPlateBottom('assets/sprites/car-cockpit.webp?v=70',W,H,1.08,.62,shakeY2+H*.045);
    if(nightF>.05){ctx.fillStyle='rgba(4,10,22,'+(nightF*.42)+')';
     ctx.fillRect(-W*.2,0,W*1.4,H)}
    // live speed readout over the photographed cluster area
@@ -10349,6 +10486,14 @@ function drawTrip(W,H,t){
    rr(W*.08,H*.705,W*.26,30,9);ctx.fill();
    ctx.fillStyle='#fdf6e3';ctx.font='700 12px sans-serif';
    ctx.fillText('港まで '+Math.round(tripDistTo(6,68))+'m',W*.21,H*.705+20);
+   if((trip.carDmg||0)>0){ // crack + scratches on your windshield
+    const cx3=W*.16,cy3=H*.58;
+    ctx.strokeStyle='rgba(235,245,250,.55)';ctx.lineWidth=1.3;
+    for(let i=0;i<Math.ceil(trip.carDmg)*3;i++){
+     const a=-.4+i*.42;ctx.beginPath();ctx.moveTo(cx3,cy3);
+     ctx.lineTo(cx3+Math.cos(a)*W*.13,cy3+Math.sin(a)*H*.07);ctx.stroke()}
+    ctx.beginPath();ctx.arc(cx3,cy3,W*.045,0,7);ctx.stroke();
+    ctx.beginPath();ctx.arc(cx3,cy3,W*.09,.4,2.6);ctx.stroke()}
    if(wf>.35){const wa=Math.sin(t*2.6)*.85;
     ctx.strokeStyle='rgba(20,26,32,.85)';ctx.lineWidth=4;ctx.lineCap='round';
     ctx.beginPath();ctx.moveTo(W*.42,H*.70);
@@ -10472,9 +10617,9 @@ function drawTrip(W,H,t){
   dial(clX+W*.072,'回転',clamp(.18+spdK*.75+
    (Math.abs(trip.steer)>.5?.08:0),0,1),'');
   // steering wheel: rim, spokes, hub, turning with your input
-  const whX=W*.68,whY=H*1.02,whR=Math.min(W,H)*.215;
+  const whX=W*.68,whY=H*1.04,whR=Math.min(W,H)*.155;
   ctx.save();ctx.translate(whX,whY);ctx.rotate(trip.steer*1.15);
-  ctx.strokeStyle=trimD;ctx.lineWidth=15;
+  ctx.strokeStyle=trimD;ctx.lineWidth=11;
   ctx.beginPath();ctx.arc(0,0,whR,0,7);ctx.stroke();
   ctx.strokeStyle='rgba(255,255,255,.16)';ctx.lineWidth=3;
   ctx.beginPath();ctx.arc(0,0,whR-5,Math.PI*1.15,Math.PI*1.75);ctx.stroke();
@@ -10609,7 +10754,7 @@ function drawTrip(W,H,t){
   const bobY=H*(.66-.14*distK)*castK+H*.30*(1-castK)
    +Math.sin(t*3.2)*3+(bite?9:nibbling?4:0)
    -(fight&&f.jumpT>0?Math.sin((.85-f.jumpT)/.85*Math.PI)*H*.10:0);
-  const bend=fight?clamp(f.tension,0,1.15):bite?.55:.18;
+  const bend=fight?clamp(f.tension+(f.reelPulse||0)*.16,0,1.25):bite?.55:.18;
   const tipX=W*.80-bend*W*.07,tipY=H*.60+bend*H*.05;
   // line from rod tip to float/fish, sagging when slack
   ctx.strokeStyle='rgba(240,248,255,.8)';ctx.lineWidth=1.3;
@@ -10618,15 +10763,23 @@ function drawTrip(W,H,t){
    (tipY+bobY)/2+(fight&&f.tension<.25?26:6),bobX,bobY);ctx.stroke();
   // rod + hands: generated photorealistic plate, anchored at its tip,
   // leaning with the fish and dipping under load
-  const rodIm=tripImg('assets/sprites/fishing-rod.webp?v=68');
+  const rodIm=tripImg('assets/sprites/fishing-rod.webp?v=70');
   if(rodIm){
-   const dw=W*1.30,dh=dw*rodIm.naturalHeight/rodIm.naturalWidth;
+   const dw=W*.98,dh=dw*rodIm.naturalHeight/rodIm.naturalWidth;
+   const tapAge=f.tapAt?(performance.now()-f.tapAt)/1000:9;
+   const jerk=tapAge<.18?Math.sin(tapAge/.18*Math.PI)*.045:0;
    ctx.save();
+   ctx.shadowColor='rgba(0,20,40,.45)';ctx.shadowBlur=16;
+   ctx.shadowOffsetY=8;
    ctx.translate(tipX,tipY);
-   ctx.rotate((fight?f.lateral*.10:0)+bend*.06+
+   ctx.rotate((fight?f.lateral*.10:0)+bend*.06+jerk+
     (f.state==='castAnim'?Math.sin(castK*Math.PI)*-.35:0));
    ctx.drawImage(rodIm,-dw*.345,-dh*.015,dw,dh);
    ctx.restore();
+   if(fight&&tapAge<.3){ // reel-handle flash at each crank
+    ctx.save();ctx.strokeStyle='rgba(255,240,200,'+(.8-tapAge*2.4)+')';
+    ctx.lineWidth=3;ctx.beginPath();
+    ctx.arc(W*.80,H*.94,20+tapAge*46,0,7);ctx.stroke();ctx.restore()}
   }else{
    ctx.strokeStyle='#4a3826';ctx.lineWidth=5;ctx.lineCap='round';
    ctx.beginPath();ctx.moveTo(W*.90,H*1.0);
@@ -10653,7 +10806,12 @@ function drawTrip(W,H,t){
    ctx.font='700 10px sans-serif';ctx.fillText('張り',gx,gy-12);
    ctx.font='700 11px sans-serif';
    ctx.fillText(Math.max(0,f.fishDist).toFixed(0)+'m',gx,gy+gh+20);
-   if(f.phase==='run'){ctx.font='900 17px sans-serif';
+   ctx.font='900 15px sans-serif';ctx.textAlign='center';
+   const hint=f.tension>.9?'緩めて！':f.phase==='run'?'走ってる！':'連打！';
+   ctx.fillStyle=f.tension>.9?'#ffb0a0':'#ffe9a8';
+   ctx.strokeStyle='rgba(90,40,0,.8)';ctx.lineWidth=3.4;
+   ctx.strokeText(hint,bobX,bobY-44);ctx.fillText(hint,bobX,bobY-44);
+   if(false){ctx.font='900 17px sans-serif';
     ctx.fillStyle='#ffe9a8';ctx.strokeStyle='rgba(90,40,0,.8)';
     ctx.lineWidth=3.4;ctx.strokeText('走ってる！',bobX,bobY-44);
     ctx.fillText('走ってる！',bobX,bobY-44)}
@@ -10721,8 +10879,13 @@ function drawTrip(W,H,t){
    ctx.restore()}else trip.catchFx=null}
  drawTripMap(W,H);
  // small destination chip, clear of the header / status / map
+ const landSpot=trip.phase==='boat'?boatLandingSpot():null;
  const chip=WEATHER_LABEL[weather.kind]+'｜'+(trip.phase==='boat'
-  ?'港まで '+Math.round(tripDistTo(TRIP_DOCK.x,TRIP_DOCK.z))+'m'
+  ?(landSpot?(Math.abs(trip.speed)>.5
+     ?landSpot.name+'のそば｜止まれば降りられる'
+     :landSpot.label+'が押せるよ')
+    :'港まで '+Math.round(tripDistTo(TRIP_DOCK.x,TRIP_DOCK.z))+
+     'm｜陸へは桟橋・砂浜で止まる')
   :trip.phase==='shore'
    ?(trip.z>74?'海岸・船着き場':'街')+
     (trip.event&&!trip.event.seen?'｜'+trip.event.name+' 開催中':'')
