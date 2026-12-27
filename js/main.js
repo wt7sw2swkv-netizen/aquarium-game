@@ -4064,8 +4064,11 @@ function drawRouteMap(){
  // ===== small stair tank: manpuku orca beside the flight =====
  // A little tank set into the right-hand stair wall, its bottom and
  // waterline following the stair slope, with the manpuku orca drifting
- // inside. Visible on the stairs and just before/after them.
- if(zone.stairs||(pos>3.3&&pos<4.9)){
+ // inside. Drawn ONLY while in the stair hall itself: from the 1F
+ // approach corridor and the 2F corridor the end wall and the 2F floor
+ // slab occlude it, and this block paints after the shell, so drawing
+ // it there showed the tank, orca and name plate through wall/floor.
+ if(zone.stairs){
   const tx=2.62,tz0=sz0+.55,tz1=sz0+3.25;
   const botY=z=>stairProfileY(z)+.52, topY2=z=>botY(z)+1.42;
   const seg=8,back=[],glass=[],sand=[],surf=[];
