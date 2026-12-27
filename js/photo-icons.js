@@ -60,8 +60,8 @@ const decorBody={
 };
 window.decorIcon=function(name){
  uid++;const u=uid;
- const defs=G('bg'+u,[[0,'#8fd8f2'],[.65,'#2a8ab8'],[1,'#14607e']])+R('coinG'+u,[[0,'#fff8c8'],[.55,'#ffd94a'],[1,'#c88a12']]);
- const body=`<rect width="96" height="72" fill="url(#bg${u})"/><path d="M0 62 Q24 56 48 62 T96 62 V72 H0Z" fill="#e8d8a8" opacity=".9"/><g fill="#fff" opacity=".55"><circle cx="14" cy="16" r="1.8"/><circle cx="82" cy="12" r="1.5"/><circle cx="70" cy="26" r="1.3"/></g>${(decorBody[name]||decorBody['岩'])(u)}<rect width="96" height="72" fill="none" stroke="#ffffff55"/>`;
+ const defs=G('bg'+u,[[0,'#8fd8f2'],[.65,'#2a8ab8'],[1,'#14607e']])+R('coinG'+u,[[0,'#fff8c8'],[.55,'#ffd94a'],[1,'#c88a12']])+`<radialGradient id="vg${u}" cx=".5" cy=".38" r=".85"><stop offset=".55" stop-color="#ffffff" stop-opacity="0"/><stop offset="1" stop-color="#041c2e" stop-opacity=".34"/></radialGradient>`;
+ const body=`<rect width="96" height="72" fill="url(#bg${u})"/><path d="M18 0 L40 72 M52 0 L66 72" stroke="#ffffff" stroke-width="13" opacity=".10"/><path d="M0 62 Q24 56 48 62 T96 62 V72 H0Z" fill="#e8d8a8" opacity=".9"/><ellipse cx="48" cy="66" rx="34" ry="5" fill="#06283d" opacity=".32"/><g fill="#fff" opacity=".55"><circle cx="14" cy="16" r="1.8"/><circle cx="82" cy="12" r="1.5"/><circle cx="70" cy="26" r="1.3"/></g>${(decorBody[name]||decorBody['岩'])(u)}<g fill="none" stroke="#fff8dc" stroke-width="1.7" opacity=".20" stroke-linecap="round"><path d="M8 24 q10 -4 20 0 t20 0 t20 0 t20 0"/><path d="M4 44 q10 -4 20 0 t20 0 t20 0 t20 0"/><path d="M10 60 q9 -3 18 0 t18 0 t18 0 t18 0"/></g><rect width="96" height="72" fill="url(#vg${u})"/><rect width="96" height="72" fill="none" stroke="#ffffff55"/>`;
  return svg(96,72,defs,body,'decorArt');
 };
 window.tutorialArt=function(i){

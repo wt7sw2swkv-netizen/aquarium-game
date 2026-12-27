@@ -228,8 +228,31 @@ window.drawPhotoDecor=function(name,t){
  const im=img('assets/sprites/'+f+'.webp');
  if(!im.complete||!im.naturalWidth)return false;
  const ar=im.naturalWidth/im.naturalHeight,dw=150,dh=dw/ar;
- ctx.save();ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();ctx.ellipse(0,-2,dw*.38,7,0,0,7);ctx.fill();
- ctx.drawImage(im,-dw/2,-dh,dw,dh);ctx.restore();return true;
+ ctx.save();
+ if(name==='サンゴ'||name==='イソギンチャク')
+  ctx.rotate(Math.sin(t*.9)*.016); // flexible pieces sway in the current
+ ctx.fillStyle='rgba(2,16,30,.34)';ctx.beginPath();
+ ctx.ellipse(3,-1,dw*.40,8,0,0,7);ctx.fill();
+ ctx.fillStyle='rgba(2,16,30,.18)';ctx.beginPath();
+ ctx.ellipse(5,1,dw*.50,10,0,0,7);ctx.fill();
+ ctx.drawImage(im,-dw/2,-dh,dw,dh);
+ // same water as the fish: top light, caustic dapples, depth tint
+ const tl=ctx.createLinearGradient(0,-dh,0,0);
+ tl.addColorStop(0,'rgba(210,245,255,.20)');
+ tl.addColorStop(.55,'rgba(210,245,255,0)');
+ tl.addColorStop(1,'rgba(4,30,55,.18)');
+ ctx.fillStyle=tl;ctx.beginPath();
+ ctx.ellipse(0,-dh/2,dw*.52,dh*.54,0,0,7);ctx.fill();
+ if((window.__perfLevel||0)<2){
+  ctx.globalAlpha=.13;ctx.strokeStyle='#fff8dc';
+  ctx.lineWidth=2.2;ctx.lineCap='round';
+  for(let i=0;i<3;i++){const yy=-dh*.78+i*dh*.30;
+   ctx.beginPath();
+   for(let x=-dw*.42;x<=dw*.42;x+=dw*.09)
+    ctx.lineTo(x,yy+Math.sin(x*.06+t*2.1+i*1.9)*3.2);
+   ctx.stroke()}
+  ctx.globalAlpha=1}
+ ctx.restore();return true;
 };
 // dex / gacha thumbnails: real sprite photo
 const origSpeciesArt=window.speciesArt;
@@ -242,7 +265,7 @@ window.speciesArt=function(sp,got){
 const origDecorIcon=window.decorIcon;
 window.decorIcon=function(name){
  const f=DECOR_PHOTO[name];
- if(f)return '<img loading="lazy" decoding="async" src="assets/sprites/'+f+'.webp" alt="" style="width:100%;height:74px;object-fit:contain;background:linear-gradient(#7fd0ee,#146b9c);border-radius:11px;display:block">';
+ if(f)return '<img loading="lazy" decoding="async" src="assets/sprites/'+f+'.webp" alt="" style="width:100%;height:74px;object-fit:contain;background:radial-gradient(120% 90% at 50% 0%,#bfeafb 0%,#4aa8cc 45%,#0f5578 100%);border-radius:11px;display:block;filter:saturate(1.08) contrast(1.05) drop-shadow(0 5px 5px rgba(2,20,36,.45))">';
  return origDecorIcon?origDecorIcon(name):'';
 };
 window.tutorialArt=function(i){

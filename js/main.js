@@ -1121,26 +1121,54 @@ function updateMovement(dt){
  const accel=Math.min(1,dt*6);
  if(mode==='fureai'&&fureai){
   const fwd=-iy,strafe=ix;
-  // walking together is capped at the animal's own comfortable pace
+  // walking together is capped at the animal's own comfortable pace,
+  // eased in/out so neither of you lurches when the stick moves
   const animalSpd=clamp(fureai.sp.size/100*creaturePace(fureai.sp,'land')*3,.38,.95);
   const spd=(fureai.together?animalSpd:.95)*mag;
-  fureai.moving=mag;fureai.speed=spd;
+  const accelLim=(fureai.together?1.15:2.6)*dt;
+  fureai.speedCur=(fureai.speedCur||0)+
+   clamp(spd-(fureai.speedCur||0),-accelLim,accelLim);
+  fureai.moving=mag;fureai.speed=fureai.speedCur;
   if(fureai.together){
-   fureai.walk+=fwd*spd*dt;
-   // beside you and a little ahead, where you can actually see it
-   fureai.dist+=(1.05-fureai.dist)*Math.min(1,dt*2.2);
-   fureai.side+=(.78-fureai.side)*Math.min(1,dt*2.2);
-   if(Math.abs(fwd)>.1)fureai.dir=fwd>0?1:-1;
+   // heading turns gradually (a wide, slow turn for a big animal),
+   // never an instant flip; it only sets off once mostly turned
+   const wantHead=fwd<-.12?Math.PI:0;
+   let dh=wantHead-(fureai.heading||0);
+   while(dh>Math.PI)dh-=Math.PI*2;while(dh<-Math.PI)dh+=Math.PI*2;
+   const turnRate=clamp(2.6-fureai.sp.size/160,.85,2.2);
+   fureai.heading=(fureai.heading||0)+
+    clamp(dh,-turnRate*dt,turnRate*dt);
+   fureai.turning=Math.abs(dh)>.35?1:0;
+   const aligned=Math.max(0,Math.cos(dh));
+   const moveSpd=fureai.speedCur*aligned;
+   const moveSign=Math.cos(fureai.heading)>=0?1:-1;
+   fureai.dir=moveSign;
+   fureai.walk+=fwd*fureai.speedCur*dt;      // path seams: your steps
+   fureai.gaitDist=(fureai.gaitDist||0)+moveSpd*dt; // animal's own steps
+   fureai.moveSpd=moveSpd;
+   // beside you, sized to the animal: shoulder gap from its real body
+   // width, head a little ahead so you can see its face; strafing
+   // toward it makes it step aside, strafing away it follows closer
+   const slot=fureaiTogetherSlot();
+   const tDist=slot.dist-fwd*.07, tSide=slot.side+strafe*.20;
+   // spring with velocity: the animal lags a touch, then settles,
+   // instead of being glued to a fixed offset
+   const k=6.5,c=4.4;
+   fureai.velD=((fureai.velD||0)+((tDist-fureai.dist)*k-(fureai.velD||0)*c)*dt);
+   fureai.velS=((fureai.velS||0)+((tSide-fureai.side)*k-(fureai.velS||0)*c)*dt);
+   fureai.dist+=fureai.velD*dt;fureai.side+=fureai.velS*dt;
   }else{
+   fureai.heading=0;fureai.turning=0;fureai.moveSpd=0;
+   fureai.velD=0;fureai.velS=0;
    // heading-relative: push up to walk where you are looking
    const cy2=Math.cos(yaw),sy2=Math.sin(yaw);
    const mvD=fwd*cy2-strafe*sy2,mvS=fwd*sy2+strafe*cy2;
-   fureai.dist=clamp(fureai.dist-mvD*spd*dt,-.6,5.5);
-   fureai.side=clamp(fureai.side-mvS*spd*dt,-2.6,2.6);
+   fureai.dist=clamp(fureai.dist-mvD*fureai.speedCur*dt,-.6,5.5);
+   fureai.side=clamp(fureai.side-mvS*fureai.speedCur*dt,-2.6,2.6);
    // you cannot walk through the animal: stop at its body surface
    const minC=fureaiMinDist(),d0=Math.hypot(fureai.dist,fureai.side);
    if(d0<minC&&d0>0){fureai.dist*=minC/d0;fureai.side*=minC/d0}
-   fureai.walk+=fwd*spd*dt*.35;
+   fureai.walk+=fwd*fureai.speedCur*dt*.35;
   }
   speedNorm=mag;
  }else if(mode==='walk'){
@@ -7425,7 +7453,8 @@ function startFureai(id){if(!id)return blockedToast('ふれあい散歩できる
  closeModal();if(sitting)standUp();showAnim=null;syncShowBtns();
  mode='fureai';syncShopBar();setArea(sp.area);yawTarget=0;pitchTarget=-.10;autoZ=null;
  fureai={sp,dist:clamp(sp.size/70,2.2,4.2),side:.70,together:false,
-  anim:null,animT:0,walk:0,dir:1,moving:0,speed:0};
+  anim:null,animT:0,walk:0,gaitDist:0,dir:1,moving:0,speed:0,
+  speedCur:0,moveSpd:0,heading:0,turning:0,velD:0,velS:0};
  const bb=$('#backBtn');if(bb)bb.hidden=false;
  const sb=$('#sitBtn');if(sb)sb.hidden=true;
  const bar=$('#fureaiBar');if(bar)bar.hidden=false;
@@ -7436,19 +7465,51 @@ function exitFureai(){fureai=null;mode='walk';const i=areaIndex(cur);
  const bb=$('#backBtn');if(bb)bb.hidden=true;
  const bar=$('#fureaiBar');if(bar)bar.hidden=true;sfx(440)}
 function fureaiDist(){return fureai?Math.hypot(fureai.dist,fureai.side):99}
+// The animal is an ellipse, not a circle of half its body length:
+// semi-axis a along its body, b across it. Approaching a capybara
+// from the side you meet its flank at ~0.24m from centre, not 0.60m,
+// so the hand no longer reaches across a phantom gap.
+function fureaiBodyAxes(){
+ const sp=fureai.sp,[wR,hR]=creatureDims(sp,'land');
+ return{a:Math.max(.14,sp.size/100*wR/2),
+        b:clamp(sp.size/100*hR*.32,.11,.52)}}
+function fureaiSurfaceDist(){
+ if(!fureai)return 99;
+ const{a,b}=fureaiBodyAxes();
+ const bearing=Math.atan2(fureai.side,Math.max(.05,fureai.dist));
+ // long-axis direction: walking together = along the path, idle =
+ // side-on to you; blend by how far the turn has progressed
+ const axis=fureai.together?(fureai.heading||0):Math.PI/2;
+ const diff=bearing-axis;
+ const r=1/Math.sqrt((Math.cos(diff)/a)**2+(Math.sin(diff)/b)**2);
+ return Math.max(0,fureaiDist()-r)}
 // centre distance where your body meets the animal's body surface
-function fureaiMinDist(){return fureai?.55+fureai.sp.size/200:99}
+function fureaiMinDist(){
+ if(!fureai)return 99;
+ return fureaiDist()-fureaiSurfaceDist()+.24}
 // arm's reach past that surface: touch/feed only inside this
-function fureaiTouchRange(){return fureaiMinDist()+.62}
+function fureaiTouchRange(){return fureaiMinDist()+.58}
+// where the animal walks beside you: centre offset from your shoulder
+function fureaiTogetherSlot(){
+ const{a,b}=fureaiBodyAxes();
+ return{dist:clamp(.55+a*.45,.65,1.15),
+        side:.28+b+clamp(.16+a*.10,.18,.30)}}
 function syncFureaiBtns(){const b=$('#togetherBtn');if(!b||!fureai)return;
  b.textContent=fureai.together?'並んで歩いてる':'並んで歩く';
  b.classList.toggle('on',!!fureai.together)}
+function fureaiBusy(){
+ return fureai&&fureai.anim&&
+  performance.now()/1000-fureai.animT<1.9}
 function touchFureai(){if(!fureai)return blockedToast('ふれあい散歩が始まっていないよ。ショーから入り直してね');try{audio()}catch(e){}
+ if(fureaiBusy())return blockedToast('いま触っているところだよ。少し待ってね');
+ if(fureai.together&&(fureai.moveSpd||0)>.12)return blockedToast('歩きながらは触れないよ。スティックを戻して止まってね');
  if(fureaiDist()>fureaiTouchRange())return blockedToast('まだ手が届かないよ。あと約'+Math.max(.1,fureaiDist()-fureaiTouchRange()).toFixed(1)+'m近づいてね');
  fureai.anim='touch';fureai.animT=performance.now()/1000;
  S.happy=Math.min(100,S.happy+1);save();sfx(980,.18);
  toast(fureai.sp.name+'、気持ちよさそう')}
 function feedFureai(){if(!fureai)return blockedToast('ふれあい散歩が始まっていないよ。ショーから入り直してね');try{audio()}catch(e){}
+ if(fureaiBusy())return blockedToast('いま食べているところだよ。少し待ってね');
+ if(fureai.together&&(fureai.moveSpd||0)>.12)return blockedToast('歩きながらは餌をあげられないよ。スティックを戻して止まってね');
  if(fureaiDist()>fureaiTouchRange())return blockedToast('まだ餌が届かないよ。あと約'+Math.max(.1,fureaiDist()-fureaiTouchRange()).toFixed(1)+'m近づいてね');
  if((S.full[fureai.sp.id]||50)>=97)return blockedToast(fureai.sp.name+'は満腹'+Math.round(S.full[fureai.sp.id]||50)+'%で、もう食べられないよ');
  fureai.anim='feed';fureai.animT=performance.now()/1000;
@@ -7457,7 +7518,9 @@ function feedFureai(){if(!fureai)return blockedToast('ふれあい散歩が始�
  toast(fureai.sp.name+'に'+fureai.sp.food+'をあげた')}
 function toggleTogether(){if(!fureai)return blockedToast('ふれあい散歩が始まっていないよ。ショーから入り直してね');try{audio()}catch(e){}
  if(!fureai.together&&fureaiDist()>fureaiTouchRange()+.55)return blockedToast('まだ並んで歩ける距離じゃないよ。あと約'+Math.max(.1,fureaiDist()-fureaiTouchRange()-.55).toFixed(1)+'m近づいてね');
- fureai.together=!fureai.together;syncFureaiBtns();
+ fureai.together=!fureai.together;
+ fureai.heading=fureai.together?0:(fureai.heading||0);
+ fureai.velD=0;fureai.velS=0;syncFureaiBtns();
  toast(fureai.together?fureai.sp.name+'と並んで歩くよ。スティックで進んでね':'並んで歩くのをやめた')}
 function drawFureai(W,H,t,bob){
  const sp=fureai.sp;
@@ -7519,10 +7582,16 @@ function drawFureai(W,H,t,bob){
   const hPx=feetP[1]-topP[1];
   if(hPx<14||feetP[0]<-70||feetP[0]>W+70)return;
   if(window.drawPersonSprite)drawPersonSprite(name,feetP[0],feetP[1],hPx,flip,.97)};
+ const naturalSpr=[3,4,5,6,7,1,4];
  for(let i=0;i<7;i++){
   const d=1.6+i*1.15+Math.sin(i*4.7)*.3,s=2.35+((i*31)%10)/22;
-  personAt(d,s,i%3===1?1.05:1.68,
-   'visitor-'+(i%3===1?2:[3,4,5,6,7,1][i%6]),i%3===1)}
+  const child=i%3===1;
+  // a child points only when the animal is genuinely in front of
+  // them across the rope; otherwise everyone stands naturally
+  const animalInFront=Math.abs(fureai.dist-d)<1.7&&fureai.side<1.55;
+  const pointing=child&&animalInFront;
+  personAt(d,s,child?1.05:1.68,
+   'visitor-'+(pointing?2:naturalSpr[i]),pointing)}
  // rope line between you and the viewing visitors
  ctx.strokeStyle='#c0392b';ctx.lineWidth=3;ctx.lineCap='round';
  for(let d=.7;d<8.4;d+=1.1){
@@ -7549,33 +7618,48 @@ function drawFureai(W,H,t,bob){
  const compN2={penguin:5,seal:3,otter:3,capybara:2,turtle:2,bear:1,
   fox:2,bird:4}[sp.type]||3;
  const [wR2,hR2]=creatureDims(sp,'land');
- const compOff=[[1.0,1.15],[1.9,-1.0],[-.5,1.7],[2.8,.55],[.4,-1.8]];
+ // together: a loose file trailing beside/behind the leader;
+ // idle: scattered on the grass and path edge, never in the pond
+ // (side<-1.05) or across the rope (side>1.55)
+ const compOff=fureai.together
+  ?[[-.95,.72],[-1.75,-.55],[.55,1.02],[-2.55,.30],[.10,-1.02]]
+  :[[1.15,1.05],[2.05,-.85],[2.95,.45],[.55,-1.0],[3.7,-.35]];
  const comps=[];
  for(let i=0;i<compN2;i++){
   const [od,os]=compOff[i%compOff.length];
-  const wander=Math.sin(t*.35+i*2.3)*.35;
-  const cd=fureai.dist+od+(fureai.together?i*.55:0)+wander*.4;
-  const cs=fureai.side+os+Math.cos(t*.28+i*1.9)*.22;
-  if(cd<.7)continue;
+  const wander=fureai.together?Math.sin(t*.9+i*2.3)*.07
+   :Math.sin(t*.30+i*2.3)*.22;
+  const cd=Math.max(.75,fureai.dist+od+wander);
+  const cs=clamp(fureai.side+os+Math.cos(t*.24+i*1.9)*.10,-1.02,1.50);
   comps.push({d:cd,s:cs,i})}
  comps.sort((a,b)=>b.d-a.d).forEach(({d,s:cs,i})=>{
   const feetC=projPt(d,cs,0),topC=projPt(d,cs,sp.size*hR2/100);
   const hPx=Math.max(5,feetC[1]-topC[1]);
   const lenPxC=sp.size*F/(Math.max(.4,Math.hypot(d,cs))*100);
-  const bobC=Math.abs(Math.sin(t*3.4+i*1.7))*Math.min(4,hPx*.03);
+  const compGait=(fureai.gaitDist||0)*(0.90+i*.06)*100/
+   gaitStrideCm(sp)*Math.PI*2+i*1.7;
+  const compAmp=fureai.together
+   ?clamp((fureai.moveSpd||0)/.55,0,1):.16;
+  const bobC=Math.abs(Math.sin(compGait))*compAmp*
+   Math.min(4,hPx*.03);
   ctx.fillStyle='rgba(20,40,24,.32)';ctx.beginPath();
   ctx.ellipse(feetC[0],feetC[1]+2,lenPxC*wR2*.42,Math.max(2,hPx*.045),0,0,7);ctx.fill();
   ctx.save();ctx.translate(feetC[0],feetC[1]-hPx/2-bobC);
-  fishShape({sp,dir:cs>fureai.side?-1:1,ph:1.4+i*.8,mode:'land',
-   depth:.92,flat:true,gaitPh:t*2.6+i*2.1,gaitAmp:.55,
+  fishShape({sp,dir:fureai.together?fureai.dir:(cs>fureai.side?-1:1),
+   ph:1.4+i*.8,mode:'land',depth:.92,flat:true,
+   gaitPh:compGait,gaitAmp:compAmp,
    gaitKind:gaitKindOf(sp)},lenPxC*wR2*.92,hPx,t);
   ctx.restore()});
- // keeper beside the animal + assistant further back
- const keeperD=fureai.dist+.55,keeperS=fureai.side+1.05;
+ // keeper just behind the animal's head, on the far side from you,
+ // kneeling down while you touch/feed; assistant on the grass edge
+ const axesK=fureaiBodyAxes();
+ const keeperD=fureai.dist+axesK.a+.62;
+ const keeperS=clamp(fureai.side+.30,-.92,1.45);
  const kFeet=projPt(keeperD,keeperS,0),kTop=projPt(keeperD,keeperS,1.68);
+ const animNow=fureai.anim&&t-fureai.animT<1.9;
  if(kFeet[1]-kTop[1]>20)drawTrainer(kFeet[0],kFeet[1],kFeet[1]-kTop[1],
-  Math.sin(t*.5)>0?'wave':'signal',t);
- personAt(fureai.dist+2.6,fureai.side-1.5,1.68,'visitor-3',true);
+  animNow?'kneel':'stand',t);
+ personAt(fureai.dist+2.6,-.92,1.68,'visitor-4',true);
  // --- the animal, at its real size and distance ---
  const distTot=fureaiDist();
  const [wRatio,hRatio]=creatureDims(sp,'land');
@@ -7584,75 +7668,110 @@ function drawFureai(W,H,t,bob){
  const top=projPt(fureai.dist,fureai.side,bodyHm);
  const bodyHpx=Math.max(6,feet[1]-top[1]);
  const lenPx=sp.size*F/(Math.max(.4,distTot)*100);
- const walking=fureai.together&&(fureai.moving||0)>.12;
- const stride=Math.max(.28,sp.size/100*.55);
- const stepPh=fureai.walk/stride*Math.PI;
- const bobA=walking?Math.abs(Math.sin(stepPh))*Math.min(6,bodyHpx*.035)
+ const paceFull=clamp(sp.size/100*creaturePace(sp,'land')*3,.38,.95);
+ const gaitAmp=clamp((fureai.moveSpd||0)/paceFull,0,1);
+ const walking=gaitAmp>.06;
+ const gaitPh=(fureai.gaitDist||0)*100/gaitStrideCm(sp)*Math.PI*2;
+ // body rise matches the leg cycle drawn by the sprite gait
+ const bobA=walking?Math.abs(Math.sin(gaitPh))*gaitAmp*
+   Math.min(6,bodyHpx*.035)
   :Math.sin(t*1.6)*Math.min(1.6,bodyHpx*.008);
  const animAge=fureai.anim?t-fureai.animT:99;
- const reach=animAge<1.5?Math.sin(Math.min(1,animAge/1.5)*Math.PI):0;
+ // phased reach: out (ease-out) -> dwell in contact -> withdraw
+ const easeOut=u=>1-(1-u)*(1-u),easeIn=u=>u*u;
+ const reach=animAge>=1.9?0:animAge<.45?easeOut(animAge/.45)
+  :animAge<1.45?1:1-easeIn((animAge-1.45)/.45);
+ const contact=animAge>=.45&&animAge<1.45
+  ?Math.min(1,(animAge-.45)/.18,(1.45-animAge)/.18+.35):0;
  // heading: together = walking direction; idle = side profile to you,
  // turning its head/body a little toward your hand when you reach out
  const bearing=Math.atan2(fureai.side,Math.max(.25,fureai.dist));
  let heading,flip;
- if(fureai.together){heading=fureai.dir>0?0:Math.PI;
-  flip=Math.sin(heading-yaw)>=0?1:-1}
+ if(fureai.together){heading=fureai.heading||0;
+  flip=Math.cos(heading)>=0?1:-1}
  else{flip=fureai.side>0?-1:1;heading=bearing+flip*Math.PI/2}
  const profile=.42+.58*Math.abs(Math.sin(heading-yaw));
  const aw=lenPx*wRatio*profile,ah=bodyHpx;
  let ax=feet[0],groundY=feet[1];
- // lean in toward the hand while being touched / fed
- const lean=reach*.06;
- ax+= (cx-ax)*reach*.05;
+ // idle weight shift; lean in toward the hand while touched / fed
+ if(!walking)ax+=Math.sin(t*.7)*Math.min(3,bodyHpx*.012);
+ const lean=contact*.07;
+ ax+=(cx-ax)*contact*.09;
  ctx.fillStyle='rgba(20,40,24,.38)';ctx.beginPath();
  ctx.ellipse(ax,groundY+Math.max(2,bodyHpx*.02),aw*.46,
   Math.max(2.5,bodyHpx*.05),0,0,7);ctx.fill();
  ctx.save();ctx.translate(ax,groundY-bodyHpx/2-bobA);
- ctx.rotate(lean*flip);
+ // weight-shift roll in step with the legs + lean into the hand;
+ // feeding dips the head end down toward the palm
+ const feedDip=fureai.anim==='feed'?contact*.055*flip:0;
+ ctx.rotate(lean*flip+feedDip+
+  Math.sin(gaitPh)*.020*gaitAmp);
  fishShape({sp,dir:flip,ph:2.0,mode:'land',depth:.95,flat:true,
-  gaitPh:fureai.walk*100/gaitStrideCm(sp)*Math.PI*2,
-  gaitAmp:walking?1:.12,gaitKind:gaitKindOf(sp)},aw,ah,t);
+  gaitPh,gaitAmp:walking?gaitAmp:.10,gaitKind:gaitKindOf(sp)},
+  aw*(1+contact*.02),ah,t);
  ctx.restore();
  // dust puffs at the feet while strolling together
- if(walking){for(let i=0;i<3;i++){const f=((stepPh/Math.PI+i/3)%1);
+ if(walking){for(let i=0;i<3;i++){const f=((gaitPh/Math.PI+i/3)%1);
   ctx.fillStyle=`rgba(216,196,150,${.35*(1-f)})`;ctx.beginPath();
   ctx.ellipse(ax-flip*aw*.3-f*aw*.25,groundY-2-f*6,
    4+f*11,2.4+f*4,0,0,7);ctx.fill()}}
- // --- your hand: natural arm length, palm and fingers, stroking arc ---
+ // --- your hand: phased reach, dwell, withdraw ---
  if(reach>0){
   const feed=fureai.anim==='feed';
-  // touch point on the back/head; stroking slides along the back
-  const stroke=feed?0:Math.sin(animAge*5.2)*aw*.13*reach;
-  const tx=ax+flip*(aw*.30)+stroke;
-  const ty=groundY-bodyHpx*(feed?.58:.80)-bobA;
-  const restX=W*.84,restY=H*.92;
+  const handLen=clamp(F*.20/Math.max(.72,distTot),46,96);
+  let tx,ty;
+  if(feed){
+   // present the food just under the mouth; the animal dips to it
+   const mouthH=sp.type==='penguin'||sp.type==='bird'?.74
+    :sp.type==='seal'?.40:.54;
+   tx=ax+flip*aw*.40;
+   ty=groundY-bodyHpx*mouthH-bobA+handLen*.16;
+  }else{
+   // stroke along the back only while in contact
+   const stroke=contact>0?Math.sin((animAge-.45)*3.6)*aw*.15:0;
+   tx=ax+flip*aw*.16+stroke;
+   ty=groundY-bodyHpx*.84-bobA;
+  }
+  const restX=W*.86,restY=H*.94;
   const hx=lerp(restX,tx,reach),hy=lerp(restY,ty,reach);
-  const handLen=clamp(F*.21,54,98);
-  const ang=Math.atan2(ty-hy,tx-hx)+(feed?-.25:.15);
+  const ang=Math.atan2(ty-hy,tx-hx)+(feed?-.18:.12);
   drawHand(hx,hy,handLen,ang,'#274b66',{
-   originX:W*1.06,originY:H*1.10,maxArm:W*.60,
-   spread:feed?.30:.50,curl:feed?.45:.32,thumbSide:1});
-  if(feed&&reach>.4){ // food resting on the palm, eaten at the end
-   const eaten=animAge>1.25;
-   if(!eaten){ctx.save();ctx.translate(hx+handLen*.16,hy-handLen*.20);
-    ctx.rotate(.4);
+   originX:W*1.06,originY:H*1.10,maxArm:W*.58,
+   spread:feed?.22:.42,curl:feed?.18:.38,thumbSide:1});
+  if(feed&&reach>.35){
+   // food on the open palm, eaten bite by bite during the dwell
+   const bite=clamp((animAge-.55)/.85,0,1);
+   const foodScale=Math.max(0,1-bite*.92);
+   if(foodScale>.04){ctx.save();
+    ctx.translate(hx+handLen*.20,hy-handLen*.17+
+     Math.sin(bite*Math.PI*4)*contact*2.2);
+    ctx.rotate(.35);ctx.scale(foodScale,foodScale);
     ctx.fillStyle=sp.food.includes('野菜')||sp.food.includes('海藻')
      ?'#57a84e':'#c9d6dd';
     ctx.beginPath();ctx.ellipse(0,0,handLen*.17,handLen*.075,0,0,7);ctx.fill();
     ctx.beginPath();ctx.moveTo(-handLen*.16,0);
     ctx.lineTo(-handLen*.27,-handLen*.09);
     ctx.lineTo(-handLen*.27,handLen*.09);ctx.closePath();ctx.fill();
-    ctx.restore()}}
-  for(let i=0;i<5;i++){const hy2=groundY-bodyHpx-12-((animAge*36+i*17)%52);
-   ctx.save();ctx.globalAlpha=.85;ctx.fillStyle='#ff6b8a';
-   const hs=6,hx2=ax+Math.sin(i*2.3+t*2)*30;
+    ctx.restore()}
+   // crumbs drop as it nibbles
+   if(contact>0)for(let i=0;i<3;i++){
+    const cf=((animAge*1.6+i/3)%1);
+    ctx.fillStyle=`rgba(220,200,160,${.8*(1-cf)})`;
+    ctx.beginPath();
+    ctx.arc(tx+(i-1)*7,ty+cf*34,2.2,0,7);ctx.fill()}}
+  if(contact>0)for(let i=0;i<4;i++){
+   const rise=((animAge-.45)*30+i*14)%46;
+   const hy2=ty-14-rise;
+   ctx.save();ctx.globalAlpha=.85*contact*(1-rise/60);
+   ctx.fillStyle='#ff6b8a';
+   const hs=5.5,hx2=tx+Math.sin(i*2.3+t*2)*22;
    ctx.beginPath();ctx.moveTo(hx2,hy2+hs*.9);
    ctx.bezierCurveTo(hx2-hs*1.3,hy2,hx2-hs*.7,hy2-hs*1.1,hx2,hy2-hs*.35);
    ctx.bezierCurveTo(hx2+hs*.7,hy2-hs*1.1,hx2+hs*1.3,hy2,hx2,hy2+hs*.9);
    ctx.fill();ctx.restore()}
  }
  // status plate: name, surface distance, what to do next (kept short)
- const surfDist=Math.max(0,distTot-sp.size/200);
+ const surfDist=fureaiSurfaceDist();
  const canTouch=distTot<=fureaiTouchRange();
  ctx.save();ctx.textAlign='center';
  const plateW=Math.min(W*.88,330);
@@ -7662,7 +7781,7 @@ function drawFureai(W,H,t,bob){
  fittedText(sp.name+'とふれあい散歩',W*.5,H*.115+21,plateW-20,16,'600',
   '"Hiragino Mincho ProN","Yu Mincho",serif');
  ctx.fillStyle='#e8cf96';
- fittedText(fureai.together?'並んで歩いてるよ'
+ fittedText(fureai.together?(walking?'並んで歩いてるよ':'並んで立ってるよ。スティックで進んでね')
   :canTouch?'触れる距離だよ':'あと'+surfDist.toFixed(1)+'m、近づいてみよう',
   W*.5,H*.115+38,plateW-20,11,'400');
  ctx.restore();
