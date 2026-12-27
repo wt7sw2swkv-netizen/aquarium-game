@@ -851,8 +851,8 @@ function startTrip(){
   npc:makeTripNpc(),people:makeTripPeople(),event:makeTripEvent(),
   fishing:null,shop:null,diveFrom:null,air:45,depth:2};
  yawTarget=0;yaw=0;
- resetInputs();syncShopBar();syncTripBtns();preloadTripAssets();sfx(520,.2);
- setTimeout(()=>sfx(392,.25),180);
+ resetInputs();syncShopBar();syncTripBtns();preloadTripAssets();
+ carDoorSound(false);setTimeout(()=>engineStartSound(false),260);
  toast('自分で運転して海岸へ。ハンドルを回して曲がり、アクセルとブレーキで進む。止まればどこでも降りて街を歩ける',5200)}
 function startTripWalk(){
  if(mode!=='walk'||!nearCar())
@@ -923,14 +923,14 @@ function tripContext(){
   trip.phase='shore';
   trip.x+=Math.cos(trip.heading)*2.6;trip.z-=Math.sin(trip.heading)*2.6;
   if(!tripWalkable(trip.x,trip.z)){trip.x=trip.carPos.x+2.6;trip.z=trip.carPos.z}
-  trip.speed=0;yawTarget=trip.heading;syncTripBtns();sfx(660,.2);
+  trip.speed=0;yawTarget=trip.heading;syncTripBtns();carDoorSound(true);
   toast(tripInRect(trip.x,trip.z,TRIP_COAST_PARK)
    ?'海岸の駐車場に着いた。砂浜や桟橋の船まで歩いて行けるよ'
    :'車を降りた。街を歩いたり、店に入ったりできるよ',4200);return}
  if(trip.phase==='shop'){
   trip.phase='shore';trip.shop=null;
   trip.x=trip.shopReturn.x;trip.z=trip.shopReturn.z;
-  yawTarget=trip.shopReturn.heading;syncTripBtns();sfx(587,.2);
+  yawTarget=trip.shopReturn.heading;syncTripBtns();shopBell();
   toast('店を出た');return}
  if(trip.phase==='dive'){surfaceDive(false);return}
  if(trip.phase==='shore'){
@@ -938,7 +938,7 @@ function tripContext(){
   if(sh){trip.phase='shop';trip.shop=sh;
    trip.shopReturn={x:trip.x,z:trip.z,heading:yawTarget};
    trip.inX=0;trip.inZ=2.2;trip.speed=0;
-   yawTarget=Math.PI;syncTripBtns();sfx(784,.2);
+   yawTarget=Math.PI;syncTripBtns();shopBell();
    toast(sh.name+'に入った',3000);return}
   if(tripDistTo(TRIP_DOCK.x-5,TRIP_DOCK.z)<4.6||
    (trip.boatPos&&tripDistTo(trip.boatPos.x,trip.boatPos.z)<9)){
@@ -946,12 +946,13 @@ function tripContext(){
    trip.phase='boat';trip.x=bp.x;trip.z=bp.z;
    trip.heading=bp.heading||0;trip.speed=0;yawTarget=trip.heading;
    S.tripCount=(S.tripCount||0)+1;S.happy=Math.min(100,S.happy+2);save();
-   syncTripBtns();sfx(587,.3);
+   syncTripBtns();boatCreak();setTimeout(()=>engineStartSound(true),240);
    toast('船に乗った。スティック上前進・下後退・左右で舵。止まれば釣りや素潜りもできる',5200);return}
   if(trip.carPos&&tripDistTo(trip.carPos.x,trip.carPos.z)<4.6){
    trip.phase='car';trip.x=trip.carPos.x;trip.z=trip.carPos.z;
    trip.heading=trip.carPos.heading;trip.speed=0;
-   yawTarget=trip.heading;syncTripBtns();sfx(520,.2);
+   yawTarget=trip.heading;syncTripBtns();
+   carDoorSound(false);setTimeout(()=>engineStartSound(false),260);
    toast('車に乗った。自分で運転して水族館へ戻れるよ',4000);return}
   if(tripInRect(trip.x,trip.z,TRIP_AQ_PARK)){exitTripToPlaza(true);return}
   const db=tripDistTo(TRIP_DOCK.x-5,TRIP_DOCK.z);
@@ -970,7 +971,7 @@ function tripContext(){
    trip.phase='shore';trip.x=spot.x;trip.z=spot.z;
    trip.heading=Math.PI;trip.speed=0;yawTarget=Math.PI;trip.fishing=null;
    trip.landingHint=false;
-   syncTripBtns();sfx(660,.2);
+   syncTripBtns();hullSlap(.35);boatCreak();
    toast(spot.name+'へ降りた。駐車場の車まで歩いて行けるよ。船はここに置いてあるよ',4600);
    return}
   startDive('boat');return}}
@@ -982,12 +983,14 @@ function startDive(from){
  trip.air=45;trip.depth=from==='boat'?2.2:1.4;trip.swimVx=0;trip.swimVz=0;
  trip.fish=[];trip.fishTimer=0;trip.diveSpawns=0;updateTripFish(0);updateTripFish(0);
  S.dives=(S.dives||0)+1;S.happy=Math.min(100,S.happy+2);save();
- syncTripBtns();try{splashSound&&splashSound(true)}catch(e){}sfx(440,.3);
+ syncTripBtns();try{splashSound&&splashSound(true)}catch(e){}
+ breathSound(true);setTimeout(()=>{bubbleSound(true);bubbleSound(false)},220);
  toast('素潜りした。スティックで泳ぎ、上下を見ると深さが変わる。息が続くうちに浮上してね',5200)}
 function surfaceDive(auto){
  if(!trip||trip.phase!=='dive')return;
  trip.phase=trip.diveFrom==='boat'?'boat':'shore';
- trip.speed=0;syncTripBtns();sfx(660,.25);
+ trip.speed=0;syncTripBtns();
+ try{splashSound&&splashSound(false)}catch(e){}breathSound(false);
  toast(auto?'息が限界で浮上した':'浮上した',3200)}
 function tripSecondary(){
  if(!trip)return;try{audio()}catch(e){}
@@ -1008,7 +1011,8 @@ function tripSecondary(){
   if(trip.carPos&&tripInRect(trip.x,trip.z,TRIP_AQ_PARK)){
    trip.phase='car';trip.x=trip.carPos.x;trip.z=trip.carPos.z;
    trip.heading=trip.carPos.heading;trip.speed=0;yawTarget=trip.heading;
-   syncTripBtns();sfx(520,.2);toast('車に乗った');return}
+   syncTripBtns();carDoorSound(false);
+   setTimeout(()=>engineStartSound(false),260);toast('車に乗った');return}
   return blockedToast('釣りは砂浜・桟橋・船の上、素潜りは浅瀬か止まった船からできるよ')}
  if(trip.phase==='car')
   return blockedToast('運転中はスティック上アクセル・下ブレーキ・左右ハンドルだよ');
@@ -1195,14 +1199,15 @@ function tripBlockedToast(msg){
  if(now-(trip.blockToastAt||0)>3600){trip.blockToastAt=now;blockedToast(msg)}}
 function crashSound(strength){
  try{if(!AC||S.muted)return;
-  const dur=.28,n=Math.floor(AC.sampleRate*dur);
-  const buf=AC.createBuffer(1,n,AC.sampleRate),ch=buf.getChannelData(0);
-  for(let i=0;i<n;i++)ch[i]=(Math.random()*2-1)*Math.pow(1-i/n,1.6);
-  const src=AC.createBufferSource();src.buffer=buf;
-  const flt=AC.createBiquadFilter();flt.type='lowpass';flt.frequency.value=520;
-  const g=AC.createGain();g.gain.value=clamp(.16+strength*.10,0,.5);
-  src.connect(flt).connect(g).connect(sfxBus||master);src.start();
-  sfx(72,.32)}catch(e){}
+  const k=clamp(strength,.4,2.4);
+  noiseBurst({dur:.30,freq:420,slideTo:140,type:'lowpass',peak:.10+k*.07,white:true});
+  noiseBurst({dur:.20,freq:1900,slideTo:700,peak:.030+k*.022,q:1.1,white:true});
+  noiseBurst({dur:.14,freq:2900,slideTo:1300,peak:.016+k*.012,q:1.6,delay:.045,white:true});
+  toneSlide({from:96,to:44,dur:.34,peak:.06+k*.03});
+  if(k>1.15)for(let i=0;i<5;i++) // glass tinkling after a hard hit
+   toneSlide({from:3400+Math.random()*2200,to:3000,dur:.16,
+    peak:.008,delay:.10+i*.07,attack:.005});
+ }catch(e){}
  try{if(navigator.vibrate)navigator.vibrate([35,40,55])}catch(e){}}
 function carBump(strength,msg){
  trip.shakeT=Math.max(trip.shakeT||0,.35+strength*.22);
@@ -1341,8 +1346,11 @@ function updateTrip(dt,ix,iy){
    tripBlockedToast('ここは建物で進めないよ。道路か駐車場を走ってね')}
   else if(tripDrivable(trip.x,nz)){trip.z=nz;trip.speed*=.65;
    tripBlockedToast('ここは建物で進めないよ。道路か駐車場を走ってね')}
-  else{trip.speed*=.25;
+  else{if(Math.abs(trip.speed)>2.4&&(trip.bumpCd||0)<=0){
+    trip.bumpCd=1.2;crashSound(clamp(Math.abs(trip.speed)/6,.4,1.1))}
+   trip.speed*=.25;
    tripBlockedToast('ここは進めないよ。ハンドルを切るか、ブレーキ／バックで下がってね')}
+  trip.bumpCd=Math.max(0,(trip.bumpCd||0)-dt);
   trip.shakeT=Math.max(0,(trip.shakeT||0)-dt);
   // hitting another car: both dent, shake and stop (no gore, just damage)
   for(const n of [...(trip.npc||[]),...TRIP_PARKED_CARS]){
@@ -1371,7 +1379,9 @@ function updateTrip(dt,ix,iy){
     if(fell)p.fallT=1.7;
     trip.speed*=fell?.3:.5;
     trip.shakeT=Math.max(trip.shakeT||0,.3);
-    sfx(880,.16);setTimeout(()=>sfx(880,.16),170);
+    toneSlide({from:330,to:210,dur:.24,peak:.028,type:'sawtooth',
+     flt:'bandpass',fltFreq:900}); // startled shout
+    noiseBurst({dur:.18,freq:1300,slideTo:600,peak:.020,q:.8,white:true});
     try{if(navigator.vibrate)navigator.vibrate(45)}catch(e){}
     tripBlockedToast(fell
      ?'人が転んだ！大丈夫そうだけど、止まって様子を見てね'
@@ -1379,6 +1389,7 @@ function updateTrip(dt,ix,iy){
   speedNorm=clamp(Math.abs(trip.speed)/12.5,0,1);
  }else if(trip.phase==='shore'||trip.phase==='shop'||trip.phase==='dive'){
   // walk town / beach / pier / shop, or swim: gaze-relative, tilt-sized
+  const _px=trip.x,_pz=trip.z,_pix=trip.inX||0,_piz=trip.inZ||0;
   const fwd=trip.fishing?0:throttle,strafe=trip.fishing?0:steerIn;
   const fx=Math.sin(yawTarget),fz=Math.cos(yawTarget);
   const rx=-fz,rz=fx;
@@ -1424,6 +1435,16 @@ function updateTrip(dt,ix,iy){
    trip.heading=yawTarget;
    speedNorm=mag*(wading?.3:.5);
   }
+  if(trip.phase!=='dive'&&!trip.fishing){
+   const moved=trip.phase==='shop'
+    ?Math.hypot((trip.inX||0)-_pix,(trip.inZ||0)-_piz)
+    :Math.hypot(trip.x-_px,trip.z-_pz);
+   trip.stepAcc=(trip.stepAcc||0)+moved;
+   if(trip.stepAcc>.72){trip.stepAcc=0;
+    const surface=trip.phase==='shop'?'wood'
+     :tripInRect(trip.x,trip.z,TRIP_PIER)?'pier'
+     :trip.z>82.5?'shallow':trip.z>74?'sand':'asphalt';
+    footstep(false,false,false,surface)}}
  }else if(trip.phase==='boat'){
   trip.steer+=(steerIn-trip.steer)*Math.min(1,dt*10);
   const accel=trip.fishing?0:throttle>0?throttle*5.2:throttle*7.5;
@@ -1445,8 +1466,12 @@ function updateTrip(dt,ix,iy){
    tripBlockedToast('浅瀬や島に当たるよ。舵を切って深い方へ進んでね')}
   else if(tripSailable(trip.x,nz)){trip.z=nz;trip.speed*=.6;
    tripBlockedToast('浅瀬や島に当たるよ。舵を切って深い方へ進んでね')}
-  else{trip.speed*=.3;
+  else{if(Math.abs(trip.speed)>2.2&&(trip.bumpCd||0)<=0){
+    trip.bumpCd=1.4;hullSlap(.9);boatCreak();
+    toneSlide({from:82,to:40,dur:.4,peak:.05})}
+   trip.speed*=.3;
    tripBlockedToast('ここは進めないよ。舵を切るか、スティック下で下がってね')}
+  trip.bumpCd=Math.max(0,(trip.bumpCd||0)-dt);
   speedNorm=clamp(Math.abs(trip.speed)/8.5,0,1);
   const spot2=boatLandingSpot();
   if(spot2&&!trip.landingHint){trip.landingHint=true;
@@ -1824,15 +1849,18 @@ let AC,master,bgmBus,ambBus,sfxBus,crowdBus,ambGain,waterGain,ambFilter,waterFil
 // balance instead of one hall mix everywhere.
 function ambientScene(){const cx=lat*1.55,cz=routeZ(pos),night=S.night?.55:1;
  if(mode==='trip'&&trip){
-  if(trip.phase==='dive')return{murmur:.001,water:.016,bgm:.3,band:300,low:240};
-  if(trip.phase==='boat')return{murmur:.002,water:.014,bgm:.45,band:560,low:640};
-  if(trip.phase==='shop')return{murmur:.005,water:.001,bgm:.55,band:600,low:380,clink:1};
-  if(trip.phase==='car')return{murmur:.0025,water:.0015,bgm:.5,band:420,low:320};
-  return{murmur:.0045*night,water:trip.z>66?.011:.003,bgm:.6,band:700,low:520}}
- if(mode==='fureai')return{murmur:.004,water:.006,bgm:.55,band:520,low:460};
- if(mode==='view')return{murmur:.006*crowdLevel()*night,water:.012,bgm:.8,band:480,low:430};
+  if(trip.phase==='dive')return{kind:'dive',murmur:0,water:.013,bgm:.16,band:300,low:230};
+  if(trip.phase==='boat')return{kind:'boat',murmur:.0012,water:.009,bgm:.32,band:560,low:620};
+  if(trip.phase==='shop')return{kind:'townShop',murmur:.006,water:.0006,bgm:.5,band:600,low:380,clink:1};
+  if(trip.phase==='car')return{kind:'car',murmur:.0012,water:0,bgm:.30,band:420,low:320};
+  if(trip.z>74)return{kind:'beach',murmur:.0022*night,water:.010,bgm:.42,band:700,low:560};
+  const evD=trip.event?Math.hypot(trip.x-trip.event.x,trip.z-trip.event.z):99;
+  return{kind:'town',murmur:(.010+Math.max(0,1-evD/24)*.008)*night,
+   water:.0012,bgm:.48,band:760,low:520}}
+ if(mode==='fureai')return{kind:'fureai',murmur:.004,water:.006,bgm:.55,band:520,low:460};
+ if(mode==='view')return{kind:'view',murmur:.006*crowdLevel()*night,water:.012,bgm:.8,band:480,low:430};
  const imm=poolImmersion(cx,cz);
- if(imm>.05||lagoonDeckNear())return{murmur:.0035*night,water:.010+.009*imm,bgm:.5,band:620,low:680};
+ if(imm>.05||lagoonDeckNear())return{kind:'pool',murmur:.004*night,water:.011+.013*imm,bgm:.42,band:620,low:720};
  if(hotelInside&&hotelFloor===4)return{murmur:.0011*night,water:.0014,bgm:.38,band:340,low:300};
  if(hotelInside)return{murmur:.0038*night,water:.0032,bgm:.6,band:390,low:340};
  if(inRestaurant())return{murmur:.0085*night,water:.0038,bgm:.7,band:660,low:380,clink:1};
@@ -1871,12 +1899,11 @@ function audio(){if(AC)return;try{AC=new(window.AudioContext||window.webkitAudio
    o.connect(g).connect(bgmBus);o.start();o.stop(AC.currentTime+2.5)};
   tone(f,(night?.011:.019)*scene.bgm);
   if(i%4===0)tone(f*1.5,(night?.003:.005)*scene.bgm); // soft fifth, now and then
-  // murmur / water / filter colour follow the place you are in
-  if(ambGain)ambGain.gain.setTargetAtTime(scene.murmur,AC.currentTime,.9);
-  if(waterGain)waterGain.gain.setTargetAtTime(scene.water,AC.currentTime,.9);
-  if(ambFilter)ambFilter.frequency.setTargetAtTime(scene.band,AC.currentTime,.9);
-  if(waterFilter)waterFilter.frequency.setTargetAtTime(scene.low,AC.currentTime,.9);
   if(scene.clink&&Math.random()<.45)softTone(1560+Math.random()*500,.09,.006); // dishes
+  if(scene.kind==='town'&&Math.random()<.75)townChatter();
+  if(scene.kind==='town'&&Math.random()<.30)distantCarPass();
+  if((scene.kind==='beach'||scene.kind==='boat')&&!S.night&&Math.random()<.22)gullCry();
+  if(scene.kind==='pool'&&Math.random()<.35)poolLap();
   if(scene.water>.014&&Math.random()<.30)softTone(1180+Math.random()*420,.22,.007); // lagoon chirp
  },2400);
  const len=AC.sampleRate*2,buf=AC.createBuffer(1,len,AC.sampleRate),d=buf.getChannelData(0);
@@ -1889,7 +1916,262 @@ function audio(){if(AC)return;try{AC=new(window.AudioContext||window.webkitAudio
  const wf2=AC.createBiquadFilter();wf2.type='lowpass';wf2.frequency.value=420;
  waterGain=AC.createGain();waterGain.gain.value=.0075;
  waterFilter=wf2;wsrc.connect(wf2).connect(waterGain).connect(ambBus);wsrc.start();
+ buildPlaceAudio(buf);
  }catch(e){AC=null}}
+
+// ---- Place audio: synthesized (no recordings) continuous layers ----
+// Engine / road / wake / underwater / waves / traffic / rain are looped
+// WebAudio oscillators + filtered noise whose pitch and level follow
+// speed, throttle, depth and distance in updatePlaceAudio(). One-shot
+// helpers below cover doors, cranks, bubbles, breaths, gulls, chatter.
+let placeAudio=null;
+function buildPlaceAudio(whiteBuf){
+ // pinkish loop: integrated white noise, far less hissy for water/road
+ const len=AC.sampleRate*3,pbuf=AC.createBuffer(1,len,AC.sampleRate),
+  pd=pbuf.getChannelData(0);let last=0;
+ for(let j=0;j<len;j++){const w=Math.random()*2-1;
+  last=(last+.035*w)/1.035;pd[j]=last*3.4}
+ const noise=(rate,buf)=>{const n=AC.createBufferSource();
+  n.buffer=buf||pbuf;n.loop=true;n.playbackRate.value=rate||1;return n};
+ const layer=(src,type,freq,q,bus)=>{
+  const flt=AC.createBiquadFilter();flt.type=type;
+  flt.frequency.value=freq;flt.Q.value=q||.7;
+  const g=AC.createGain();g.gain.value=0;
+  src.connect(flt).connect(g).connect(bus||ambBus);src.start();
+  return{src,flt,g}};
+ const oscLayer=(type,freq,fltType,fltFreq,bus)=>{
+  const o=AC.createOscillator();o.type=type;o.frequency.value=freq;
+  const flt=AC.createBiquadFilter();flt.type=fltType;
+  flt.frequency.value=fltFreq;
+  const g=AC.createGain();g.gain.value=0;
+  o.connect(flt).connect(g).connect(bus||sfxBus);o.start();
+  return{src:o,flt,g}};
+ placeAudio={
+  buf:pbuf,white:whiteBuf,t:0,stepAcc:0,strokeAcc:0,bubbleT:1.2,
+  slapT:2,creakT:4,brakeT:0,bumpT:0,prevSpeed:0,prevPhase:'',
+  carOsc:oscLayer('sawtooth',52,'lowpass',380),
+  carSub:oscLayer('sine',26,'lowpass',160),
+  carExhaust:layer(noise(.7),'bandpass',240,1.1,sfxBus),
+  road:layer(noise(1),'bandpass',620,.55),
+  wind:layer(noise(.55),'bandpass',480,.45),
+  boatOsc:oscLayer('triangle',40,'lowpass',240),
+  boatSub:oscLayer('sine',20,'lowpass',120),
+  wake:layer(noise(.8),'bandpass',520,.5),
+  hull:layer(noise(.38),'lowpass',300,.6),
+  dive:layer(noise(.30),'lowpass',340,.5),
+  swim:layer(noise(.9),'bandpass',680,.6),
+  waves:layer(noise(.45),'lowpass',560,.45),
+  traffic:layer(noise(.65),'bandpass',360,.5),
+  rain:layer(noise(1.5,whiteBuf),'bandpass',2300,.35),
+ };
+ // slow swell on the waves so the shore breathes instead of hissing
+ const lfo=AC.createOscillator();lfo.frequency.value=.085;
+ const lfoG=AC.createGain();lfoG.gain.value=0;
+ lfo.connect(lfoG).connect(placeAudio.waves.g.gain);lfo.start();
+ placeAudio.waveLfo=lfoG;
+}
+const _ramp=(param,v,tc)=>{try{
+ param.setTargetAtTime(Math.max(0,v),AC.currentTime,tc||.16)}catch(e){}};
+function noiseBurst(o){
+ if(!AC||S.muted||!placeAudio)return;
+ try{const t0=AC.currentTime+(o.delay||0),dur=o.dur||.25;
+  const src=AC.createBufferSource();src.buffer=o.white?placeAudio.white:placeAudio.buf;
+  src.loop=true;src.playbackRate.value=o.rate||1;
+  const flt=AC.createBiquadFilter();flt.type=o.type||'bandpass';
+  flt.frequency.setValueAtTime(o.freq||800,t0);
+  if(o.slideTo)flt.frequency.exponentialRampToValueAtTime(o.slideTo,t0+dur);
+  flt.Q.value=o.q||.8;
+  const g=AC.createGain(),peak=o.peak||.03;
+  g.gain.setValueAtTime(.0001,t0);
+  g.gain.exponentialRampToValueAtTime(peak,t0+(o.attack||.02));
+  g.gain.exponentialRampToValueAtTime(.0001,t0+dur);
+  let out=g;
+  if(o.pan&&AC.createStereoPanner){const pn=AC.createStereoPanner();
+   pn.pan.value=clamp(o.pan,-.85,.85);g.connect(pn);out=pn}
+  src.connect(flt).connect(g);out.connect(o.bus||sfxBus);
+  src.start(t0);src.stop(t0+dur+.05)}catch(e){}}
+function toneSlide(o){
+ if(!AC||S.muted)return;
+ try{const t0=AC.currentTime+(o.delay||0),dur=o.dur||.3;
+  const osc=AC.createOscillator();osc.type=o.type||'sine';
+  osc.frequency.setValueAtTime(o.from||660,t0);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(30,o.to||o.from||660),t0+dur);
+  const flt=AC.createBiquadFilter();flt.type=o.flt||'lowpass';
+  flt.frequency.value=o.fltFreq||2400;
+  const g=AC.createGain(),peak=o.peak||.02;
+  g.gain.setValueAtTime(.0001,t0);
+  g.gain.exponentialRampToValueAtTime(peak,t0+(o.attack||.03));
+  g.gain.exponentialRampToValueAtTime(.0001,t0+dur);
+  let out=g;
+  if(o.pan&&AC.createStereoPanner){const pn=AC.createStereoPanner();
+   pn.pan.value=clamp(o.pan,-.85,.85);g.connect(pn);out=pn}
+  osc.connect(flt).connect(g);out.connect(o.bus||sfxBus);
+  osc.start(t0);osc.stop(t0+dur+.05)}catch(e){}}
+function carDoorSound(open){
+ noiseBurst({dur:.10,freq:open?520:380,type:'lowpass',peak:.05});
+ toneSlide({from:open?210:150,to:70,dur:.16,peak:.045});
+ noiseBurst({dur:.05,freq:2600,type:'highpass',peak:.012,delay:open?.02:.07,white:true})}
+function engineStartSound(boat){
+ const n=boat?5:4;
+ for(let i=0;i<n;i++){
+  toneSlide({from:boat?46:58,to:boat?34:42,dur:.13,peak:.05,delay:i*.16,type:'sawtooth',fltFreq:300});
+  noiseBurst({dur:.09,freq:300,type:'lowpass',peak:.028,delay:i*.16})}
+ toneSlide({from:boat?38:52,to:boat?58:86,dur:.55,peak:.04,delay:n*.16,
+  type:boat?'triangle':'sawtooth',fltFreq:boat?260:420})}
+function brakeSqueal(){
+ toneSlide({from:2250,to:1650,dur:.38,peak:.0075,attack:.06})}
+function tireScrub(strength){
+ noiseBurst({dur:.30,freq:1150,slideTo:760,peak:.010+.016*strength,q:2.2,white:true})}
+function hullSlap(strength){
+ noiseBurst({dur:.22,freq:640,slideTo:300,peak:.014+.03*strength,q:.7});
+ noiseBurst({dur:.30,freq:1500,slideTo:700,peak:.006+.012*strength,delay:.03,white:true})}
+function boatCreak(){
+ toneSlide({from:118+Math.random()*40,to:82,dur:.5,peak:.010,type:'triangle',fltFreq:420})}
+function bubbleSound(big){
+ const f=520+Math.random()*520;
+ toneSlide({from:f,to:f*(1.7+Math.random()*.5),dur:.10+Math.random()*.08,
+  peak:big?.020:.011,attack:.012,bus:ambBus})}
+function swimStrokeSound(strength){
+ noiseBurst({dur:.42,freq:520,slideTo:240,peak:.016+.026*strength,q:.6,bus:ambBus});
+ noiseBurst({dur:.30,freq:1300,slideTo:620,peak:.005+.010*strength,delay:.05,white:true,bus:ambBus});
+ if(Math.random()<.7)bubbleSound(false)}
+function breathSound(out){
+ noiseBurst({dur:out?.55:.75,freq:out?900:620,slideTo:out?420:980,
+  peak:.030,q:.55,attack:out?.05:.14,white:true})}
+function gullCry(){
+ const pan=Math.random()*1.4-.7,base=1180+Math.random()*260;
+ for(let i=0;i<2;i++)
+  toneSlide({from:base,to:base*.72,dur:.34,peak:.011,delay:i*.42,
+   type:'triangle',fltFreq:2600,pan,bus:ambBus})}
+function townChatter(){
+ // a few muffled syllables: formant-filtered voice pitch, no words
+ const pan=Math.random()*1.5-.75,base=105+Math.random()*85;
+ let at=0;const n=3+Math.floor(Math.random()*3);
+ for(let i=0;i<n;i++){const dur=.09+Math.random()*.10;
+  toneSlide({from:base*(0.92+Math.random()*.22),to:base*(0.85+Math.random()*.2),
+   dur,peak:.0065,delay:at,type:'sawtooth',flt:'bandpass',
+   fltFreq:480+Math.random()*520,pan,bus:ambBus});
+  at+=dur+.035+Math.random()*.06}}
+function distantCarPass(){
+ const pan=Math.random()<.5?-1:1;
+ noiseBurst({dur:2.6,freq:420,slideTo:210,peak:.020,q:.7,attack:1.0,pan:pan*.7,bus:ambBus});
+ toneSlide({from:92,to:64,dur:2.6,peak:.008,attack:1.0,type:'triangle',fltFreq:300,pan:pan*.7,bus:ambBus})}
+function poolLap(){
+ noiseBurst({dur:.7,freq:760,slideTo:380,peak:.012,q:.55,attack:.22,bus:ambBus})}
+function shopBell(){
+ toneSlide({from:1960,to:1930,dur:.5,peak:.014,attack:.008});
+ toneSlide({from:2940,to:2900,dur:.34,peak:.007,attack:.008,delay:.02})}
+function updatePlaceAudio(dt){
+ if(!AC||!placeAudio)return;
+ const P=placeAudio;P.t+=dt;
+ if(P.t<.08)return;const step=P.t;P.t=0;
+ const scene=ambientScene(),t0=AC.currentTime;
+ const quiet=document.hidden||S.muted;
+ if(ambGain)_ramp(ambGain.gain,quiet?0:scene.murmur,.35);
+ if(waterGain)_ramp(waterGain.gain,quiet?0:scene.water,.35);
+ if(ambFilter)_ramp(ambFilter.frequency,scene.band,.4);
+ if(waterFilter)_ramp(waterFilter.frequency,scene.low,.4);
+ const T={car:0,carF:52,road:0,roadF:620,wind:0,boat:0,boatF:40,
+  wake:0,wakeF:520,hull:0,dive:0,diveF:340,swim:0,waves:0,waveLfo:0,
+  traffic:0,rain:0};
+ if(!quiet&&mode==='trip'&&trip){
+  const spd=Math.abs(trip.speed||0);
+  if(weather.kind==='rain')
+   T.rain=.020*weather.f*(trip.phase==='car'?.65:1);
+  if(trip.phase==='car'){
+   const thr=clamp(driveInput.throttleF,-1,1);
+   const spdK=clamp(spd/12.5,0,1);
+   // pitch climbs through loose gear bands, lifts with the pedal,
+   // and settles to a puttering idle at a standstill
+   const gearF=(spdK*3)%1;
+   T.carF=46+gearF*34+spdK*16+Math.max(0,thr)*17
+    +Math.sin(t0*23)*1.6*(1-spdK);
+   T.car=.030+Math.max(0,thr)*.030+spdK*.018;
+   T.road=Math.pow(spdK,1.35)*.052;T.roadF=520+spdK*980;
+   T.wind=Math.pow(spdK,2)*.030;
+   P.brakeT-=step;
+   if(driveInput.brake&&trip.speed>4.2&&P.brakeT<=0){
+    P.brakeT=1.6;brakeSqueal()}
+   if(Math.abs(driveInput.wheel)>1.35&&spd>4.5&&Math.random()<step*2.2)
+    tireScrub(clamp(spd/12.5,0,1));
+  }else if(trip.phase==='boat'){
+   const spdK=clamp(spd/10.5,0,1);
+   const thr=joy.active?clamp(-joy.y,-1,1):0;
+   T.boatF=36+spdK*34+Math.max(0,thr)*9+Math.sin(t0*7)*1.2;
+   T.boat=.030+spdK*.026+Math.max(0,thr)*.012;
+   T.wake=Math.pow(spdK,1.5)*.062;T.wakeF=420+spdK*620;
+   T.hull=.010+spdK*.020;T.wind=spdK*spdK*.020;
+   T.waves=.010*(1-spdK*.5);T.waveLfo=.004;
+   P.slapT-=step*(0.35+spdK*1.8);
+   if(P.slapT<=0){P.slapT=.8+Math.random()*1.6;
+    hullSlap(.25+spdK*.75)}
+   P.creakT-=step;
+   if(spd<.6&&P.creakT<=0){P.creakT=3.5+Math.random()*4;boatCreak()}
+  }else if(trip.phase==='dive'){
+   const swimSpd=Math.hypot(trip.swimVx||0,trip.swimVz||0);
+   const swimK=clamp(swimSpd/3.7,0,1);
+   T.dive=.040+clamp(trip.depth,0,7.5)*.0022;
+   T.diveF=430-clamp(trip.depth,0,7.5)*26;
+   T.swim=swimK*.038;
+   P.strokeAcc+=swimSpd*step;
+   if(P.strokeAcc>1.55){P.strokeAcc=0;swimStrokeSound(.35+swimK*.65)}
+   P.bubbleT-=step*(0.7+swimK);
+   if(P.bubbleT<=0){P.bubbleT=.7+Math.random()*1.5;bubbleSound(Math.random()<.25)}
+   if(trip.air<12&&Math.random()<step*.8)breathSound(true);
+  }else if(trip.phase==='shore'){
+   if(trip.z>74){ // beach: waves swell with the shore, wind over sand
+    const near=clamp((trip.z-72)/12,0,1);
+    T.waves=.012+near*.020;T.waveLfo=.006+near*.009;
+    T.wind=.006+(weather.wind||.25)*.010;
+   }else{ // town: traffic bed follows the nearest passing car
+    let nd=1e9;
+    for(const n of trip.npc||[])
+     nd=Math.min(nd,Math.hypot(n.x-trip.x,n.z-trip.z));
+    T.traffic=clamp(1-nd/46,0,1)*.026;
+    T.wind=(weather.wind||.25)*.005;
+   }
+  }else if(trip.phase==='shop'){
+   T.traffic=.004; // muffled street through the shopfront
+  }
+ }else if(!quiet&&mode==='walk'){
+  const imm=poolImmersion(lat*1.55,routeZ(pos));
+  if(imm>.05||lagoonDeckNear()){
+   T.waves=.006+imm*.010;T.waveLfo=.003+imm*.004;
+  }
+ }
+ _ramp(P.carOsc.g.gain,T.car,.12);
+ _ramp(P.carOsc.src.frequency,T.carF,.09);
+ _ramp(P.carOsc.flt.frequency,320+T.carF*7,.15);
+ _ramp(P.carSub.g.gain,T.car*.85,.12);
+ _ramp(P.carSub.src.frequency,T.carF/2,.09);
+ _ramp(P.carExhaust.g.gain,T.car*.55,.12);
+ _ramp(P.carExhaust.flt.frequency,T.carF*4.4,.12);
+ _ramp(P.road.g.gain,T.road,.18);_ramp(P.road.flt.frequency,T.roadF,.2);
+ _ramp(P.wind.g.gain,T.wind,.3);
+ _ramp(P.boatOsc.g.gain,T.boat,.16);
+ _ramp(P.boatOsc.src.frequency,T.boatF,.12);
+ _ramp(P.boatSub.g.gain,T.boat*.9,.16);
+ _ramp(P.boatSub.src.frequency,T.boatF/2,.12);
+ _ramp(P.wake.g.gain,T.wake,.22);_ramp(P.wake.flt.frequency,T.wakeF,.22);
+ _ramp(P.hull.g.gain,T.hull,.25);
+ _ramp(P.dive.g.gain,T.dive,.3);_ramp(P.dive.flt.frequency,T.diveF,.3);
+ _ramp(P.swim.g.gain,T.swim,.18);
+ _ramp(P.waves.g.gain,T.waves,.5);_ramp(P.waveLfo.gain,T.waveLfo,.5);
+ _ramp(P.traffic.g.gain,T.traffic,.3);
+ _ramp(P.rain.g.gain,T.rain,.4);
+}
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden&&AC&&placeAudio){
+  // draw() stops while hidden, so silence the loops explicitly
+  const P=placeAudio;
+  [P.carOsc,P.carSub,P.carExhaust,P.road,P.wind,P.boatOsc,P.boatSub,
+   P.wake,P.hull,P.dive,P.swim,P.waves,P.traffic,P.rain]
+   .forEach(l=>_ramp(l.g.gain,0,.08));
+  _ramp(P.waveLfo.gain,0,.08);
+  if(ambGain)_ramp(ambGain.gain,0,.08);
+  if(waterGain)_ramp(waterGain.gain,0,.08);
+ }});
+
 addEventListener('pointerdown',()=>{try{audio();if(AC&&AC.state==='suspended')AC.resume()}catch(e){}},{once:false});
 function sfx(fr=660,dur=.15){if(!AC||S.muted)return;const o=AC.createOscillator(),g=AC.createGain();o.frequency.value=fr;g.gain.setValueAtTime(.04,AC.currentTime);g.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+dur);o.connect(g).connect(sfxBus||master);o.start();o.stop(AC.currentTime+dur)}
 function softTone(fr=880,dur=.2,peak=.008){if(!AC||S.muted)return;try{
@@ -2216,18 +2498,38 @@ function footstep(loud,onStairs,onLanding,surface){
   if(!noiseBuf){noiseBuf=AC.createBuffer(1,AC.sampleRate*.14,AC.sampleRate);
    const d=noiseBuf.getChannelData(0);
    for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,1.6)}
+  const wet=surface==='water'||surface==='pool'||surface==='shallow';
   const src=AC.createBufferSource();src.buffer=noiseBuf;
-  const bp=AC.createBiquadFilter();bp.type='bandpass';bp.Q.value=onStairs?.8:1.15;
-  bp.frequency.value=(surface==='water'?900:surface==='carpet'?420:surface==='wood'?720:surface==='marble'?1150:onStairs?520:onLanding?760:980)*(stepSide>0?1:.88);
-  const ng=AC.createGain();ng.gain.setValueAtTime(surface==='carpet'?.026:surface==='water'?.040:.055,t0);
-  ng.gain.exponentialRampToValueAtTime(.0001,t0+(surface==='water'?.22:onStairs?.16:.10));
-  src.connect(bp).connect(ng).connect(sfxBus||master);src.start(t0);src.stop(t0+.18);
+  src.playbackRate.value=surface==='sand'?.62:wet?.8:1;
+  const bp=AC.createBiquadFilter();bp.type='bandpass';
+  bp.Q.value=onStairs?.8:surface==='pier'?.55:1.15;
+  bp.frequency.value=(wet?840:surface==='sand'?560:surface==='deck'?980
+   :surface==='pier'?430:surface==='asphalt'?760
+   :surface==='carpet'?420:surface==='wood'?720:surface==='marble'?1150
+   :onStairs?520:onLanding?760:980)*(stepSide>0?1:.88);
+  const ng=AC.createGain();
+  ng.gain.setValueAtTime(surface==='carpet'||surface==='sand'?.024
+   :wet?.046:.055,t0);
+  ng.gain.exponentialRampToValueAtTime(.0001,t0+
+   (wet?.26:surface==='sand'?.17:onStairs||surface==='pier'?.18:.10));
+  src.connect(bp).connect(ng).connect(sfxBus||master);src.start(t0);src.stop(t0+.30);
   const o=AC.createOscillator(),g=AC.createGain();o.type='sine';
-  o.frequency.setValueAtTime((onStairs?118:92)*(stepSide>0?1:.94),t0);
+  o.frequency.setValueAtTime((surface==='pier'?104:onStairs?118:92)*(stepSide>0?1:.94),t0);
   o.frequency.exponentialRampToValueAtTime(46,t0+.10);
-  g.gain.setValueAtTime(surface==='carpet'||surface==='water'?.012:(loud?.042:.027),t0);
+  g.gain.setValueAtTime(surface==='carpet'||surface==='sand'||wet?.010
+   :(loud?.042:.027),t0);
   g.gain.exponentialRampToValueAtTime(.0001,t0+.12);
   o.connect(g).connect(sfxBus||master);o.start(t0);o.stop(t0+.13);
+  // the second half of the step: sand scuffs, water sloshes back,
+  // a wet deck squeaks faintly under the sole
+  if(surface==='sand')
+   noiseBurst({dur:.16,freq:1500,slideTo:800,peak:.010,q:.7,delay:.045,white:true});
+  else if(wet){
+   noiseBurst({dur:.34,freq:1050,slideTo:420,peak:surface==='pool'?.030:.022,
+    q:.6,delay:.05,white:true});
+   noiseBurst({dur:.22,freq:620,slideTo:330,peak:.014,q:.6,delay:.17})}
+  else if(surface==='deck')
+   noiseBurst({dur:.20,freq:880,slideTo:520,peak:.012,q:.6,delay:.04,white:true});
  }catch(e){}}
 // Walking only (no running). Joystick up = forward along the corridor,
 // left/right = step toward the tank on that side; how far you push the
@@ -2391,9 +2693,12 @@ function updateMovement(dt){
    toast(hotelFloor===4?'4階・412号室':'うみかぜホテル ロビー')}
   if(!inHotel)hotelInside=false;
   const immNow=poolImmersion(hX,hZ);
-  if(immNow>.45&&!inLagoon){inLagoon=true;sfx(392,.25);
+  if(immNow>.45&&!inLagoon){inLagoon=true;
+   try{splashSound(false)}catch(e){}sfx(392,.25);
    toast('ドルフィンラグーンに入った。ホテル入口は北側の扉',3600)}
-  if(immNow<.08&&inLagoon){inLagoon=false;toast('プールから上がった')}
+  if(immNow<.08&&inLagoon){inLagoon=false;
+   noiseBurst({dur:.5,freq:1200,slideTo:500,peak:.016,q:.6,white:true});
+   toast('プールから上がった')}
   if(!(hZ<-16.55&&hX>-14.75&&hX<-13.05))liftArm=true;
   if(liftArm&&hX<-12.05&&hZ<-16.55&&hX>-14.75&&hX<-13.05){ // step into the elevator
    liftArm=false;hotelFloor=hotelFloor===4?1:4;
@@ -2426,7 +2731,8 @@ function updateMovement(dt){
   if(step!==lastStep){lastStep=step;
    const sd=stairFrac(pos)*STAIR_RUN;
    const cx2=lat*1.55,cz2=routeZ(pos);
-   const surface=poolImmersion(cx2,cz2)>.05?'water'
+   const surface=poolImmersion(cx2,cz2)>.05?'pool'
+    :lagoonDeckNear()?'deck'
     :hotelInside?(hotelFloor===4?'carpet':'marble')
     :inRestaurant()||pos>=SHOP_ENTER_POS?'wood'
     :zoneAt(pos).id==='O'?'stone':'hall';
@@ -4023,13 +4329,23 @@ function drawRouteMap(){
    ctx.fillStyle='#f4f7e8';ctx.beginPath();ctx.arc(sunX+W*.22,sunY-14,16,0,7);ctx.fill();
    ctx.fillStyle=mix('#9fd2ee','#0a2438');ctx.beginPath();
    ctx.arc(sunX+W*.22+7,sunY-19,13,0,7);ctx.fill();ctx.restore()}
-  ctx.save();ctx.fillStyle=nf>.5?'rgba(20,40,60,.55)':'rgba(255,255,255,.88)';
-  for(let i=0;i<6;i++){const cx=(((i*263+t*(4+i)-yawE*260)%(W+320))+(W+320))%(W+320)-160,
-     cy=H*(.07+.05*(i%3))+Math.sin(pitchE)*H*.35,cw=54+i*13;
-   ctx.beginPath();ctx.ellipse(cx,cy,cw,cw*.20,0,0,7);
-   ctx.ellipse(cx+cw*.45,cy+4,cw*.62,cw*.16,0,0,7);
-   ctx.ellipse(cx-cw*.45,cy+5,cw*.55,cw*.15,0,0,7);ctx.fill()}
-  ctx.restore();
+  for(let i=0;i<6;i++){
+   const cw=(54+i*13)*2.1;
+   const im=tripImg(i%2?'assets/sprites/cloud-wispy.webp?v=68'
+    :'assets/sprites/cloud-big.webp?v=68');
+   const ch=im?cw*im.naturalHeight/im.naturalWidth:cw*.22;
+   const span=W+cw;
+   const cx=(((i*263+t*(4+i)-yawE*260)%span)+span)%span-cw/2,
+    cy=clamp(H*(.07+.05*(i%3))+Math.sin(pitchE)*H*.35,ch/2+4,H*.5);
+   const edgeFade=clamp(Math.min(cx+cw/2,W-(cx-cw/2))/(cw*.55),0,1);
+   if(edgeFade<=.01)continue;
+   ctx.save();ctx.globalAlpha=(nf>.5?.5:.9)*(.15+.85*edgeFade);
+   if(im)ctx.drawImage(im,cx-cw/2,cy-ch/2,cw,ch);
+   else{ctx.fillStyle=nf>.5?'rgba(20,40,60,.55)':'rgba(255,255,255,.88)';
+    ctx.beginPath();ctx.ellipse(cx,cy,cw/2,cw*.11,0,0,7);
+    ctx.ellipse(cx+cw*.22,cy+4,cw*.31,cw*.08,0,0,7);
+    ctx.ellipse(cx-cw*.22,cy+5,cw*.27,cw*.075,0,0,7);ctx.fill()}
+   ctx.restore()}
   if(nf<.6){ctx.strokeStyle='rgba(40,70,95,'+(.75-nf)+')';ctx.lineWidth=1.8;ctx.lineCap='round';
    for(let i=0;i<5;i++){const gx=((i*191+t*22-yawE*300)%(W+160)+(W+160))%(W+160)-80,
       gy=H*(.14+.045*i)+Math.sin(t*1.3+i)*5,fl=Math.sin(t*6+i*2)*4;
@@ -7050,6 +7366,7 @@ function draw(ts){requestAnimationFrame(draw);
  const W=viewW,H=viewH;if(!W)return;
 // first-person: joystick walks/runs the corridor; frontal view steps to the glass
 updateMovement(dt);
+try{updatePlaceAudio(dt)}catch(e){}
 if(mode==='view')approach+=(approachTarget-approach)*Math.min(1,dt*3.4);
 viewTrans=Math.max(0,viewTrans-dt*1.7);
 const moving=speedNorm>.04;
@@ -7879,6 +8196,107 @@ const SHOW_CUES={
  mpHeart:{signal:.05,emerge:.26,apex:.52,land:.78},
  mpSplash:{signal:.05,emerge:.20,apex:.38,land:.72},
  mpFinale:{signal:.05,emerge:.34,apex:.60,land:.88}};
+
+// ---- Show animal voices: all synthesized, no recordings ----
+// Dolphin whistles + click trains, orca pulsed calls + blowhole
+// exhales, the manpuku plush's yawns/munches/burps/hiccups/snores, and
+// a voice per omakase species. Scheduled on the same act cues as the
+// crowd so signal, emergence, apex and landing land together.
+function blowExhale(big){
+ noiseBurst({dur:big?.55:.38,freq:big?520:760,slideTo:240,
+  peak:big?.045:.028,q:.55,attack:.05,white:true})}
+function dolphinVoice(kind){
+ if(!AC||S.muted)return;
+ const pan=Math.random()*1.1-.55;
+ if(kind==='clicks'){const n=7+Math.floor(Math.random()*6);
+  for(let i=0;i<n;i++)
+   toneSlide({from:2100+Math.random()*700,to:1500,dur:.03,peak:.012,
+    delay:i*(.045+Math.random()*.03),attack:.004,pan});
+  return}
+ // signature whistle: up-sweep, hold with a wobble, fall away
+ const base=4600+Math.random()*1400;
+ toneSlide({from:base,to:base*1.55,dur:.22,peak:.020,attack:.04,pan});
+ toneSlide({from:base*1.55,to:base*1.42,dur:.20,peak:.018,delay:.20,pan});
+ toneSlide({from:base*1.42,to:base*.86,dur:.30,peak:.016,delay:.38,pan});
+ if(Math.random()<.6)dolphinVoice('clicks')}
+function orcaVoice(kind){
+ if(!AC||S.muted)return;
+ const pan=Math.random()*.9-.45;
+ if(kind==='blow'){blowExhale(true);return}
+ // pulsed call: a low carrier chopped into pulses through a formant
+ const base=520+Math.random()*220,n=9+Math.floor(Math.random()*6);
+ for(let i=0;i<n;i++){
+  const f=base*(1+Math.sin(i/n*Math.PI)*.45);
+  toneSlide({from:f,to:f*.92,dur:.055,peak:.030,delay:i*.062,
+   attack:.008,type:'sawtooth',flt:'bandpass',fltFreq:950,pan})}
+ toneSlide({from:base*2.1,to:base*1.7,dur:.4,peak:.008,attack:.08,pan})}
+function manpukuVoice(act){
+ if(!AC||S.muted)return;
+ const pan=Math.random()*.7-.35;
+ if(act==='mpGreet'){ // big sleepy yawn
+  toneSlide({from:430,to:250,dur:.55,peak:.026,attack:.14,type:'triangle',pan});
+  toneSlide({from:250,to:390,dur:.4,peak:.018,delay:.5,attack:.08,type:'triangle',pan});
+  noiseBurst({dur:.7,freq:700,slideTo:340,peak:.014,q:.6,attack:.2,white:true,pan});
+ }else if(act==='mpSnack'){ // happy munching, then a burp heart
+  for(let i=0;i<4;i++)
+   noiseBurst({dur:.09,freq:520,slideTo:260,peak:.026,q:.9,delay:i*.19,white:true,pan});
+  toneSlide({from:660,to:880,dur:.22,peak:.016,delay:.8,type:'triangle',pan});
+  toneSlide({from:150,to:72,dur:.30,peak:.034,delay:1.25,attack:.03,
+   type:'sawtooth',flt:'bandpass',fltFreq:520,pan});
+ }else if(act==='mpBelly'){
+  toneSlide({from:740,to:990,dur:.28,peak:.018,type:'triangle',pan});
+  for(let i=0;i<3;i++)
+   noiseBurst({dur:.09,freq:520,slideTo:260,peak:.022,q:.9,delay:.45+i*.2,white:true,pan});
+ }else if(act==='mpHeart'){
+  toneSlide({from:820,to:1240,dur:.34,peak:.020,attack:.05,type:'triangle',pan});
+  toneSlide({from:1240,to:980,dur:.3,peak:.014,delay:.32,type:'triangle',pan});
+ }else if(act==='mpSplash'){ // hiccup, then the tail splash
+  toneSlide({from:620,to:1150,dur:.13,peak:.028,attack:.015,type:'triangle',pan});
+  toneSlide({from:560,to:1040,dur:.13,peak:.024,delay:.55,attack:.015,type:'triangle',pan});
+ }else{ // mpFinale / ovation: contented snore, then a happy squeak
+  for(let i=0;i<3;i++)
+   noiseBurst({dur:.42,freq:300,slideTo:170,peak:.020,q:.6,
+    delay:i*.85,attack:.16,pan});
+  toneSlide({from:700,to:1050,dur:.36,peak:.018,delay:2.6,type:'triangle',pan})}}
+function omakaseVoice(type,group){
+ if(!AC||S.muted)return;
+ const pan=Math.random()*1.2-.6;
+ const again=group?2+Math.floor(Math.random()*2):1;
+ for(let g=0;g<again;g++){
+  const at=g*(.28+Math.random()*.3),gp=clamp(pan+(g-.5)*.45,-.85,.85);
+  if(type==='penguin'){ // braying honk, in pulses
+   for(let i=0;i<5;i++)
+    toneSlide({from:760,to:520,dur:.09,peak:.020,delay:at+i*.11,
+     attack:.015,type:'sawtooth',flt:'bandpass',fltFreq:1150,pan:gp});
+  }else if(type==='seal'){ // short bark
+   toneSlide({from:340,to:190,dur:.16,peak:.034,delay:at,attack:.012,
+    type:'sawtooth',flt:'bandpass',fltFreq:640,pan:gp});
+   noiseBurst({dur:.12,freq:900,slideTo:420,peak:.014,delay:at,white:true,pan:gp});
+  }else if(type==='otter'){ // bright chirp
+   toneSlide({from:1350,to:1950,dur:.16,peak:.018,delay:at,type:'triangle',pan:gp});
+   toneSlide({from:1500,to:1100,dur:.14,peak:.013,delay:at+.2,type:'triangle',pan:gp});
+  }else if(type==='capybara'){ // low grunt-purr
+   for(let i=0;i<6;i++)
+    toneSlide({from:118,to:96,dur:.07,peak:.026,delay:at+i*.085,
+     attack:.012,type:'triangle',fltFreq:340,pan:gp});
+  }else if(type==='turtle'){ // slow breath hiss
+   noiseBurst({dur:.8,freq:1500,slideTo:800,peak:.010,q:.5,
+    delay:at,attack:.25,white:true,pan:gp});
+  }else if(type==='bear'){ // huff
+   noiseBurst({dur:.34,freq:340,slideTo:170,peak:.034,q:.6,delay:at,white:true,pan:gp});
+   toneSlide({from:150,to:95,dur:.3,peak:.020,delay:at,type:'triangle',fltFreq:320,pan:gp});
+  }else if(type==='fox'){ // yip
+   toneSlide({from:980,to:1420,dur:.13,peak:.020,delay:at,type:'triangle',pan:gp});
+   toneSlide({from:900,to:620,dur:.16,peak:.014,delay:at+.18,type:'triangle',pan:gp});
+  }else if(type==='bird'){ // caw / chirp
+   toneSlide({from:1150,to:780,dur:.20,peak:.018,delay:at,attack:.02,
+    type:'sawtooth',flt:'bandpass',fltFreq:1500,pan:gp});
+  }else{
+   toneSlide({from:700,to:980,dur:.22,peak:.014,delay:at,type:'triangle',pan:gp})}}}
+function scheduleVoice(show,delayMs,fn){
+ const id=setTimeout(()=>{if(showAnim===show)try{fn()}catch(e){}},delayMs);
+ _crowdTimers.push(id)}
+
 function scheduleShowCrowd(act,big,isLast,actDur){const show=showAnim,k=big?1.22:1;
  const dur=(actDur||2.5)*1000;
  const cue=SHOW_CUES[act]||SHOW_CUES.syncjump;
@@ -7889,6 +8307,22 @@ function scheduleShowCrowd(act,big,isLast,actDur){const show=showAnim,k=big?1.22
  _crowdTimers.push(setTimeout(()=>{if(showAnim===show)whistle()},
   Math.round(dur*cue.signal)));
  S2(0,'murmur',.8);
+ // the animal answers: voice on the signal, blow on emergence,
+ // a call at the apex -- premium manpuku has its own act sounds
+ if(show.premium){
+  scheduleVoice(show,Math.round(dur*.16),()=>manpukuVoice(act));
+  if(act==='mpSplash'||act==='mpHeart')
+   scheduleVoice(show,Math.round(dur*cue.emerge),()=>blowExhale(false));
+ }else if(show.sp&&show.sp.type==='orca'){
+  scheduleVoice(show,Math.round(dur*(cue.signal+.10)),()=>orcaVoice('call'));
+  scheduleVoice(show,Math.round(dur*cue.emerge),()=>orcaVoice('blow'));
+  scheduleVoice(show,Math.round(dur*(cue.apex+.06)),()=>orcaVoice('call'));
+ }else{
+  scheduleVoice(show,Math.round(dur*(cue.signal+.10)),()=>dolphinVoice('whistle'));
+  scheduleVoice(show,Math.round(dur*cue.emerge),()=>blowExhale(false));
+  scheduleVoice(show,Math.round(dur*(cue.apex+.05)),
+   ()=>dolphinVoice(Math.random()<.5?'whistle':'clicks'));
+ }
  S2(cue.emerge,'gasp',act==='tailburst'||act==='tailsplash'?1:.95);
  const apexKind=(act==='skyrocket'||act==='tailburst'||act==='tailsplash'
   ||act==='ball'||act==='highjump')?'big':'cheer';
@@ -7925,6 +8359,11 @@ function startShowOvation(t){
  scheduleCrowd(show,1950,show.omakase?'applause':'cheer',
   show.omakase?.92:1.12);
  scheduleCrowd(show,2700,'applause',show.omakase?.82:1.0);
+ scheduleVoice(show,350,()=>{
+  if(show.premium)manpukuVoice('mpFinale');
+  else if(show.omakase)omakaseVoice(show.sp?show.sp.type:'penguin',true);
+  else if(show.sp&&show.sp.type==='orca'){orcaVoice('blow');orcaVoice('call')}
+  else{dolphinVoice('whistle');dolphinVoice('clicks')}});
  const hb=$('#hypeBtn');
  if(hb){hb.classList.remove('pop');void hb.offsetWidth;hb.classList.add('pop');
   const sub=hb.querySelector('.hypeSub');
@@ -7967,7 +8406,14 @@ function hypeShow(){if(!showAnim)return;
     showAnim.hypeCombo>=2?'cheer':'applause');return}
   const k=(showAnim.premium?1.45:showAnim.big?1.25:1.05)+showAnim.hypeCombo*.18;
   crowdCheer(k,showAnim.hypeCombo>=2?'big':'cheer');
-  crowdCheer(.75,'applause')};
+  crowdCheer(.75,'applause');
+  const nowMs=performance.now();
+  if(showAnim.hypeCombo>=2&&nowMs-(showAnim.voiceAt||0)>2600){
+   showAnim.voiceAt=nowMs;
+   setTimeout(()=>{if(!showAnim)return;
+    if(showAnim.premium)manpukuVoice('mpHeart');
+    else if(showAnim.sp&&showAnim.sp.type==='orca')orcaVoice('call');
+    else dolphinVoice('whistle')},420)}};
  try{audio();
   if(AC&&AC.state==='suspended')AC.resume().then(cheerNow).catch(cheerNow);
   else cheerNow()}catch(e){}}
@@ -8093,12 +8539,16 @@ function drawShow(W,H,t){
  if(showAnim.actIdx!==ai){showAnim.actIdx=ai;
   if(omakase){ // gentle audience: applause and soft cheers, no stadium roar
    const S2=(ms,kind,f)=>scheduleCrowd(showAnim,ms,kind,f);
-   if(act==='greet'){S2(120,'murmur',.55);S2(1100,'applause',.55)}
-   else if(act==='feeding'){S2(200,'murmur',.5);S2(1500,'applause',.6)}
-   else if(act==='stroll'){S2(200,'murmur',.5);S2(1600,'applause',.55)}
-   else if(act==='touch'){S2(150,'cheer',.55);S2(1500,'applause',.7)}
-   else if(act==='photo'){S2(500,'applause',.65);S2(1700,'cheer',.6)}
-   else{S2(150,'applause',.7);S2(1400,'cheer',.65)}}
+   const vType=showAnim.sp?showAnim.sp.type:'penguin';
+   const V2=(ms,group)=>scheduleVoice(showAnim,ms,()=>omakaseVoice(vType,group));
+   if(act==='greet'){S2(120,'murmur',.55);S2(1100,'applause',.55);V2(420,true)}
+   else if(act==='feeding'){S2(200,'murmur',.5);S2(1500,'applause',.6);
+    V2(520,true);V2(1450,false)}
+   else if(act==='stroll'){S2(200,'murmur',.5);S2(1600,'applause',.55);V2(800,false)}
+   else if(act==='touch'){S2(150,'cheer',.55);S2(1500,'applause',.7);
+    V2(480,false);V2(1550,true)}
+   else if(act==='photo'){S2(500,'applause',.65);S2(1700,'cheer',.6);V2(950,true)}
+   else{S2(150,'applause',.7);S2(1400,'cheer',.65);V2(520,true);V2(1650,false)}}
   else scheduleShowCrowd(act,big,ai===acts.length-1,actDur)}
  let actName={signal:'トレーナーの合図',hurdle:'ハードルジャンプ',spin:'スピンジャンプ',
   syncjump:'複数頭のシンクロジャンプ',tailburst:'テールバースト！',
@@ -8137,9 +8587,17 @@ function drawShow(W,H,t){
   const sun=ctx.createRadialGradient(W*.86,H*.075,8,W*.86,H*.075,86);
   sun.addColorStop(0,'rgba(255,244,190,.55)');sun.addColorStop(1,'rgba(255,244,190,0)');
   ctx.fillStyle=sun;ctx.fillRect(W*.86-86,H*.075-86,172,172);
-  ctx.fillStyle='rgba(255,255,255,.85)';
-  [[.16,.06,52],[.42,.045,38],[.66,.08,44]].forEach(([fx,fy,r])=>{
-   ctx.beginPath();ctx.ellipse(W*fx,H*fy,r,r*.34,0,0,7);ctx.ellipse(W*fx+r*.5,H*fy+4,r*.62,r*.28,0,0,7);ctx.fill()})}
+  [[.16,.06,52],[.42,.045,38],[.66,.08,44]].forEach(([fx,fy,r],ci)=>{
+   const im=tripImg(ci%2?'assets/sprites/cloud-wispy.webp?v=68'
+    :'assets/sprites/cloud-big.webp?v=68');
+   const cw=r*2.6,ch=im?cw*im.naturalHeight/im.naturalWidth:r*.68;
+   const cx=clamp(W*fx,cw/2+4,W-cw/2-4),cy=Math.max(ch/2+4,H*fy);
+   ctx.save();ctx.globalAlpha=.88;
+   if(im)ctx.drawImage(im,cx-cw/2,cy-ch/2,cw,ch);
+   else{ctx.fillStyle='rgba(255,255,255,.85)';ctx.beginPath();
+    ctx.ellipse(cx,cy,r,r*.34,0,0,7);
+    ctx.ellipse(cx+r*.5,cy+4,r*.62,r*.28,0,0,7);ctx.fill()}
+   ctx.restore()})}
  // Roofed stadium (Suma-style): big canopy over the stands, truss ribs,
  // support columns, fascia sign; sea/sky glimpsed at both open sides.
  const stadiumName=premium?'満腹シャチ スタジアム':omakase?'ふれあいステージ':sp.type==='orca'?'オルカスタジアム':'ドルフィンスタジアム';
@@ -10177,16 +10635,24 @@ function drawTrip(W,H,t){
    ctx.fillRect(sx,sy,1.6,1.6)}}
  {const nCloud=5+Math.round(wf*7);
   for(let i=0;i<nCloud;i++){
-   const cx=(((i*.23+look*.14+t*(.0012+(weather.wind||.25)*.004))%1.4)-.2)*W,
-    cy=horizon*(.08+(i%6)*.105),r=(52+(i%5)*17)*(1+wf*.45);
+   const r=(52+(i%5)*17)*(1+wf*.45),cw=r*2;
    const im=tripImg(i%2?'assets/sprites/cloud-wispy.webp?v=68'
     :'assets/sprites/cloud-big.webp?v=68');
+   const ch=im?cw*im.naturalHeight/im.naturalWidth:r*.6;
+   // drift across a span wider than the screen, fading at the edges
+   // so a cloud is never sliced by the frame (or hard against a tree)
+   const span=W+cw;
+   const cx=(((i*.23+look*.14+t*(.0012+(weather.wind||.25)*.004))*span)%span+span)%span-cw/2;
+   const cy=clamp(horizon*(.10+(i%6)*.095),ch/2+4,
+    Math.max(ch/2+4,horizon-30-ch/2));
+   const edgeFade=clamp(Math.min(cx+cw/2,W-(cx-cw/2))/(cw*.55),0,1);
+   if(edgeFade<=.01)continue;
    if(im){ctx.save();
-    ctx.globalAlpha=(.82+wf*.16)*(1-nightF*.72)*(1-wf*.22);
-    ctx.drawImage(im,cx-r,cy-r*im.naturalHeight/im.naturalWidth/2,
-     r*2,r*2*im.naturalHeight/im.naturalWidth);ctx.restore()}
-   else{ctx.fillStyle='rgba(255,255,255,.75)';ctx.beginPath();
-    ctx.ellipse(cx,cy,r,r*.3,0,0,7);ctx.fill()}}}
+    ctx.globalAlpha=(.82+wf*.16)*(1-nightF*.72)*(1-wf*.22)*(.15+.85*edgeFade);
+    ctx.drawImage(im,cx-r,cy-ch/2,cw,ch);ctx.restore()}
+   else{ctx.save();ctx.globalAlpha=.75*edgeFade;
+    ctx.fillStyle='rgba(255,255,255,.75)';ctx.beginPath();
+    ctx.ellipse(cx,cy,r,r*.3,0,0,7);ctx.fill();ctx.restore()}}}
  // hills to the north/west/east, open sea to the south: silhouette by bearing
  ctx.fillStyle=_tripMix('#8fb8a8','#14283a');ctx.beginPath();ctx.moveTo(0,horizon);
  for(let sx=0;sx<=W;sx+=16){
